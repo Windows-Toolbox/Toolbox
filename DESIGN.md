@@ -387,10 +387,14 @@ How: a page is *described* with building blocks (section, text, choice, switch, 
   my page and save changes" – and it ends when the Toolbox leaves the page. So settings can be changed for a
   stopped program too, and the code that draws up the page is still only in the program. **Start** on that page
   sends `start` to this very process instead of launching a second one (section 5).
-- **Without the Toolbox**: the program's tray menu has "Settings". If a Toolbox is there, it opens it on this page.
-  If not, the program shows the same page in a small window of
-  its own – the kit function that draws a page in the Toolbox draws it there as well. One description, one
-  renderer, two places.
+- **Without the Toolbox**: the program's tray menu has "Settings". If a Toolbox is there, it opens it on this page;
+  if none runs, the program starts the Toolbox it last knew (2026-12-09, section 6) on this page. Without any
+  Toolbox the program shows the same page in a small window of its own – the kit function that draws a page in the
+  Toolbox draws it there as well. One description, one renderer, two places. **Not built yet**: that window needs
+  egui in every background program (Discord Plus, Screen Zones, Steam Shortcuts grow from ~1.3 to ~8–10 MB – fine
+  by the user, 2026-12-09, as long as it is written once: a window around `ui::PageView` in the kit, behind a
+  Cargo feature; no program writes egui code for it). Until then "Settings" without any Toolbox says where the
+  settings file is, and what works without a window is in the program's own tray menu (section 6).
 - **Scripts** keep `options` in the manifest; the Toolbox turns them into the same page data itself and writes
   the file the script reads.
 
@@ -438,7 +442,7 @@ One crate, modules by task, compiled into every exe. The public functions are li
 | `ui` | theme (section 7); draws a described page with egui – used by the Toolbox and by a program's own settings window; toast, link bar |
 | `i18n` | texts per language from `assets\i18n.json`; `t!("page.status")`. Release builds compile the file in (`include_str!`); debug builds read it from `assets\` at start, so a text can be changed without compiling |
 | `ipc` | pipe server/client, the standard commands |
-| `tray` | describe status line, menu and live displays; hand them to the Toolbox – or show an own icon when there is none (section 6); icons drawn from text (temperature numbers, via GDI) |
+| `tray` | describe status line, menu and live displays; hand them to the Toolbox for its menu, and show them in the program's own icons (section 6); icons drawn from text (temperature numbers, via GDI) |
 | `autostart` | Run key – direct API calls, name derived from `id`; also reads whether Windows has the entry disabled (Task Manager → Startup, section 8) |
 | `process` | start hidden, run a helper elevated through its scheduled task (no prompt), wait for exit, job objects for scripts, efficiency mode (EcoQoS) |
 | `update` | one function for every kind of program and the Toolbox itself: look for a release, download, check its signature, swap files; the same code installs a program from "Get programs" (section 9) |
@@ -513,8 +517,12 @@ creates and destroys its window was therefore not pursued.
 
 ## 6. Tray icons
 
-**One rule for all: the Toolbox owns the tray. Programs have no icon of their own; they tell the Toolbox what to
-show** (`tray` in 4.3) – the same idea as with pages.
+**One rule for all: every program draws its own tray icons, the Toolbox draws only its own.** Changed 2026-12-09 –
+before, the Toolbox drew the programs' live displays and a program drew its icons only while no Toolbox ran. That
+meant two sets of icons taking turns (`Toolbox.exe` with a Toolbox, the program's exe without one), and since
+Windows remembers an icon's place per exe and uid (below), they kept dropping out of the taskbar. The drawing code
+is still written once – in `kit::tray` – and the Toolbox's menu still lists every program with its line and
+entries (`tray` in 4.3).
 
 Left click on the Toolbox icon opens the window. Its menu, one level of submenus and no deeper:
 
@@ -535,21 +543,32 @@ The same status lines are the icon's tooltip, so hovering shows the temperatures
 **The temperatures.** The Hardware Monitor's two icons *are* its display: numbers you read without touching
 the mouse. Under a single Toolbox icon they are one hover or one click away instead. For that reason a program can
 also declare **live displays** – a short text, a colour and optionally a coloured stripe under it, e.g. `52` in
-green over a blue stripe (CPU) – and the Toolbox shows them as additional small icons next to its own. They are
-the Toolbox's icons (its menu on a right click), but they belong to their program: the tooltip is that program's
-status line, and a left click sends that program `show` – its own window, or its page (changed 2026-11-24 after
-the hand test: "same click as the Toolbox icon" opened the Toolbox, which nobody wants from a temperature). The
-agent may let the program come to the front for it (`AllowSetForegroundWindow`). One switch on the Hardware
-Monitor page, "Temperatures in the taskbar", turns them on. Default: **off** (opt-in, section 2). Windows lists
-them as "Windows Toolbox" in its taskbar settings – it names an icon after its exe.
+green over a blue stripe (CPU) – shown as small icons of their own. A left click on one sends `show` – the
+program's own window, or its page (2026-11-24: a temperature that opens the Toolbox is what nobody wants). One switch
+on the Hardware Monitor page, "Temperatures in the taskbar", turns them on. Default: **off** (opt-in, section 2).
 
-**Without the Toolbox** a background program must still be reachable (how else to quit it?). Rule in `kit::app`:
-while its workers run and no Toolbox agent carries its tray menu for 1.5 s (a Toolbox that is there connects within
-that moment of the start), the program shows the same data in an icon of its own – the status line as tooltip,
-its menu entries, then **Settings** (its page in the Toolbox; if none runs, a message naming the settings file)
-and **Quit**. The moment the agent connects, that icon disappears. No polling: the agent connects to every running
-program when it starts, a program connects to the agent when it starts, and a closed pipe tells either side that
-the other one is gone.
+**A program's icons** – rule in `kit::app`, the same with and without a Toolbox: while its workers run, the program
+shows icons of its own. **The program decides which**: its live displays (uids 2–4; the n-th entry of `live` is
+always the same uid) – the Hardware Monitor its two numbers and nothing else; only a program that names none gets
+its own symbol (uid 1), so that it stays reachable (user's decision 2026-11-27). Each icon has the status line as
+tooltip and the same menu: its menu entries, then **Settings** (its page in the Toolbox – if none runs, the Toolbox
+is started for it, from where it lay at its last `hello`, 15.1; only without one a message names the settings
+file), **Start with Windows** (background programs; a check mark when on – the same entry the switch on its page
+writes, and the same rule: off only removes this copy's), **Check for updates** (programs with a repository,
+section 9) and **Quit**. What a menu entry answers – in the Toolbox a toast – comes as a message box. Windows lists
+the icons under the program's own name in its taskbar settings. A program of an older kit does not say so in its
+`hello` (`own_icons`, 15.1): for it the Toolbox still draws the live displays, as before.
+
+**The order of live displays** is the user's: they drag the icons where they like, and Windows keeps each one's
+place. The program follows: whenever it updates its icons, the kit reads where they stand (`Shell_NotifyIconGetRect`
+– one call per icon, no polling of its own; Windows tells nobody about a drag) and, if the left-to-right order
+changed, calls `Program::arranged`, which may keep it in the settings. The Hardware Monitor orders its status line
+by it; its former setting "Icon order" is gone (2026-12-09). Icons in the overflow, or standing on the same place,
+say nothing – the last order stays. Icons of other programs in between do not matter: only which one stands
+further left counts.
+
+No polling between program and Toolbox: the agent connects to every running program when it starts, a program
+connects to the agent when it starts, and a closed pipe tells either side that the other one is gone.
 
 **Windows 11 hides new tray icons** in the overflow (`^`) until the user drags them out or switches them on under
 Settings → Personalisation → Taskbar → Other system tray icons. That goes for the Toolbox icon and for every live
@@ -558,8 +577,8 @@ display. Two consequences:
 - The steps are described where they are needed: on the Toolbox's settings page and right next to the switch
   "Temperatures in the taskbar", with a button that opens that Windows settings page.
 - Windows remembers the choice per icon, under `HKCU\Control Panel\NotifyIconSettings`, keyed by **exe path +
-  icon uid**. Each icon therefore gets a fixed uid that never changes: 1 = Toolbox icon, 2, 3, … = live displays
-  (no GUIDs – Windows ties a GUID to one exe path and refuses it after a move). M0 measured:
+  icon uid**. Each icon therefore gets a fixed uid that never changes: 1 = the Toolbox's or a program's symbol,
+  2, 3, … = live displays (no GUIDs – Windows ties a GUID to one exe path and refuses it after a move). M0 measured:
   - **Update** (exe renamed aside, a different build at the same path): same entry, the choice is kept.
   - **Moved folder**: a new entry, the choice is lost. The Toolbox's settings page and the live-display switch say
     so ("after moving the folder, switch the icons on again").
@@ -726,7 +745,8 @@ a newer bridge): "Set up" replaces it. What is pending runs in two parts:
   to the job file for the program to read.
 
 "Set up" in the Toolbox just asks the program to do this and shows the result on its page; a program started alone
-with missing requirements shows the same button itself. Programs that need nothing (Cube Game, Discord Plus,
+with missing requirements shows the same button itself – for now as an entry of its tray menu (the Hardware
+Monitor: "Set up …" while it is not set up, 2026-11-27); the result comes as a message box when no page is open. Programs that need nothing (Cube Game, Discord Plus,
 scripts) have no such button. Built in M4, step 1 (2026-11-24), and tested by hand: one prompt, every step green
 afterwards, the bridge started by the task with admin rights, Uninstall with one prompt.
 
@@ -770,7 +790,9 @@ An update is the same for every kind of program – load the zip, replace everyt
 so it is **one function, `kit::update`, for all three kinds** and for the Toolbox itself: a script or an external
 `.exe` only needs `repository` in its manifest. The Toolbox calls it for the programs on its list ("Update" on a
 program's page, "Update all" in its settings); a kit program calls the same function itself when it runs without
-a Toolbox. Every program is updated on its own, each with its own version.
+a Toolbox (**Check for updates** in its own tray menu, 2026-11-27: it asks before installing, then starts the new
+exe with `--after <pid>` – the new one waits until the old one has ended and given up the pipe – and ends; a
+developer copy is told to run `build.ps1`). Every program is updated on its own, each with its own version.
 
 If an update brings a new bridge or a new LibreHardwareMonitor version, the copy in the protected folder is older
 than the one the program expects: its page shows "Set up" again, and that asks for admin rights once.
@@ -929,8 +951,9 @@ and Last Bastion, M3 Discord Plus, M5 Cube Game, plus Screen Zones and Steam Sho
 - **The two classic mistakes** (section 9): `kit::app::init` stops a program started from a zip preview
   (Explorer's `Temp1_<name>.zip`, 7-Zip's `7zO…`, WinRAR's `Rar$EX…`) or from a folder whose `data\` it cannot
   write, with a message in the language of Windows that says what to do. Checked with a real exe in both places.
-- **Still open**: a kit program that runs without a Toolbox offers no update itself yet (section 9 says it
-  should).
+- **Done 2026-11-27**: a kit program that runs without a Toolbox offers updates itself (section 9).
+- **Still open**: a program's own settings window without a Toolbox (4.4) – it needs egui in every background
+  program.
 
 **M4 – Hardware Monitor in Rust** – done 2026-11-24. Before, its repo held a Rust program that connected
 the Python monitor to the Toolbox (page, Start/Stop, status, settings); the monitor itself – sensors, tray icons,
@@ -1009,8 +1032,8 @@ Four steps, each tested by hand before it was committed; the Python monitor ran 
 
 - **Recognised by several programs** (`exes`, a list instead of `exe`; an old `exe` is read as a list of one). Each
   is put into the zone; one may be marked *launcher* – started, never placed.
-- **Launch parameters** for "Play" (`-windowed`).
-- **Mouse kept in the zone** while the game is active (`ClipCursor`) – a switch per entry.
+- **Mouse kept in the zone** while the game is active (`ClipCursor`) – a switch per entry. Alt+Tab and the Windows
+  key let it go (the Windows key too since 2026-12-09, the user's choice after the hand test).
 - **Which screen, per entry** (2026-11-22): with several screens, each entry names the screen its zone is placed
   on; one default on the page ("the screen the game opens on" as today, or a fixed screen), used by every entry
   that has no screen of its own and when its screen is missing.
@@ -1135,7 +1158,7 @@ program, `\\.\pipe\windows-toolbox.toolbox` for the agent. Both sides use `min(o
 
 | `type` | Fields | Example |
 |---|---|---|
-| `hello` | `protocol` (number), `language` (`"de"`, `"en"`), `theme` (`"dark"`, `"light"`, `"system"`), `zoom` (number, 1.0 = 100 %), `want` (list of `"status"`, `"page"`, `"tray"`) | `{"type":"hello","protocol":1,"language":"de","theme":"dark","zoom":1.0,"want":["status","page"]}` |
+| `hello` | `protocol` (number), `language` (`"de"`, `"en"`), `theme` (`"dark"`, `"light"`, `"system"`), `zoom` (number, 1.0 = 100 %), `want` (list of `"status"`, `"page"`, `"tray"`), `exe` (string, optional: where the Toolbox's exe lies – sent by the agent, remembered by the program for "Settings" without a running Toolbox, section 6; added 2026-12-09) | `{"type":"hello","protocol":1,"language":"de","theme":"dark","zoom":1.0,"want":["status","page"]}` |
 | `set` | `key` (string), `value` (any JSON) | `{"type":"set","key":"icon_interval","value":1.0}` |
 | `action` | `name` (string) | `{"type":"action","name":"connect"}` |
 | `start`, `stop`, `show`, `quit` | – | `{"type":"start"}` |
@@ -1147,19 +1170,21 @@ A later `hello` replaces language, look and `want` of that connection.
 
 | `type` | Fields | When |
 |---|---|---|
-| `hello` | `protocol`, `id`, `version` (string), `pid` (number) | first, as the answer to the caller's `hello` |
+| `hello` | `protocol`, `id`, `version` (string), `pid` (number), `own_icons` (bool, missing = false: the program draws its tray icons itself, so the Toolbox draws none of its live displays – section 6; added 2026-12-09) | first, as the answer to the caller's `hello` |
 | `status` | `running` (bool: workers on), `state` (`"ok"`, `"warn"`, `"bad"`), `text` (string, may be empty) | after `hello` if wanted, then on every change |
 | `page` | `blocks` (list, 15.2) | after `hello` if wanted, then on every change |
 | `tray` | `line` (string), `menu` (list of `{"label","action"}`), `live` (list of `{"text","state"}`, at most 3, text at most 3 characters) | after `hello` if wanted, then on every change |
 | `toast` | `text` | once, only to the connection whose command caused it (a refused `set`, the result of an `action`) |
 | `bye` | – | to every connection, right before the program ends on purpose |
 
-**Live displays** (`live` in `tray`): each entry becomes one extra tray icon of the Toolbox (uids 2, 3, 4 – section
-6), shown only while the program's switch for it is on. The icon is the text drawn large in the colour of its
+**Live displays** (`live` in `tray`): each entry becomes one tray icon of the program itself (uids 2, 3, 4 – section
+6; of the Toolbox only for a program of an older kit), shown only while the program's switch for it is on. The icon is the text drawn large in the colour of its
 `state` (`ok` green, `warn` yellow, `bad` red) on a transparent ground – the CPU/GPU icons of the Hardware
 Monitor, e.g. `[{"text":"52","state":"ok"},{"text":"81","state":"warn"}]`. The limits come from the size of a tray
 icon (16×16 pixels at 100 % Windows scaling, 32×32 at 200 %): two digits are well readable, a third one (`100`)
-only just; more characters are cut off. At most three icons per program, so one program cannot fill the taskbar;
+only just; more characters are cut off. The icon is drawn in exactly that size, in Bahnschrift SemiBold, the digits
+about 4/5 of its height, the stripe 2 pixels (2026-11-27, the user's choice from five variants: drawn at 32 px and
+shrunk by Windows, bold Segoe UI filled the whole icon and went soft). At most three icons per program, so one program cannot fill the taskbar;
 what the icons show and where the colour changes is decided by the program.
 
 A refused `set` is answered with a `toast` and the unchanged `page`, so a control that already moved snaps back.
@@ -1322,13 +1347,13 @@ they are built and written back here.
 | Module | Public functions |
 |---|---|
 | `lib` | `PROTOCOL` · `UPDATE_KEY` (15.6) · `Meta { id, version, dist, manifest }` · `meta!()` – the program's facts from its `Cargo.toml`, through its build script |
-| `app` | `trait Program { type Settings; const META; fn page(&self, &mut page::Builder, &Settings); fn status(&self, running: bool) -> Status; fn tray(&self) -> Tray; fn applied(&mut self, &Settings); fn action(&mut self, &str, &mut Settings) -> Option<String> – may change settings, which are then applied and saved like after a `set`; fn show(&mut self); fn shutdown(&mut self) }` · `run(program, worker)` – role, single instance, pipe, settings, delayed saving, the program's **own tray icon** while its workers run and no Toolbox carries its menu for 1.5 s (section 6: the line, its menu, Settings, Quit), `autostart::repair` and `update::clean_up` at start · `Runtime::{changed, running, wait_running, with, update, look}` · `Runtime::stop()` – the worker ends its work itself (a game whose window was closed): workers off, and the program ends once nobody looks at its page · `Runtime::sleep(time)` – a worker's pause that a `set`, an action, Start or Stop end at once · `open_in_toolbox(id)` · `init(&meta)` – first thing in every exe: application id, data folder, panic → log, and the two classic mistakes (`wrong_place(folder, data)`: zip preview, no write access – a message and exit) · `data_dir()` · `program_dir()` · `log(msg)` · `message_box(title, text, error)` · `Look { language, theme, zoom }` · `WORKERS_OFF` · `data_dir_variable(id)` for tests |
+| `app` | `trait Program { type Settings; const META; fn page(&self, &mut page::Builder, &Settings); fn status(&self, running: bool) -> Status; fn tray(&self) -> Tray; fn applied(&mut self, &Settings); fn action(&mut self, &str, &mut Settings) -> Option<String> – may change settings, which are then applied and saved like after a `set`; fn arranged(&mut self, order: &[usize], &mut Settings) – the live displays were dragged, `order` left to right, may change settings the same way; fn show(&mut self); fn shutdown(&mut self) }` · `run(program, worker)` – role, single instance, pipe, settings, delayed saving, the program's **own tray icons** while its workers run, with and without a Toolbox (section 6: the line, its live displays, its menu, Settings – starting the Toolbox if needed –, Start with Windows, Check for updates, Quit), `autostart::repair` and `update::clean_up` at start, `AFTER` (`--after <pid>`: wait for the old version first) · `Runtime::{changed, running, wait_running, with, update, look}` · `Runtime::page_shown()` – is the page shown somewhere; if not, say a result with `tell` · `Runtime::stop()` – the worker ends its work itself (a game whose window was closed): workers off, and the program ends once nobody looks at its page · `Runtime::sleep(time)` – a worker's pause that a `set`, an action, Start or Stop end at once · `open_in_toolbox(id)` · `init(&meta)` – first thing in every exe: application id, data folder, panic → log, and the two classic mistakes (`wrong_place(folder, data)`: zip preview, no write access – a message and exit) · `data_dir()` · `program_dir()` · `log(msg)` · `message_box(title, text, error)` · `tell(title, text, error)` – the same on a thread of its own · `confirm(title, text) -> bool` (Yes/No) · `Look { language, theme, zoom }` · `WORKERS_OFF` · `data_dir_variable(id)` for tests |
 | `settings` | `Settings::<T>::load(path)` – missing fields default, invalid ones fall back one by one, unknown ones kept · `.value` · `.existed` · `.save()` (written aside, then renamed) · `extra(key)` / `set_extra(key, value)` – a value next to the struct's fields |
-| `page` | `Page { blocks }` · `Block` (15.2) · `Builder::{section, text, status, switch, slider, choice, choice_marked, entry, secret, buttons, finish}` · `apply_set(&settings, key, value) -> Result<T, String>` · `lookup(&value, key)` – a key may be a path (`games.0.zone`, 15.2) · `check_keys::<Settings>(page)` for the test, `check_keys_with(&settings, page)` for a page whose keys point into a list |
+| `page` | `Page { blocks }` · `Block` (15.2) · `Builder::{section, section_closed, text, status, switch, slider, choice, choice_marked, choice_pictures, entry, secret, buttons, tiles, screen, list, finish}` · `ListBuilder::{group, sort, empty, add, item, item_renamed}` · `apply_set(&settings, key, value) -> Result<T, String>` · `lookup(&value, key)` – a key may be a path (`games.0.zone`, 15.2) · `check_keys::<Settings>(page)` for the test, `check_keys_with(&settings, page)` for a page whose keys point into a list |
 | `proto` | `Command`, `State`, `Status`, `Health`, `Tray`, `MenuEntry`, `Live`, `ToolboxHello`, `Want`, `AgentCommand`, `PROTOCOL` – the messages of 15.1 as serde types |
 | `ipc` | `pipe_name(id)` · `Server::bind(id)` (`AlreadyExists` = runs already) · `Server::accept()` · `connect(id)` · `connect_wait(id, timeout)` · `exists(id)` · `Conn::{send, send_line, read, read_line, close}` · `TOOLBOX` · `sandbox()` |
 | `ui` | `theme(ctx, theme, zoom)` · `theme_with(ctx, theme, zoom, Density)` · `tab_bar(ui, labels, chosen)` · `segmented(ui, salt, choices, chosen)` · `caption(ui, text)` / `caption_galley` – the compact look (7) · `THEMES` · `PageView::show(ui, &Page) -> Vec<Command>` · `Toast::{show, ui}` · `link_target(&response, target)` / `hovered_target(ctx)` – the bottom bar · `viewport(title)` – how every window starts out · `use_program_icon()` · `no_window(title, error)` – the message when OpenGL is missing · `heading(ui, text)` · `section(ui, title, salt, add)` · `hint(ui, text)` · `bar_button(ui, text, chosen)` – the editor's building blocks · `ACCENT`, `GOOD`, `WARN`, `BAD`, `accent()`, `good()`, `warn()`, `bad()`, `muted()`, `health_color()` |
-| `tray` | `create(handler) -> Waker` · `run_loop()` · `Tray::{set_icon(uid, Icon, tip), remove_icon, quit}` – setting what an icon shows already costs nothing · `Icon::{Program, Text(text, color, stripe)}` · `program_icon(size)` · `text_icon(text, color, stripe)` · `Event::{LeftClick(uid), Menu, Chosen, Wake, EndSession}` (Windows ends the session – save now), `Item` · `forget(uid)` – removes an icon at once from any thread, for a process about to end (otherwise it stays until the mouse passes over it) |
+| `tray` | `create(handler) -> Waker` · `run_loop()` · `Tray::{set_icon(uid, Icon, tip), remove_icon, quit}` – setting what an icon shows already costs nothing · `Tray::left(uid)` – where an icon stands in the taskbar (`None` in the overflow) · `Icon::{Program, Text(text, color, stripe)}` · `program_icon(size)` · `text_icon(text, color, stripe)` · `health_color(Health)` – the colour of a live display · `Event::{LeftClick(uid), Menu, Chosen, Wake, EndSession}` (Windows ends the session – save now), `Item` · `forget(uid)` – removes an icon at once from any thread, for a process about to end (otherwise it stays until the mouse passes over it) |
 | `process` | `Job::{create, open, spawn, active_processes, terminate}` · `job_name(id)` · `spawn(exe, args)` – without a console window · `open(target)` – a file, a folder, an address · `copy_text(text)` – the clipboard, for a page's "Copy" button · `wait_exit(pid, timeout)` · `running(exe) -> pids` · `quote(arg)` · `run_task(name)` – a scheduled task, through `schtasks /run` (M4) · `efficiency_mode(on)` – Windows 11's efficiency mode and idle priority for this process (M4) |
 | `i18n` | `t!("id")`, `t!("id", name = value)` · `texts!()` – loads the program's `assets\i18n.json` · `LANGUAGES` · `set_language(lang)` · `language()` · `system_language()` · `check_ids(crate_dir)` for the test |
 | `manifest` | `Manifest::read(folder)` (`dist\program.json`, else `program.json`) · `Manifest::find(folder)` – the folder or one level below it · `Manifest::kind() -> Script/Kit/Exe` (a manifest without `run` and `exe` is refused) · `Text::{get(lang), key()}` · `ScriptOption` |

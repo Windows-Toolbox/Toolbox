@@ -71,7 +71,7 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 }
 
 fn page_hello(look: &Look) -> ToolboxHello {
-    ToolboxHello { protocol: PROTOCOL, language: look.language.clone(), theme: look.theme.clone(), zoom: look.zoom, want: vec![Want::Page] }
+    ToolboxHello { protocol: PROTOCOL, language: look.language.clone(), theme: look.theme.clone(), zoom: look.zoom, want: vec![Want::Page], exe: String::new() }
 }
 
 /// Connects to the program for its page – started with its workers off if it does not run (DESIGN.md 4.4) – and
@@ -1083,7 +1083,7 @@ pub fn run(wanted: Option<String>) {
     let Ok(agent) = ipc::connect(ipc::TOOLBOX) else {
         return app::log("the window was started without an agent");
     };
-    let viewport = ui::viewport(TITLE).with_inner_size([980.0, 640.0]).with_min_inner_size([640.0, 400.0]);
+    let viewport = ui::viewport_in_corner(TITLE, [980.0, 640.0]).with_min_inner_size([640.0, 400.0]);
 
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
     let result = eframe::run_native(

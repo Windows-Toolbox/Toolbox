@@ -275,7 +275,7 @@ fn hello_of(conn: &Conn) {
 }
 
 fn program_hello(conn: &Conn, pid: u32) {
-    conn.send(&State::Hello { protocol: 1, id: "fake_kit".into(), version: "1.0.0".into(), pid }).unwrap();
+    conn.send(&State::Hello { protocol: 1, id: "fake_kit".into(), version: "1.0.0".into(), pid, own_icons: false }).unwrap();
 }
 
 fn program_status(conn: &Conn, running: bool) {

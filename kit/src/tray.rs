@@ -138,6 +138,30 @@ impl Tray {
         self.icons.retain(|(u, _)| *u != uid);
     }
 
+    /// Where icon `uid` stands in the taskbar: its left edge on the screen. `None` when Windows does not show it
+    /// there – hidden in the overflow (`^`), not set, or no taskbar. The user may drag icons around; reading their
+    /// order is how a program follows that (DESIGN.md 6).
+    pub fn left(&self, uid: u32) -> Option<i32> {
+        if !sandbox().is_empty() || !self.icons.iter().any(|(u, _)| *u == uid) {
+            return None;
+        }
+        let id = NOTIFYICONIDENTIFIER { cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32, hWnd: self.hwnd, uID: uid, guidItem: unsafe { std::mem::zeroed() } };
+        let mut icon: RECT = unsafe { std::mem::zeroed() };
+        let mut bar: RECT = unsafe { std::mem::zeroed() };
+        unsafe {
+            if Shell_NotifyIconGetRect(&id, &mut icon) != 0 {
+                return None;
+            }
+            // An icon in the overflow has a place in its (closed) flyout, not in the taskbar.
+            let taskbar = FindWindowW(wide("Shell_TrayWnd").as_ptr(), null());
+            if taskbar.is_null() || GetWindowRect(taskbar, &mut bar) == 0 {
+                return None;
+            }
+        }
+        let inside = icon.left >= bar.left && icon.right <= bar.right && icon.top >= bar.top && icon.bottom <= bar.bottom && icon.right > icon.left;
+        inside.then_some(icon.left)
+    }
+
     /// Removes every icon and ends `run_loop`.
     pub fn quit(&mut self) {
         let uids: Vec<u32> = self.icons.iter().map(|(u, _)| *u).collect();
@@ -156,10 +180,22 @@ pub fn program_icon(size: i32) -> HICON {
     }
 }
 
-/// A 32×32 icon showing `text` (1–3 characters) in `color` (0x00BBGGRR) on transparent ground.
+/// The colour of a live display's number (0x00BBGGRR) – the colours of `kit::ui` (GOOD, WARN, BAD). The same in
+/// the Toolbox's icons and in a program's own (section 6).
+pub fn health_color(state: crate::proto::Health) -> u32 {
+    use crate::proto::Health;
+    match state {
+        Health::Warn => 0x0051_c4f5,
+        Health::Bad => 0x0064_64ff,
+        _ => 0x0097_dc3d,
+    }
+}
+
+/// An icon showing `text` (1–3 characters) in `color` (0x00BBGGRR) on transparent ground, in the size the taskbar
+/// shows it (20 px at 125 %): drawn at 32 px and shrunk by Windows, the digits filled the whole icon and went soft.
 pub fn text_icon(text: &str, color: u32, stripe: Option<u32>) -> HICON {
     unsafe {
-        let size = 32;
+        let size = GetSystemMetrics(SM_CXSMICON).max(16);
         let screen = GetDC(null_mut());
         let dc = CreateCompatibleDC(screen);
         let mut bi: BITMAPINFO = std::mem::zeroed();
@@ -173,15 +209,20 @@ pub fn text_icon(text: &str, color: u32, stripe: Option<u32>) -> HICON {
         let old = SelectObject(dc, color_bmp);
         let px = std::slice::from_raw_parts_mut(bits as *mut u32, (size * size) as usize);
         px.fill(0);
-        let h = if text.chars().count() <= 2 { -30 } else { -22 };
-        let face = wide("Segoe UI");
-        let font = CreateFontW(h, 0, 0, 0, FW_BOLD as i32, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, ANTIALIASED_QUALITY as u32, 0, face.as_ptr());
+        // Bahnschrift (in Windows since 10 1709): narrow, tall digits like a display – the user's choice
+        // (2026-11-27). 16 px in a 20 px icon, smaller for three characters.
+        let h = -(size * if text.chars().count() <= 2 { 4 } else { 3 } / 5);
+        let face = wide("Bahnschrift SemiBold");
+        let font = CreateFontW(h, 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, ANTIALIASED_QUALITY as u32, 0, face.as_ptr());
         let oldf = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT as i32);
         // Draw white, then use the brightness as alpha and colour the pixel: smooth edges without ClearType fringes.
         SetTextColor(dc, 0x00FFFFFF);
-        // With a stripe the number moves up a little to make room for it.
-        let mut r = RECT { left: 0, top: 0, right: size, bottom: if stripe.is_some() { size - 4 } else { size } };
+        // The stripe: 2 rows at 16–20 px, a pixel of room on each side per 7 px of width.
+        let rows = (size / 10).max(2);
+        let inset = (size * 3 / 20).max(2);
+        // With a stripe the number moves up to make room for it, with a row of air between them.
+        let mut r = RECT { left: 0, top: 0, right: size, bottom: if stripe.is_some() { size - rows - 1 } else { size } };
         let w: Vec<u16> = text.encode_utf16().collect();
         DrawTextW(dc, w.as_ptr(), w.len() as i32, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
         GdiFlush();
@@ -190,10 +231,11 @@ pub fn text_icon(text: &str, color: u32, stripe: Option<u32>) -> HICON {
             let a = (*p & 0xff).max((*p >> 8) & 0xff).max((*p >> 16) & 0xff);
             *p = (a << 24) | ((cr * a / 255) << 16) | ((cg * a / 255) << 8) | (cb * a / 255);
         }
-        // The stripe: the bottom 4 rows, with a pixel of room on each side and rounded ends (BGRA in memory).
+        // The stripe in the bottom rows, from 3 rows on with rounded ends (BGRA in memory).
         if let Some(rgb) = stripe {
-            for y in size - 4..size {
-                let inset = if y == size - 4 || y == size - 1 { 5 } else { 4 };
+            for y in size - rows..size {
+                let edge = rows >= 3 && (y == size - rows || y == size - 1);
+                let inset = inset + edge as i32;
                 for x in inset..size - inset {
                     px[(y * size + x) as usize] = 0xff00_0000 | (rgb & 0x00ff_ffff);
                 }

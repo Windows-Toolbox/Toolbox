@@ -23,6 +23,46 @@
     "de": "Die Einstellungen dieses Programms werden in der Windows Toolbox angezeigt – sie läuft gerade nicht. Starte Toolbox.exe und öffne dort die Seite dieses Programms.\n\nDie Einstellungen stehen in:\n{file}",
     "en": "The settings of this program are shown in the Windows Toolbox – it is not running at the moment. Start Toolbox.exe and open this program's page there.\n\nThe settings are stored in:\n{file}"
   },
+  "kit.tray.autostart": {
+    "de": "Mit Windows starten",
+    "en": "Start with Windows"
+  },
+  "kit.tray.autostart_disabled": {
+    "de": "Mit Windows starten (in Windows ausgeschaltet)",
+    "en": "Start with Windows (switched off in Windows)"
+  },
+  "kit.tray.autostart_failed": {
+    "de": "„Mit Windows starten“ ließ sich nicht ändern: {why}",
+    "en": "“Start with Windows” could not be changed: {why}"
+  },
+  "kit.tray.update": {
+    "de": "Nach Updates suchen",
+    "en": "Check for updates"
+  },
+  "kit.update.not_possible": {
+    "de": "Dieses Programm nennt keine Quelle für Updates.",
+    "en": "This program names no source for updates."
+  },
+  "kit.update.built": {
+    "de": "Diese Kopie hast du selbst gebaut – eine neue Version bekommt sie mit build.ps1.",
+    "en": "You built this copy yourself – it gets a new version with build.ps1."
+  },
+  "kit.update.no_release": {
+    "de": "Es gibt noch keine veröffentlichte Version.",
+    "en": "There is no released version yet."
+  },
+  "kit.update.up_to_date": {
+    "de": "Du hast die neueste Version ({version}).",
+    "en": "You have the latest version ({version})."
+  },
+  "kit.update.ask": {
+    "de": "Version {version} ist da (installiert: {installed}).\n\nJetzt installieren? {name} startet danach neu, deine Einstellungen bleiben.",
+    "en": "Version {version} is available (installed: {installed}).\n\nInstall it now? {name} restarts afterwards; your settings stay."
+  },
+  "kit.update.failed": {
+    "de": "Das Update hat nicht geklappt – die installierte Version bleibt.\n\n{why}",
+    "en": "The update did not work – the installed version stays.\n\n{why}"
+  },
   "kit.no_opengl": {
     "de": "Das Fenster kann nicht geöffnet werden: Dieser PC hat kein nutzbares OpenGL. Installiere den Grafiktreiber deiner Grafikkarte und starte das Programm noch einmal.\n\nEinzelheiten: {error}",
     "en": "The window cannot be opened: this PC has no usable OpenGL. Install the driver of your graphics card and start the program again.\n\nDetails: {error}"

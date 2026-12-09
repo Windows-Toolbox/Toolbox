@@ -32,10 +32,15 @@ pub struct ToolboxHello {
     pub theme: String,
     pub zoom: f32,
     pub want: Vec<Want>,
+    /// Where the Toolbox's exe lies – a program remembers it, so that "Settings" in its own tray menu can start the
+    /// Toolbox when none runs (DESIGN.md 6). Empty from the window, which leaves the remembered one alone.
+    /// Added 2026-12-09; an older Toolbox sends none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub exe: String,
 }
 impl Default for ToolboxHello {
     fn default() -> Self {
-        Self { protocol: PROTOCOL, language: "en".into(), theme: "dark".into(), zoom: 1.0, want: vec![] }
+        Self { protocol: PROTOCOL, language: "en".into(), theme: "dark".into(), zoom: 1.0, want: vec![], exe: String::new() }
     }
 }
 
@@ -59,6 +64,11 @@ pub enum State {
         id: String,
         version: String,
         pid: u32,
+        /// The program draws its tray icons itself, with and without a Toolbox (DESIGN.md 6, 2026-12-09): the
+        /// Toolbox shows its line and menu, but no live displays of it. A program of an older kit sends none, and
+        /// the Toolbox draws its live displays as before.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        own_icons: bool,
     },
     Status(Status),
     Page(Page),
@@ -98,7 +108,7 @@ pub enum Health {
 pub struct Tray {
     pub line: String,
     pub menu: Vec<MenuEntry>,
-    /// At most 3; each becomes one extra tray icon of the Toolbox.
+    /// At most 3; each becomes one extra tray icon.
     pub live: Vec<Live>,
 }
 

@@ -41,6 +41,10 @@ pub trait Program: Send + 'static {
     fn action(&mut self, _name: &str, _s: &mut Self::Settings) -> Option<String> {
         None
     }
+    /// The user has dragged the live displays into another order in the taskbar (section 6): `order` holds their
+    /// indices in `tray().live`, from left to right. It may change settings – they are applied and saved like
+    /// after a `set` (the Hardware Monitor orders its status line by it).
+    fn arranged(&mut self, _order: &[usize], _s: &mut Self::Settings) {}
     /// `show`: open the program's own window and bring it to the front.
     fn show(&mut self) {}
     /// The program is about to end on purpose (`quit`, or nobody needs it any more).
@@ -193,6 +197,8 @@ impl Default for Look {
 }
 
 const LOOK_KEY: &str = "_toolbox";
+/// Where the Toolbox's exe lay at its last `hello` – "Settings" in the own tray menu starts it from there.
+const TOOLBOX_EXE_KEY: &str = "_toolbox_exe";
 
 struct Client {
     conn: Arc<Conn>,
@@ -221,7 +227,7 @@ struct Inner<P: Program> {
     last_status: Option<Status>,
     last_page: Option<Page>,
     last_tray: Option<Tray>,
-    /// The program shows a tray icon of its own, because its workers run and no Toolbox carries its menu (section 6).
+    /// The program shows its tray icons: while its workers run, with and without a Toolbox (section 6).
     own_icon: bool,
     /// Counts what should wake a worker from `Runtime::sleep`: a `set`, an action, start and stop.
     nudges: u64,
@@ -334,6 +340,12 @@ impl<P: Program> Runtime<P> {
         self.inner.1.notify_all();
     }
 
+    /// Is the program's settings page shown somewhere (in the Toolbox)? If not, a result the page would show has to
+    /// be said another way – a message box (`message_box`), e.g. after "Set up" from the tray menu.
+    pub fn page_shown(&self) -> bool {
+        self.lock().clients.iter().any(|c| c.want.contains(&Want::Page))
+    }
+
     /// The Toolbox's language and look as last heard.
     pub fn look(&self) -> Look {
         self.lock().look.clone()
@@ -355,6 +367,17 @@ fn act<P: Program>(g: &mut Inner<P>, name: &str) -> Option<String> {
         g.save_due = Some(Instant::now() + SAVE_DELAY);
     }
     toast
+}
+
+/// The live displays were dragged into another order: the program may change settings, as after an action.
+fn arrange<P: Program>(g: &mut Inner<P>, order: &[usize]) {
+    let before = serde_json::to_value(&g.settings.value).ok();
+    let Inner { program, settings, .. } = g;
+    program.arranged(order, &mut settings.value);
+    if serde_json::to_value(&settings.value).ok() != before {
+        program.applied(&settings.value);
+        g.save_due = Some(Instant::now() + SAVE_DELAY);
+    }
 }
 
 /// Wakes a worker that waits in `Runtime::sleep`: something it should look at has changed.
@@ -405,42 +428,99 @@ fn push<P: Program>(g: &mut Inner<P>, page_again: bool, everything_for: Option<&
     }
 }
 
-/// Without a Toolbox for this long, a running program shows its own tray icon.
-const ALONE: Duration = Duration::from_millis(1500);
-/// The fixed identity of that icon (Windows remembers "show this icon" per exe path and uid, section 6).
+/// The fixed identity of the program's symbol (Windows remembers "show this icon" and where it stands per exe path
+/// and uid, section 6).
 const OWN_ICON: u32 = 1;
+/// The live displays: uids 2, 3, 4, at most 3 – the n-th display of `tray().live` always has the same uid.
+const OWN_FIRST_LIVE: u32 = 2;
+const MAX_LIVE: usize = 3;
 /// Menu ids of the own icon; a program's own entries follow from `MENU_PROGRAM` on.
 const MENU_SETTINGS: u32 = 1;
 const MENU_QUIT: u32 = 2;
+const MENU_AUTOSTART: u32 = 3;
+const MENU_UPDATE: u32 = 4;
 const MENU_PROGRAM: u32 = 10;
+
+/// Internal argument between our own processes: wait until the process with this pid has ended, then start – the
+/// new version after an update waits for the old one to give up the pipe.
+pub const AFTER: &str = "--after";
+/// How long a new version waits for the old one at most.
+const AFTER_WAIT: Duration = Duration::from_secs(10);
 
 /// Opens the program's page in the Toolbox, if one runs. `false` if there is none.
 pub fn open_in_toolbox(id: &str) -> bool {
     ipc::connect(ipc::TOOLBOX).is_ok_and(|c| c.send(&AgentCommand::Show { id: Some(id.to_string()) }).is_ok())
 }
 
-/// The thread of the program's own tray icon (section 6): the same line and menu the Toolbox would show, plus
-/// Settings and Quit. It sleeps in the Windows message loop; the icon exists only while `own_icon` is set.
+/// How long a Toolbox started for "Settings" may take until its pipe is there.
+const TOOLBOX_START: Duration = Duration::from_secs(10);
+
+/// The left-to-right order of the shown live displays (indices into `tray().live`) – `None` while one of them is
+/// not in the taskbar (in the overflow) or two stand on the same place: then nothing can be said.
+fn live_order(icon: &tray::Tray, shown: usize) -> Option<Vec<usize>> {
+    let lefts: Vec<i32> = (0..shown).map(|i| icon.left(OWN_FIRST_LIVE + i as u32)).collect::<Option<_>>()?;
+    let mut order: Vec<usize> = (0..shown).collect();
+    order.sort_by_key(|&i| lefts[i]);
+    order.windows(2).all(|w| lefts[w[0]] != lefts[w[1]]).then_some(order)
+}
+
+/// The thread of the program's tray icons (section 6): its live displays, or its symbol if it names none – each
+/// with the program's line and menu, plus Settings and Quit. They exist while the workers run, with and without
+/// a Toolbox, so that Windows keeps them where the user put them. It sleeps in the Windows message loop.
 fn own_icon<P: Program>(rt: Runtime<P>) {
-    let name = crate::manifest::Manifest::parse(P::META.manifest).map(|m| m.name).unwrap_or_default();
+    let manifest = crate::manifest::Manifest::parse(P::META.manifest).ok();
+    let name = manifest.as_ref().map(|m| m.name.clone()).unwrap_or_default();
+    // What the Toolbox would offer on the program's page, where the program can do it alone (section 6).
+    let background = manifest.as_ref().is_some_and(|m| m.background);
+    let updatable = manifest.as_ref().is_some_and(|m| m.repository.is_some() && m.update_key.is_some());
     let waker = tray::create({
         let rt = rt.clone();
         // The actions of the program's entries in the menu as it was last shown.
         let mut actions: Vec<String> = vec![];
+        // How many live displays are shown.
+        let mut live_shown = 0;
+        // Their order in the taskbar as last told to the program.
+        let mut told: Option<Vec<usize>> = None;
         move |icon, event| {
             let name = name.get(&i18n::language()).to_string();
             match event {
                 tray::Event::Wake => {
                     let g = rt.lock();
-                    if g.own_icon {
-                        let line = g.program.tray().line;
-                        let tip = if line.is_empty() { name } else { format!("{name}: {line}") };
+                    let (tray, own) = (g.program.tray(), g.own_icon);
+                    drop(g);
+                    let tip = if tray.line.is_empty() { name } else { format!("{name}: {}", tray.line) };
+                    let live: Vec<_> = if own { tray.live.into_iter().take(MAX_LIVE).collect() } else { vec![] };
+                    // The program says which symbols it shows: its live displays (the Hardware Monitor: its two
+                    // numbers). Only if it names none, the program's own symbol – it must stay reachable.
+                    if own && live.is_empty() {
                         icon.set_icon(OWN_ICON, tray::Icon::Program, &tip);
                     } else {
                         icon.remove_icon(OWN_ICON);
                     }
+                    // The numbers, as the Toolbox shows them; each carries the whole menu.
+                    for (i, display) in live.iter().enumerate() {
+                        let text: String = display.text.chars().take(3).collect();
+                        icon.set_icon(OWN_FIRST_LIVE + i as u32, tray::Icon::Text(&text, tray::health_color(display.state), display.stripe), &tip);
+                    }
+                    for i in live.len()..live_shown {
+                        icon.remove_icon(OWN_FIRST_LIVE + i as u32);
+                    }
+                    live_shown = live.len();
+                    // The user may have dragged them around: the program learns the order (and keeps it). Read at
+                    // every update of the icons – no polling of its own; Windows tells nobody about a drag.
+                    if live_shown > 1
+                        && let Some(order) = live_order(icon, live_shown)
+                        && told.as_ref() != Some(&order)
+                    {
+                        let mut g = rt.lock();
+                        arrange(&mut g, &order);
+                        push(&mut g, false, None);
+                        told = Some(order);
+                    }
                 }
-                tray::Event::LeftClick(_) => settings::<P>(&name),
+                // A live display shows its program (the Hardware Monitor's detail window), as in the Toolbox.
+                tray::Event::LeftClick(uid) if uid >= OWN_FIRST_LIVE => rt.lock().program.show(),
+                tray::Event::LeftClick(_) => settings(&rt, &name),
                 tray::Event::Menu => {
                     let tray = rt.lock().program.tray();
                     let mut items = vec![];
@@ -451,21 +531,33 @@ fn own_icon<P: Program>(rt: Runtime<P>) {
                     actions = tray.menu.iter().map(|m| m.action.clone()).collect();
                     items.extend(tray.menu.iter().enumerate().map(|(i, m)| tray::Item::entry(MENU_PROGRAM + i as u32, m.label.clone())));
                     items.push(tray::Item::entry(MENU_SETTINGS, crate::t!("kit.tray.settings")));
+                    if background {
+                        items.push(tray::Item::entry(MENU_AUTOSTART, autostart_label::<P>()));
+                    }
+                    if updatable {
+                        items.push(tray::Item::entry(MENU_UPDATE, crate::t!("kit.tray.update")));
+                    }
                     items.push(tray::Item::Separator);
                     items.push(tray::Item::entry(MENU_QUIT, crate::t!("kit.tray.quit")));
                     return items;
                 }
-                tray::Event::Chosen(MENU_SETTINGS) => settings::<P>(&name),
+                tray::Event::Chosen(MENU_SETTINGS) => settings(&rt, &name),
+                tray::Event::Chosen(MENU_AUTOSTART) => toggle_autostart::<P>(&name),
+                tray::Event::Chosen(MENU_UPDATE) => update_alone(&rt, &name),
                 tray::Event::Chosen(MENU_QUIT) => finish(&rt, rt.lock()),
                 // Windows shuts down or logs off: like Quit, so that the worker saves what it holds.
                 tray::Event::EndSession => finish(&rt, rt.lock()),
                 tray::Event::Chosen(n) => {
                     if let Some(action) = actions.get((n - MENU_PROGRAM) as usize) {
                         let mut g = rt.lock();
-                        // What the action answers would be a toast in the Toolbox; here nobody could show it.
-                        let _ = act(&mut g, action);
+                        let toast = act(&mut g, action);
                         nudge(&mut g, &rt);
                         push(&mut g, false, None);
+                        drop(g);
+                        // What would be a toast in the Toolbox: here a message, so the click is answered.
+                        if let Some(text) = toast {
+                            tell(&name, &text, false);
+                        }
                     }
                 }
             }
@@ -476,15 +568,128 @@ fn own_icon<P: Program>(rt: Runtime<P>) {
     tray::run_loop();
 }
 
-/// "Settings" in the program's own tray menu: its page in the Toolbox, if one runs.
-fn settings<P: Program>(name: &str) {
-    if !open_in_toolbox(P::META.id) {
-        let text = crate::t!("kit.tray.no_toolbox", file = data_dir().join("settings.json").display());
-        std::thread::spawn({
-            let name = name.to_string();
-            move || message_box(&name, &text, false)
-        });
+/// "Settings" in the program's own tray menu: its page in the Toolbox. If none runs, the Toolbox that last said
+/// `hello` is started for it (without its window, then on this page); only without one, a message names the
+/// settings file.
+fn settings<P: Program>(rt: &Runtime<P>, name: &str) {
+    let id = P::META.id;
+    if open_in_toolbox(id) {
+        return;
     }
+    let exe = rt.lock().settings.extra(TOOLBOX_EXE_KEY).and_then(|v| v.as_str()).map(PathBuf::from).filter(|p| p.is_file());
+    let name = name.to_string();
+    // Waiting for the Toolbox takes a moment – not on the tray's thread.
+    std::thread::spawn(move || {
+        if let Some(exe) = exe {
+            let started = crate::process::spawn(&exe, &[crate::autostart::ARGUMENT]);
+            if started.is_ok() && ipc::connect_wait(ipc::TOOLBOX, TOOLBOX_START).is_ok() && open_in_toolbox(id) {
+                return;
+            }
+            log(&format!("the Toolbox could not be started for the settings ({}): {started:?}", exe.display()));
+        }
+        let text = crate::t!("kit.tray.no_toolbox", file = data_dir().join("settings.json").display());
+        message_box(&name, &text, false);
+    });
+}
+
+/// A message box on a thread of its own – the caller (the tray's message loop, a worker) goes on meanwhile.
+pub fn tell(title: &str, text: &str, error: bool) {
+    let (title, text) = (title.to_string(), text.to_string());
+    std::thread::spawn(move || message_box(&title, &text, error));
+}
+
+/// A question with Yes and No; `true` for Yes. Tests show nothing and answer No.
+pub fn confirm(title: &str, text: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONQUESTION, MB_YESNO, MessageBoxW};
+    if !ipc::sandbox().is_empty() {
+        log(&format!("question: {title}: {text}"));
+        return false;
+    }
+    let (title, text) = (ipc::wide(title), ipc::wide(text));
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONQUESTION) == IDYES }
+}
+
+/// The program's exe by the name in its manifest – not necessarily the running file: `build.ps1` and an update
+/// rename a running exe aside and put the new one under the name. What autostart and a restart are meant to start.
+fn installed_exe<P: Program>() -> PathBuf {
+    let running = std::env::current_exe().unwrap_or_default();
+    let named = crate::manifest::Manifest::parse(P::META.manifest).ok().and_then(|m| m.exe).map(|exe| program_dir().join(exe));
+    named.filter(|p| p.is_file()).unwrap_or(running)
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Whether the autostart entry is this copy's: it names this exe, or an exe that is gone (a moved folder, which
+/// the next start repairs). Another copy's entry is left alone (DESIGN.md 2).
+fn autostart_mine(entry: &crate::autostart::Entry, exe: &Path) -> bool {
+    entry.target.as_ref().is_some_and(|t| !t.exists() || same_file(t, exe))
+}
+
+/// "Start with Windows" in the own menu – with a check mark when on, as the Toolbox's switch would show it.
+fn autostart_label<P: Program>() -> String {
+    use crate::autostart::State;
+    let entry = crate::autostart::read(P::META.id);
+    match entry.state {
+        State::On if autostart_mine(&entry, &installed_exe::<P>()) => format!("✓ {}", crate::t!("kit.tray.autostart")),
+        State::DisabledByWindows if autostart_mine(&entry, &installed_exe::<P>()) => crate::t!("kit.tray.autostart_disabled"),
+        _ => crate::t!("kit.tray.autostart"),
+    }
+}
+
+/// The same as the switch on the program's page in the Toolbox: on writes the entry for this exe (and switches on
+/// one Windows had switched off), off removes it – only if it is this copy's.
+fn toggle_autostart<P: Program>(name: &str) {
+    use crate::autostart::{self, State};
+    let (id, exe) = (P::META.id, installed_exe::<P>());
+    let entry = autostart::read(id);
+    let on = entry.state == State::On && autostart_mine(&entry, &exe);
+    if let Err(e) = autostart::set(id, if on { None } else { Some(&exe) }) {
+        tell(name, &crate::t!("kit.tray.autostart_failed", why = e), true);
+    }
+}
+
+/// "Check for updates" in the own menu (DESIGN.md 9): the same steps as "Update" in the Toolbox – ask GitHub, load
+/// a newer release, check its signature against the key of the installed version, swap the files – and then the
+/// new version starts and this one ends. Asks before it installs. On a thread of its own: it waits for GitHub.
+fn update_alone<P: Program>(rt: &Runtime<P>, name: &str) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let (rt, name) = (rt.clone(), name.to_string());
+    std::thread::spawn(move || {
+        let result = (|| -> Result<Option<String>, String> {
+            let manifest = crate::manifest::Manifest::parse(P::META.manifest)?;
+            let (Some(repository), Some(key)) = (&manifest.repository, &manifest.update_key) else { return Err(crate::t!("kit.update.not_possible")) };
+            let home = program_dir();
+            // A copy the developer builds himself gets its new version from build.ps1.
+            if crate::update::developer_copy(&home) {
+                return Ok(Some(crate::t!("kit.update.built")));
+            }
+            let Some(release) = crate::update::latest(repository, P::META.id)? else { return Ok(Some(crate::t!("kit.update.no_release"))) };
+            if crate::update::compare_versions(&release.version, P::META.version) != std::cmp::Ordering::Greater {
+                return Ok(Some(crate::t!("kit.update.up_to_date", version = P::META.version)));
+            }
+            if !confirm(&name, &crate::t!("kit.update.ask", version = release.version, installed = P::META.version, name = name)) {
+                return Ok(None);
+            }
+            let zip = crate::update::download(&release, key)?;
+            crate::update::install(&zip, &home, P::META.id, Some(P::META.version))?;
+            log(&format!("updated to {} – the new version starts", release.version));
+            let pid = std::process::id().to_string();
+            crate::process::spawn(&installed_exe::<P>(), &[AFTER, &pid]).map_err(|e| e.to_string())?;
+            finish(&rt, rt.lock())
+        })();
+        BUSY.store(false, Ordering::SeqCst);
+        match result {
+            Ok(Some(text)) => message_box(&name, &text, false),
+            Ok(None) => {}
+            Err(why) => message_box(&name, &crate::t!("kit.update.failed", why = why), true),
+        }
+    });
 }
 
 /// Tells the agent that the workers run; it then connects for status and tray (no polling, section 6). Without
@@ -521,7 +726,9 @@ fn finish<P: Program>(rt: &Runtime<P>, mut g: MutexGuard<'_, Inner<P>>) -> ! {
         std::process::exit(0);
     });
     g.program.shutdown();
-    tray::forget(OWN_ICON);
+    for uid in OWN_ICON..OWN_FIRST_LIVE + MAX_LIVE as u32 {
+        tray::forget(uid);
+    }
     if g.save_due.take().is_some() {
         if let Err(e) = g.settings.save() {
             log(&format!("settings could not be saved: {e}"));
@@ -541,7 +748,12 @@ fn finish<P: Program>(rt: &Runtime<P>, mut g: MutexGuard<'_, Inner<P>>) -> ! {
 pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'static) {
     let id = P::META.id;
     init(&P::META);
-    let workers = !std::env::args().any(|a| a == WORKERS_OFF);
+    let args: Vec<String> = std::env::args().collect();
+    // The new version after an update: the old one is still giving up the pipe.
+    if let Some(pid) = args.iter().position(|a| a == AFTER).and_then(|i| args.get(i + 1)?.parse::<u32>().ok()) {
+        crate::process::wait_exit(pid, AFTER_WAIT);
+    }
+    let workers = !args.iter().any(|a| a == WORKERS_OFF);
     let server = match ipc::Server::bind(id) {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -594,17 +806,12 @@ pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'sta
         let rt = rt.clone();
         std::thread::spawn(move || {
             let mut idle_since = Instant::now();
-            let mut alone_since = Instant::now();
             loop {
                 std::thread::sleep(Duration::from_millis(200));
                 let mut g = rt.lock();
-                // Without a Toolbox the program must still be reachable (how else to quit it?): while its workers
-                // run and nobody carries its tray menu, it shows an icon of its own. Not at once – a Toolbox that is
-                // there connects within a moment of the start.
-                if !g.running || g.clients.iter().any(|c| c.want.contains(&Want::Tray)) {
-                    alone_since = Instant::now();
-                }
-                let own_icon = alone_since.elapsed() > ALONE;
+                // While its workers run the program shows its icons – with a Toolbox too, so that they never
+                // change hands and Windows keeps them where the user put them (section 6, 2026-12-09).
+                let own_icon = g.running;
                 if own_icon != g.own_icon {
                     g.own_icon = own_icon;
                     if let Some(waker) = g.waker {
@@ -658,7 +865,7 @@ fn serve<P: Program>(rt: Runtime<P>, conn: Arc<Conn>) {
         });
     }
     let me = Client { conn: conn.clone(), tx: tx.clone(), want: vec![] };
-    me.send(&State::Hello { protocol: PROTOCOL.min(hello.protocol), id: P::META.id.into(), version: P::META.version.into(), pid: std::process::id() });
+    me.send(&State::Hello { protocol: PROTOCOL.min(hello.protocol), id: P::META.id.into(), version: P::META.version.into(), pid: std::process::id(), own_icons: true });
     {
         let mut g = rt.lock();
         g.clients.push(me);
@@ -726,6 +933,11 @@ fn greet<P: Program>(g: &mut Inner<P>, conn: &Arc<Conn>, hello: ToolboxHello) {
         i18n::set_language(&look.language);
         g.settings.set_extra(LOOK_KEY, serde_json::to_value(&look).unwrap_or_default());
         g.look = look;
+        g.save_due = Some(Instant::now() + SAVE_DELAY);
+    }
+    // Where this Toolbox lies – "Settings" starts it from there when none runs.
+    if !hello.exe.is_empty() && g.settings.extra(TOOLBOX_EXE_KEY).and_then(|v| v.as_str()) != Some(hello.exe.as_str()) {
+        g.settings.set_extra(TOOLBOX_EXE_KEY, serde_json::Value::String(hello.exe));
         g.save_due = Some(Instant::now() + SAVE_DELAY);
     }
     if let Some(c) = g.clients.iter_mut().find(|c| Arc::ptr_eq(&c.conn, conn)) {

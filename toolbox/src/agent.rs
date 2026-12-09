@@ -13,7 +13,7 @@ use kit::ipc::{self, Conn};
 use kit::autostart;
 use kit::manifest::Kind;
 use kit::process::{self, Job};
-use kit::proto::{Command, Health, PROTOCOL, State, ToolboxHello, Tray as ProgramTray, Want};
+use kit::proto::{Command, PROTOCOL, State, ToolboxHello, Tray as ProgramTray, Want};
 use kit::settings::Settings;
 use kit::tray::{self, Event, Icon, Item, Tray, Waker};
 use kit::{app, i18n, t, update};
@@ -37,6 +37,8 @@ struct Link {
     tray: ProgramTray,
     /// Its process, from its `hello`.
     pid: Option<u32>,
+    /// It draws its tray icons itself (its `hello`, DESIGN.md 6): the Toolbox draws none of its live displays.
+    own_icons: bool,
     /// Its first status was looked at: whether it runs an older build (`started_anew_if_old`).
     checked: bool,
 }
@@ -114,7 +116,9 @@ impl Agent {
 
     fn hello(&self) -> ToolboxHello {
         let s = &self.settings.value;
-        ToolboxHello { protocol: PROTOCOL, language: s.language.clone(), theme: s.theme.clone(), zoom: s.zoom, want: vec![Want::Status, Want::Tray] }
+        // `exe`: a program remembers where the Toolbox lies, to start it for "Settings" in its own tray menu.
+        let exe = own_exe().display().to_string();
+        ToolboxHello { protocol: PROTOCOL, language: s.language.clone(), theme: s.theme.clone(), zoom: s.zoom, want: vec![Want::Status, Want::Tray], exe }
     }
 
     fn library(&self) -> Library {
@@ -239,7 +243,7 @@ fn follow(shared: &Shared, id: &str, first: Option<Command>) {
         if let Some(cmd) = &first {
             let _ = conn.send(cmd);
         }
-        a.links.insert(id.to_string(), Link { conn: conn.clone(), tray: ProgramTray::default(), pid: None, checked: false });
+        a.links.insert(id.to_string(), Link { conn: conn.clone(), tray: ProgramTray::default(), pid: None, own_icons: false, checked: false });
     }
     let (shared, id) = (shared.clone(), id.to_string());
     std::thread::spawn(move || {
@@ -247,9 +251,10 @@ fn follow(shared: &Shared, id: &str, first: Option<Command>) {
         while let Some(state) = conn.read::<State>() {
             let mut a = lock(&shared);
             match state {
-                State::Hello { pid, .. } => {
+                State::Hello { pid, own_icons, .. } => {
                     if let Some(link) = a.links.get_mut(&id) {
                         link.pid = Some(pid);
+                        link.own_icons = own_icons;
                     }
                     continue;
                 }
@@ -1187,17 +1192,9 @@ fn handle(shared: &Shared, ask: Ask) {
 
 // ---------- the tray ----------
 
-fn health_color(state: Health) -> u32 {
-    // 0x00BBGGRR – the colours of `kit::ui` (GOOD, WARN, BAD).
-    match state {
-        Health::Warn => 0x0051_c4f5,
-        Health::Bad => 0x0064_64ff,
-        _ => 0x0097_dc3d,
-    }
-}
-
 /// Every running program's status line ("Name: line"), and its live displays with their program's id – in the
-/// order of the list, at most 3 per program. The n-th display is the icon `ICON_FIRST_LIVE + n`.
+/// order of the list, at most 3 per program. The n-th display is the icon `ICON_FIRST_LIVE + n`. A program that
+/// draws its icons itself (`own_icons`, every program of the current kit) has none here – only one of an older kit.
 fn lines_and_live(a: &Agent) -> (Vec<String>, Vec<(String, String, kit::proto::Live)>) {
     let language = i18n::language();
     let (mut lines, mut live) = (vec![], vec![]);
@@ -1212,7 +1209,9 @@ fn lines_and_live(a: &Agent) -> (Vec<String>, Vec<(String, String, kit::proto::L
         if !line.is_empty() {
             lines.push(own.clone());
         }
-        live.extend(link.tray.live.iter().take(3).map(|d| (e.id().to_string(), own.clone(), d.clone())));
+        if !link.own_icons {
+            live.extend(link.tray.live.iter().take(3).map(|d| (e.id().to_string(), own.clone(), d.clone())));
+        }
     }
     (lines, live)
 }
@@ -1225,7 +1224,7 @@ fn show_icons(a: &Agent, tray: &mut Tray, live_shown: &mut u32) {
     tray.set_icon(ICON_TOOLBOX, Icon::Program, &tip);
     for (i, (_, own, display)) in live.iter().enumerate() {
         let text: String = display.text.chars().take(3).collect();
-        tray.set_icon(ICON_FIRST_LIVE + i as u32, Icon::Text(&text, health_color(display.state), display.stripe), own);
+        tray.set_icon(ICON_FIRST_LIVE + i as u32, Icon::Text(&text, tray::health_color(display.state), display.stripe), own);
     }
     for i in live.len() as u32..*live_shown {
         tray.remove_icon(ICON_FIRST_LIVE + i);

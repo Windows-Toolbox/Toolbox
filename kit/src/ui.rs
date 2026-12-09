@@ -234,10 +234,59 @@ pub fn health_color(ui: &egui::Ui, h: Health) -> Color32 {
 /// off the screen, without a taskbar entry and never activated, so nothing pops up (DESIGN.md 13).
 pub fn viewport(title: &str) -> egui::ViewportBuilder {
     let viewport = egui::ViewportBuilder::default().with_title(title).with_icon(std::sync::Arc::new(egui::IconData::default()));
-    if crate::ipc::sandbox().is_empty() && std::env::var_os("TOOLBOX_OFFSCREEN").is_none() {
-        viewport
-    } else {
-        viewport.with_position([-20000.0, -20000.0]).with_taskbar(false).with_active(false)
+    if offscreen() { viewport.with_position([-20000.0, -20000.0]).with_taskbar(false).with_active(false) } else { viewport }
+}
+
+/// Tests and screenshots: windows go far off the screen.
+fn offscreen() -> bool {
+    !crate::ipc::sandbox().is_empty() || std::env::var_os("TOOLBOX_OFFSCREEN").is_some()
+}
+
+/// `viewport` with this inner size (points), at the bottom right of the screen the mouse is on, just above the
+/// taskbar – where the tray icons are that a window is usually opened from (2026-12-09; Windows' own default is the
+/// top left). A window that remembers its place uses `bottom_right` only while it has none.
+pub fn viewport_in_corner(title: &str, size: [f32; 2]) -> egui::ViewportBuilder {
+    if offscreen() {
+        return viewport(title).with_inner_size(size);
+    }
+    let (size, position) = bottom_right(size);
+    viewport(title).with_inner_size(size).with_position(position)
+}
+
+/// Size and position (points) for a window of this size at the bottom right of the screen the mouse is on, inside
+/// its work area (without the taskbar) – shrunk if the screen is smaller.
+pub fn bottom_right(size: [f32; 2]) -> ([f32; 2], [f32; 2]) {
+    let scale = system_scale();
+    let mut cursor = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut cursor) };
+    let [left, top, right, bottom] = work_area(cursor.x, cursor.y).unwrap_or([0, 0, 1920, 1040]);
+    // 12 points from the edges; the title bar and the frame (~32 points) are not part of the inner size.
+    let w = size[0].min((right - left) as f32 / scale - 24.0);
+    let h = size[1].min((bottom - top) as f32 / scale - 56.0);
+    ([w, h], [right as f32 / scale - w - 12.0, bottom as f32 / scale - h - 44.0])
+}
+
+/// The scale of Windows (1.0 = 100 %) – pixels per point of a new window.
+pub fn system_scale() -> f32 {
+    (unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForSystem() } as f32 / 96.0).max(1.0)
+}
+
+/// The screen area without the taskbar at a point (pixels: left, top, right, bottom) – `None` if no screen is there.
+pub fn work_area(x: i32, y: i32) -> Option<[i32; 4]> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromPoint};
+    unsafe {
+        let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL);
+        if monitor.is_null() {
+            return None;
+        }
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(monitor, &mut info) == 0 {
+            return None;
+        }
+        let r = info.rcWork;
+        Some([r.left, r.top, r.right, r.bottom])
     }
 }
 
