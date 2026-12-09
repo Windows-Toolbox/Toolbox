@@ -69,6 +69,14 @@ pub enum Block {
     /// Many entries of one kind (Screen Zones: the games) – flat or in groups, opening under the row or beside the
     /// list, with a filter field, chips per group and sorting, all worked out by the renderer itself (DESIGN.md 15.2).
     List(List),
+    /// Figures side by side, each in a tile: a caption, a big value, a line under it (the Hardware Monitor's tiles).
+    /// Wraps into more rows when the window is narrow.
+    Tiles {
+        tiles: Vec<Tile>,
+    },
+    /// A screen to scale with areas on it (Screen Zones: where the zones lie, what is held right now). It only
+    /// shows; nothing on it is clicked.
+    Screen(Screen),
     /// A block this kit does not know yet – drawn as "needs a newer Toolbox".
     #[serde(other)]
     Unknown,
@@ -120,8 +128,92 @@ pub struct Item {
     /// The entry's place in each of the list's `sorts`, by sort id: smaller first; missing = last.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub order: BTreeMap<String, f64>,
+    /// A small picture in the row, before the tags (Screen Zones: where its zone lies on the screen).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Picture>,
+    /// A short grey text at the right end of the row (Screen Zones: "2 days ago").
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// The title can be changed: with Detail by clicking it, without Detail with a button in the open entry. Set by
+    /// `ListBuilder::item_renamed`, which checks the key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rename: Option<Rename>,
     /// What opens under the row – or beside the list with Detail.
     pub blocks: Vec<Block>,
+}
+
+/// How an entry's title is changed: the setting that holds it, and one line about what stays (shown over the field).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct Rename {
+    pub key: String,
+    pub hint: String,
+}
+
+/// A rectangle inside a frame, both in the same units (pixels of a screen): drawn as a small frame with the
+/// rectangle filled in.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Default)]
+#[serde(default)]
+pub struct Picture {
+    /// Width and height of the whole.
+    pub frame: [i32; 2],
+    /// x, y, width, height of the part, from the frame's top left corner.
+    pub rect: [i32; 4],
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct Tile {
+    pub caption: String,
+    pub value: String,
+    pub text: String,
+    /// Shown while the mouse is over the tile.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub hint: String,
+}
+
+/// The block `screen`. `size` is the screen in pixels; every rectangle is in the same pixels.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct Screen {
+    pub caption: String,
+    pub size: [i32; 2],
+    /// The height of the taskbar at the bottom (0: none drawn).
+    pub taskbar: i32,
+    /// In their order, the later ones over the earlier ones.
+    pub areas: Vec<Area>,
+    /// The `key` of a list on the same page: an area with an `item` is drawn only while that entry is chosen,
+    /// open or under the mouse there.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub list: String,
+    /// While the mouse is over the screen.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub hint: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct Area {
+    /// x, y, width, height.
+    pub rect: [i32; 4],
+    pub label: String,
+    pub text: String,
+    pub look: Look,
+    /// The id of an entry of the screen's `list` – see `Screen::list`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub item: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Look {
+    /// A quiet area with its label in the lower left corner (Screen Zones: a zone that entries use).
+    #[default]
+    Plain,
+    /// Framed in the accent colour, label and text in the middle (a window held right now).
+    Active,
+    /// A dashed frame with its label in a small box (the chosen entry's place).
+    Chosen,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -155,6 +247,12 @@ pub struct ChoiceOption {
     /// combination another program has taken). Without it, a plain button.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<Health>,
+    /// With a picture the options are drawn as picture buttons: the picture, the label, `text` under it in grey
+    /// (Screen Zones: the zones, each a small screen with its part filled in, and its size).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Picture>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -237,9 +335,27 @@ impl<'a> Builder<'a> {
         let value = self.value(key);
         let options = options
             .iter()
-            .map(|(v, l, state)| ChoiceOption { value: serde_json::to_value(v).unwrap_or(Value::Null), label: l.as_ref().into(), state: *state })
+            .map(|(v, l, state)| ChoiceOption { value: serde_json::to_value(v).unwrap_or(Value::Null), label: l.as_ref().into(), state: *state, picture: None, text: String::new() })
             .collect();
         self.blocks.push(Block::Choice { label: label.into(), key: key.into(), value, options });
+    }
+
+    /// Like `choice`, each option a picture button: `(value, label, text under it, picture)`.
+    pub fn choice_pictures<V: Serialize, L: AsRef<str>, T: AsRef<str>>(&mut self, label: impl Into<String>, key: &str, options: &[(V, L, T, Picture)]) {
+        let value = self.value(key);
+        let options = options
+            .iter()
+            .map(|(v, l, text, picture)| ChoiceOption { value: serde_json::to_value(v).unwrap_or(Value::Null), label: l.as_ref().into(), state: None, picture: Some(*picture), text: text.as_ref().into() })
+            .collect();
+        self.blocks.push(Block::Choice { label: label.into(), key: key.into(), value, options });
+    }
+
+    pub fn tiles(&mut self, tiles: Vec<Tile>) {
+        self.blocks.push(Block::Tiles { tiles });
+    }
+
+    pub fn screen(&mut self, screen: Screen) {
+        self.blocks.push(Block::Screen(screen));
     }
 
     /// A field for a line of text. The Toolbox sends `set` when the field is left or Enter is pressed – not per
@@ -298,6 +414,12 @@ impl ListBuilder<'_> {
     pub fn item(&mut self, item: Item, f: impl FnOnce(&mut Builder)) {
         let blocks = self.page.inner(f);
         self.list.items.push(Item { blocks, ..item });
+    }
+
+    /// Like `item`, and its title can be changed: it is the setting `key`; `hint` is a line about what stays.
+    pub fn item_renamed(&mut self, item: Item, key: &str, hint: impl Into<String>, f: impl FnOnce(&mut Builder)) {
+        self.page.keys.push(key.to_string());
+        self.item(Item { rename: Some(Rename { key: key.into(), hint: hint.into() }), ..item }, f);
     }
 }
 
@@ -498,6 +620,35 @@ mod tests {
         let p: Page = serde_json::from_str(r#"{"blocks":[{"type":"section","title":"S","blocks":[]}]}"#).unwrap();
         assert!(matches!(p.blocks[0], Block::Section { open: true, .. }));
         assert!(serde_json::to_value(&p).unwrap()["blocks"][0].get("open").is_none());
+    }
+
+    #[test]
+    fn tiles_screen_and_pictures_are_plain_data() {
+        let s = WithList { games: vec![Game { zone: "left".into(), delay: 0 }] };
+        let v = serde_json::to_value(&s).unwrap();
+        let mut b = Builder::new(&v);
+        b.tiles(vec![Tile { caption: "Held".into(), value: "Citrix".into(), text: "Right half".into(), hint: String::new() }]);
+        let area = Area { rect: [0, 0, 2560, 1440], label: "Left half".into(), item: "a.exe".into(), look: Look::Chosen, ..Area::default() };
+        b.screen(Screen { size: [5120, 1440], taskbar: 60, areas: vec![area], list: "games".into(), ..Screen::default() });
+        let half = Picture { frame: [5120, 1440], rect: [0, 0, 2560, 1440] };
+        b.list("games", |l| {
+            let item = Item { id: "a.exe".into(), title: "A".into(), picture: Some(half), note: "yesterday".into(), ..Item::default() };
+            l.item_renamed(item, "games.0.zone", "Recognised by a.exe", |p| p.choice_pictures("Zone", "games.0.zone", &[("left", "Left half", "2560×1440", half)]));
+        });
+        let page = b.finish();
+        let json = serde_json::to_value(&page).unwrap();
+        assert_eq!(json["blocks"][0], serde_json::json!({"type": "tiles", "tiles": [{"caption": "Held", "value": "Citrix", "text": "Right half"}]}));
+        assert_eq!(json["blocks"][1]["areas"][0]["look"], "chosen");
+        let item = &json["blocks"][2]["items"][0];
+        assert_eq!((item["note"].as_str(), item["rename"]["key"].as_str()), (Some("yesterday"), Some("games.0.zone")));
+        assert_eq!(item["blocks"][0]["options"][0]["picture"]["rect"], serde_json::json!([0, 0, 2560, 1440]));
+        assert_eq!(item["blocks"][0]["options"][0]["text"], "2560×1440");
+        assert_eq!(serde_json::from_value::<Page>(json).unwrap(), page, "and back");
+        // The name's key is checked like any other.
+        assert!(check_keys_with(&s, |p| p.list("g", |l| l.item_renamed(Item::default(), "games.0.name", "", |_| {}))).is_err());
+        // An older Toolbox reads the new fields of an option and an entry as nothing and the new blocks as unknown.
+        let old: Page = serde_json::from_str(r#"{"blocks":[{"type":"tiles","tiles":[]},{"type":"screen","size":[1,1]}]}"#).unwrap();
+        assert_eq!(old.blocks.len(), 2);
     }
 
     #[test]

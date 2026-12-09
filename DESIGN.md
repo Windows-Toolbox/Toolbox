@@ -1015,6 +1015,15 @@ Four steps, each tested by hand before it was committed; the Python monitor ran 
   on; one default on the page ("the screen the game opens on" as today, or a fixed screen), used by every entry
   that has no screen of its own and when its screen is missing.
 
+**Screen Zones – the dashboard** (built 2026-11-27, the user's choices from a design board): the page in the look of
+the Hardware Monitor's power tab, with new kit blocks every page can use – `tiles` (held now, entries, last played,
+keys), `screen` (the main screen to scale: the places the entries use, what is held, dashed the entry under the
+mouse or chosen), picture buttons for the zones, a small zone picture and "2 days ago" in each row, the name changed
+where it stands. The switches Groups and Detail stay. Taken out on the way: the waiting time per entry (all 0; a
+game that rebuilds its window is put back at once anyway) and "Play" with its tray entries (games are started the
+usual way). The picture on the page only shows – choosing a zone by clicking into it was left out, because zones
+overlap (a click in the middle could mean five of them).
+
 **Later, when a page needs it**: more step-1 blocks (4.5); the embedded window (4.5, step 3) only after it was
 verified.
 
@@ -1184,10 +1193,12 @@ refused like an unknown key.
 | `status` | `text`, `state` (`ok`/`warn`/`bad`) | a line with a coloured `●` |
 | `switch` | `label`, `key`, `value` (bool) | a checkbox; sends `set` with true/false |
 | `slider` | `label`, `key`, `value`, `min`, `max`, `step` (numbers), `unit` (string) | a slider with its value; the slider rule of 4.3 |
-| `choice` | `label`, `key`, `value`, `options` (list of `{"value","label"}`, optionally `"state"`: `warn`/`bad`) | one button per option, the current one selected; an option with a `state` gets a thin frame in that colour (added 2026-11-17 – an older Toolbox shows a plain button) |
+| `choice` | `label`, `key`, `value`, `options` (list of `{"value","label"}`, optionally `"state"`: `warn`/`bad`, `"picture"` and `"text"`) | one button per option, the current one selected; an option with a `state` gets a thin frame in that colour (added 2026-11-17 – an older Toolbox shows a plain button). When the options have a `picture` (`{"frame":[w,h],"rect":[x,y,w,h]}`: a part of a whole, in the same units), they are picture buttons of one width – the picture with its part filled in, the label, `text` in grey under it (Screen Zones: the zones, 2026-11-27) |
 | `entry` | `label`, `key`, `value` (string), `secret` (bool, default false) | a one-line text field, dots if `secret`; sends `set` once when the field is left (click elsewhere, Tab, Enter) and only if the text changed – not per keystroke. While typing, pushed pages do not overwrite the field. |
 | `buttons` | `buttons` (list of `{"label","action"}`) | a row of buttons; each sends `action` |
-| `list` | `key` (string, tells lists apart), `items`, `groups` (list of `{"id","label","open"}`, in their order), `sorts` (list of `{"id","label"}`), `add` (`{"label","blocks"}`, optional), `empty` (text while there is no item). An item: `id` (stable), `title`, `subtitle`, `state` (`ok`/`warn`/`bad`/`unknown`) and `text` (the dot and what it means), `group`, `tags` (list of short texts), `button` (`{"label","action"}`, optional), `order` (`{"sort id": number}`, smaller first, missing last), `blocks` | many entries; two switches the user combines: Groups (a folding heading per group, else one list with chips per group) and Detail (the chosen entry beside the list, under it when narrow; else it opens under its row, one at a time); filter field (Ctrl+F), sort menu ("Active first" by the order of `groups`, the program's `sorts`, A–Z) – all worked out in the renderer, nothing is sent; rows do not reorder while the mouse is over them; an entry that is new or changed its group is marked for a moment (added 2026-11-18, section 11) |
+| `list` | `key` (string, tells lists apart), `items`, `groups` (list of `{"id","label","open"}`, in their order), `sorts` (list of `{"id","label"}`), `add` (`{"label","blocks"}`, optional), `empty` (text while there is no item). An item: `id` (stable), `title`, `subtitle`, `state` (`ok`/`warn`/`bad`/`unknown`) and `text` (the dot and what it means), `group`, `tags` (list of short texts), `button` (`{"label","action"}`, optional), `order` (`{"sort id": number}`, smaller first, missing last), `picture` (as in `choice`, optional: a small picture before the tags), `note` (a short grey text at the right end of the row), `rename` (`{"key","hint"}`, optional: the title is that setting – with Detail the title itself is the text field, without Detail a button "Rename" in the open entry shows the field with `hint` over it), `blocks` | many entries; two switches the user combines: Groups (a folding heading per group, else one list with chips per group) and Detail (the chosen entry beside the list, under it when narrow; else it opens under its row, one at a time); filter field (Ctrl+F), sort menu ("Active first" by the order of `groups`, the program's `sorts`, A–Z) – all worked out in the renderer, nothing is sent; rows do not reorder while the mouse is over them; an entry that is new or changed its group is marked for a moment (added 2026-11-18, section 11) |
+| `tiles` | `tiles` (list of `{"caption","value","text","hint"}`) | figures side by side, each in a tile – a small caption, a big value, a grey line, `hint` while the mouse is over it; as many in a row as fit, the rows as even as possible (added 2026-11-27, the Hardware Monitor's tiles for every page) |
+| `screen` | `caption`, `size` (`[w,h]` pixels), `taskbar` (its height at the bottom, 0 = none), `areas` (list of `{"rect":[x,y,w,h],"label","text","look","item"}`, `look`: `plain` / `active` / `chosen`), `list` (the `key` of a list on the page), `hint` | a screen to scale; `plain` areas quiet with their label in the corner, then the taskbar, `active` ones framed in the accent colour with label and text in the middle, `chosen` ones dashed with their label in a box. An area with an `item` is drawn only while that entry of `list` is under the mouse, chosen (Detail) or open – so the picture follows the list without a round trip. It only shows; nothing on it is clicked (added 2026-11-27, Screen Zones) |
 
 A `section` may carry `"open": false` – it starts folded (missing = open, as before 2026-11-18). A `slider` or
 `entry` whose label and control do not fit side by side puts the label above.
@@ -1216,10 +1227,6 @@ here when they are built: `combo`, `tabs`, `table`, `graph`, `canvas`.
 Kit programs never write it by hand (15.4). Example, the script in `template\script\`:
 
 ```json
-| `list` | `key` (string, tells lists apart), `items`, `groups` (list of `{"id","label","open"}`, in their order), `sorts` (list of `{"id","label"}`), `add` (`{"label","blocks"}`, optional), `empty` (text while there is no item). An item: `id` (stable), `title`, `subtitle`, `state` (`ok`/`warn`/`bad`/`unknown`) and `text` (the dot and what it means), `group`, `tags` (list of short texts), `button` (`{"label","action"}`, optional), `order` (`{"sort id": number}`, smaller first, missing last), `blocks` | many entries; two switches the user combines: Groups (a folding heading per group, else one list with chips per group) and Detail (the chosen entry beside the list, under it when narrow; else it opens under its row, one at a time); filter field (Ctrl+F), sort menu ("Active first" by the order of `groups`, the program's `sorts`, A–Z) – all worked out in the renderer, nothing is sent; rows do not reorder while the mouse is over them; an entry that is new or changed its group is marked for a moment (added 2026-11-18, section 11) |
-
-A `section` may carry `"open": false` – it starts folded (missing = open, as before 2026-11-18). A `slider` or
-`entry` whose label and control do not fit side by side puts the label above.
 {
   "id": "rayman_legends",
   "name": "Rayman Legends",

@@ -67,6 +67,14 @@
     "de": "Links einen Eintrag wählen.",
     "en": "Choose an entry on the left."
   },
+  "kit.list.rename": {
+    "de": "Umbenennen",
+    "en": "Rename"
+  },
+  "kit.list.rename.tip": {
+    "de": "Anklicken zum Umbenennen",
+    "en": "Click to rename"
+  },
   "kit.setup.task": {
     "de": "Aufgabe in der Aufgabenplanung",
     "en": "Task in Task Scheduler"

@@ -47,6 +47,20 @@ struct State {
     groups: HashMap<String, String>,
     flash: HashMap<String, Instant>,
     seen: bool,
+    /// The row under the mouse – a `screen` block of the page shows that entry's place.
+    hovered: Option<String>,
+    /// The open entry whose name field is shown (without Detail, after "Rename").
+    renaming: Option<String>,
+}
+
+/// The entry a `screen` block shows the place of (DESIGN.md 15.2): the row under the mouse, else the chosen entry
+/// (Detail) or the open one – as of the last frame the list `key` was drawn.
+pub(super) fn focus(ctx: &egui::Context, key: &str) -> Option<String> {
+    if key.is_empty() {
+        return None;
+    }
+    let st: State = ctx.data(|d| d.get_temp(Id::unique(("kit.list", key))))?;
+    st.hovered.or(if st.side { st.chosen } else { st.open })
 }
 
 /// Every word of the filter is in the title, the subtitle or a tag (upper and lower case alike).
@@ -106,6 +120,7 @@ impl PageView {
         st.groups.retain(|k, _| list.items.iter().any(|i| &i.id == k));
         st.flash.retain(|_, at| at.elapsed() < FLASH);
         st.seen = true;
+        st.hovered = None;
 
         self.list_bar(ui, list, &mut st, grouped, id);
         if st.adding
@@ -212,7 +227,11 @@ impl PageView {
         for (n, item) in rows.iter().enumerate() {
             if side {
                 let chosen = st.chosen.as_deref() == Some(item.id.as_str());
-                if self.row(ui, item, st, chosen, true, out).clicked() {
+                let r = self.row(ui, item, st, chosen, true, out);
+                if r.hovered() {
+                    st.hovered = Some(item.id.clone());
+                }
+                if r.clicked() {
                     st.chosen = Some(item.id.clone());
                 }
                 continue;
@@ -221,13 +240,30 @@ impl PageView {
                 ui.separator();
             }
             let open = st.open.as_deref() == Some(item.id.as_str());
-            if self.row(ui, item, st, open, false, out).clicked() {
+            let r = self.row(ui, item, st, open, false, out);
+            if r.hovered() {
+                st.hovered = Some(item.id.clone());
+            }
+            if r.clicked() {
                 st.open = if open { None } else { Some(item.id.clone()) };
             }
             if open {
                 ui.indent(("kit.list.open", &item.id), |ui| {
                     ui.add_space(4.0);
                     self.blocks(ui, &item.blocks, out);
+                    if let Some(rename) = &item.rename {
+                        let renaming = st.renaming.as_deref() == Some(item.id.as_str());
+                        if ui.selectable_label(renaming, t!("kit.list.rename")).clicked() {
+                            st.renaming = if renaming { None } else { Some(item.id.clone()) };
+                        }
+                        if renaming {
+                            if !rename.hint.is_empty() {
+                                ui.add(egui::Label::new(RichText::new(&rename.hint).small().color(muted(ui))).wrap());
+                            }
+                            let width = 280.0_f32.min(ui.available_width());
+                            self.line(ui, &rename.key, &item.title, |t| egui::TextEdit::singleline(t).desired_width(width), out);
+                        }
+                    }
                     ui.add_space(4.0);
                 });
             }
@@ -243,7 +279,23 @@ impl PageView {
         let chosen = rows.iter().find(|i| Some(&i.id) == st.chosen.as_ref()).copied();
         let right = |this: &mut Self, ui: &mut egui::Ui, out: &mut Vec<Command>| match chosen {
             Some(item) => {
-                ui.label(RichText::new(&item.title).strong().size(16.0));
+                match &item.rename {
+                    // The title is the name field itself: it looks like the title until the mouse is over it.
+                    Some(rename) => {
+                        let font = egui::FontId::proportional(16.0);
+                        let width = ui.available_width();
+                        let r = this.line(ui, &rename.key, &item.title, |t| egui::TextEdit::singleline(t).font(font).frame(egui::Frame::NONE).desired_width(width), out);
+                        if r.hovered() || r.has_focus() {
+                            let stroke = egui::Stroke::new(1.0, ui.visuals().widgets.hovered.bg_stroke.color);
+                            ui.painter().rect_stroke(r.rect.expand(2.0), 3.0, stroke, egui::StrokeKind::Outside);
+                        }
+                        let tip = if rename.hint.is_empty() { t!("kit.list.rename.tip") } else { format!("{} – {}", t!("kit.list.rename.tip"), rename.hint) };
+                        r.on_hover_text(tip);
+                    }
+                    None => {
+                        ui.label(RichText::new(&item.title).strong().size(16.0));
+                    }
+                }
                 this.blocks(ui, &item.blocks, out);
             }
             None => {
@@ -251,7 +303,7 @@ impl PageView {
             }
         };
         if ui.available_width() < SIDE_BY_SIDE {
-            egui::ScrollArea::vertical().id_salt("kit.list.detail.rows").max_height(260.0).show(ui, |ui| entries(self, ui, st, out));
+            egui::ScrollArea::vertical().id_salt("kit.list.detail.rows").min_scrolled_height(260.0).max_height(260.0).show(ui, |ui| entries(self, ui, st, out));
             ui.separator();
             right(self, ui, out);
             return;
@@ -260,7 +312,7 @@ impl PageView {
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(width);
-                egui::ScrollArea::vertical().id_salt("kit.list.detail.rows").max_height(520.0).show(ui, |ui| entries(self, ui, st, out));
+                egui::ScrollArea::vertical().id_salt("kit.list.detail.rows").min_scrolled_height(520.0).max_height(520.0).show(ui, |ui| entries(self, ui, st, out));
             });
             ui.separator();
             // What is left of the width, so that long texts wrap instead of running out of the window.
@@ -311,6 +363,9 @@ impl PageView {
                         let (rect, r) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), Sense::hover());
                         let _ = rect;
                         egui::collapsing_header::paint_default_icon(ui, if marked { 1.0 } else { 0.0 }, &r);
+                        if !item.note.is_empty() {
+                            ui.add(egui::Label::new(RichText::new(&item.note).small().color(muted(ui))).selectable(false));
+                        }
                         if let Some(b) = &item.button
                             && ui.small_button(&b.label).clicked()
                         {
@@ -323,6 +378,11 @@ impl PageView {
                                 .inner_margin(egui::Margin::symmetric(5, 0))
                                 .show(ui, |ui| ui.label(RichText::new(tag).small().color(muted(ui))));
                         }
+                    }
+                    if let Some(p) = &item.picture {
+                        let (rect, _) = ui.allocate_exact_size(super::figures::picture_size(p, 12.0, 16.0, 48.0), Sense::hover());
+                        let fill = if item.state == Health::Ok { health_color(ui, Health::Ok) } else { accent(ui) };
+                        super::figures::picture(ui, rect, p, fill);
                     }
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
                         ui.add(egui::Label::new(RichText::new(&item.title).strong()).truncate().selectable(false));
@@ -400,11 +460,14 @@ mod tests {
         let ctx = egui::Context::default();
         let mut l = list();
         l.items[1].blocks = vec![crate::page::Block::Text { text: "inside".into() }];
+        l.items[1].picture = Some(crate::page::Picture { frame: [16, 9], rect: [0, 0, 8, 9] });
+        l.items[1].note = "yesterday".into();
+        l.items[1].rename = Some(crate::page::Rename { key: "games.1.name".into(), hint: "Recognised by r.exe".into() });
         l.add = Some(crate::page::Add { label: "+".into(), blocks: vec![] });
         for (grouped, side) in [(false, false), (true, false), (false, true), (true, true)] {
             for width in [900.0, 400.0] {
                 for items in [l.items.clone(), vec![]] {
-                    let mut st = State { grouped, side, open: Some("r".into()), chosen: Some("r".into()), adding: true, ..State::default() };
+                    let mut st = State { grouped, side, open: Some("r".into()), chosen: Some("r".into()), renaming: Some("r".into()), adding: true, ..State::default() };
                     let page = crate::page::Page { blocks: vec![crate::page::Block::List(List { items, ..l.clone() })] };
                     let mut pv = PageView::default();
                     let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0))), ..Default::default() };
@@ -418,6 +481,35 @@ mod tests {
                     assert!(commands.is_empty(), "{grouped} {side} {width}: nothing was clicked");
                 }
             }
+        }
+    }
+
+    /// With Detail on, the list keeps its height even when the page above it already fills the window – it used to
+    /// shrink to what was left of the window (two rows), although the page itself scrolls.
+    #[test]
+    fn the_side_list_keeps_its_height_low_on_the_page() {
+        let ctx = egui::Context::default();
+        let mut l = list();
+        l.items = (0..20).map(|i| item(&format!("g{i}"), &format!("Game {i:02}"), "active", None)).collect();
+        let page = crate::page::Page { blocks: vec![crate::page::Block::List(l)] };
+        for width in [900.0, 400.0] {
+            let mut st = State { side: true, ..State::default() };
+            let mut pv = PageView::default();
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 2000.0))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                ui.data_mut(|d| d.insert_temp(Id::unique(("kit.list", "t")), std::mem::take(&mut st)));
+                // What a page low in a scrolling window has left: hardly any height, though all of it can be seen.
+                ui.allocate_ui(egui::vec2(width, 40.0), |ui| pv.show(ui, &page));
+            });
+            out.textures_delta.clear();
+            let clip = out
+                .shapes
+                .iter()
+                .find(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == "Game 00"))
+                .map(|c| c.clip_rect.height())
+                .expect("the first row is drawn");
+            let want = if width > 500.0 { 500.0 } else { 250.0 };
+            assert!(clip >= want, "{width}: the rows are shown {clip} high");
         }
     }
 }

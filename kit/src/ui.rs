@@ -9,6 +9,7 @@ use crate::page::{Block, Page};
 use crate::proto::{Command, Health};
 use crate::t;
 
+mod figures;
 mod list;
 
 /// The blue of our headings on a dark ground – a lighter tone of egui's own selection blue, which marks what is
@@ -323,6 +324,8 @@ impl PageView {
                 section_folded(ui, title, (title, i), *open, |ui| self.blocks(ui, blocks, out));
             }
             Block::List(list) => self.list(ui, list, out),
+            Block::Tiles { tiles } => figures::tiles(ui, tiles),
+            Block::Screen(screen) => figures::screen(ui, screen, list::focus(ui.ctx(), &screen.list)),
             Block::Text { text } => {
                 ui.label(RichText::new(text).color(muted(ui)));
             }
@@ -363,6 +366,9 @@ impl PageView {
                     }
                 });
             }
+            Block::Choice { label, key, value, options } if options.iter().any(|o| o.picture.is_some()) => {
+                self.picture_choice(ui, label, key, value, options, out);
+            }
             Block::Choice { label, key, value, options } => {
                 ui.horizontal_wrapped(|ui| {
                     if !label.is_empty() {
@@ -382,11 +388,6 @@ impl PageView {
                 });
             }
             Block::Entry { label, key, value, secret } => {
-                // Handed over a moment ago: until the program's page shows it (or half a second), the typed text
-                // stays – otherwise the old value would flash up.
-                if self.typing.as_ref().is_some_and(|t| &t.key == key && t.left.is_some_and(|at| &t.text == value || at.elapsed() > Duration::from_millis(500))) {
-                    self.typing = None;
-                }
                 let beside = fits_beside(ui, label, 280.0);
                 if !beside {
                     ui.label(label);
@@ -395,23 +396,8 @@ impl PageView {
                     if beside {
                         ui.label(label);
                     }
-                    let mut text = self.typing.as_ref().filter(|t| &t.key == key).map(|t| t.text.clone()).unwrap_or_else(|| value.clone());
                     let width = 280.0_f32.min(ui.available_width());
-                    let r = ui.add(egui::TextEdit::singleline(&mut text).password(*secret).desired_width(width));
-                    if r.has_focus() || r.changed() {
-                        self.typing = Some(Typing { key: key.clone(), text: text.clone(), left: None });
-                    }
-                    // Leaving the field (a click elsewhere, Tab, Enter) hands the text over – once, and only if it
-                    // differs from what the program has.
-                    if r.lost_focus() {
-                        if &text != value {
-                            out.push(Command::Set { key: key.clone(), value: text.clone().into() });
-                            self.typing = Some(Typing { key: key.clone(), text, left: Some(Instant::now()) });
-                            ui.ctx().request_repaint_after(Duration::from_millis(550));
-                        } else {
-                            self.typing = None;
-                        }
-                    }
+                    self.line(ui, key, value, |t| egui::TextEdit::singleline(t).password(*secret).desired_width(width), out);
                 });
             }
             Block::Buttons { buttons } => {
@@ -427,6 +413,33 @@ impl PageView {
                 ui.label(RichText::new(format!("⚠ {}", t!("kit.page.newer_toolbox"))).color(warn(ui)));
             }
         }
+    }
+}
+
+impl PageView {
+    /// A text field for the setting `key` (now `value`), drawn as `look` says (its text is replaced). The program
+    /// hears of it when the field is left – a click elsewhere, Tab, Enter –, once, and only if the text changed.
+    fn line(&mut self, ui: &mut egui::Ui, key: &str, value: &str, look: impl for<'t> FnOnce(&'t mut String) -> egui::TextEdit<'t>, out: &mut Vec<Command>) -> egui::Response {
+        // Handed over a moment ago: until the program's page shows it (or half a second), the typed text stays –
+        // otherwise the old value would flash up.
+        if self.typing.as_ref().is_some_and(|t| t.key == key && t.left.is_some_and(|at| t.text == value || at.elapsed() > Duration::from_millis(500))) {
+            self.typing = None;
+        }
+        let mut text = self.typing.as_ref().filter(|t| t.key == key).map(|t| t.text.clone()).unwrap_or_else(|| value.to_string());
+        let r = ui.add(look(&mut text));
+        if r.has_focus() || r.changed() {
+            self.typing = Some(Typing { key: key.to_string(), text: text.clone(), left: None });
+        }
+        if r.lost_focus() {
+            if text != value {
+                out.push(Command::Set { key: key.to_string(), value: text.clone().into() });
+                self.typing = Some(Typing { key: key.to_string(), text, left: Some(Instant::now()) });
+                ui.ctx().request_repaint_after(Duration::from_millis(550));
+            } else {
+                self.typing = None;
+            }
+        }
+        r
     }
 }
 
@@ -507,7 +520,7 @@ mod tests {
     /// commands.
     #[test]
     fn a_page_is_drawn_without_a_window() {
-        use crate::page::{Block, Page};
+        use crate::page::{Area, Block, ChoiceOption, Look, Page, Picture, Screen, Tile};
         let page = Page {
             blocks: vec![Block::Section {
                 open: true,
@@ -520,6 +533,15 @@ mod tests {
                 ],
             }],
         };
+        let mut page = page;
+        let half = Picture { frame: [5120, 1440], rect: [0, 0, 2560, 1440] };
+        let option = |v: &str| ChoiceOption { value: v.into(), label: v.into(), state: None, picture: Some(half), text: "2560×1440".into() };
+        let area = |look| Area { rect: [0, 0, 2560, 1440], label: "Left".into(), text: "held".into(), look, item: String::new() };
+        page.blocks.extend([
+            Block::Tiles { tiles: vec![Tile { caption: "A".into(), value: "1".into(), ..Tile::default() }; 5] },
+            Block::Screen(Screen { size: [5120, 1440], taskbar: 60, areas: vec![area(Look::Plain), area(Look::Active), area(Look::Chosen)], ..Screen::default() }),
+            Block::Choice { label: "Zone".into(), key: "zone".into(), value: "a".into(), options: vec![option("a"), option("b")] },
+        ]);
         let ctx = egui::Context::default();
         super::theme(&ctx, "light", 1.25);
         let mut view = super::PageView::default();
