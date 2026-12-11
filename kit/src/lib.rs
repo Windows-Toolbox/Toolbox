@@ -34,6 +34,8 @@ pub mod tray;
 pub mod ui;
 #[cfg(feature = "runtime")]
 pub mod update;
+#[cfg(feature = "window")]
+pub mod window;
 
 /// The newest protocol this kit speaks (DESIGN.md 4.3). Both sides of a pipe use the smaller of their two numbers.
 pub const PROTOCOL: u32 = 1;

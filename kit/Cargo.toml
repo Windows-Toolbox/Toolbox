@@ -11,10 +11,14 @@ description = "What the Windows Toolbox and its programs share: settings, pages,
 # the Windows bindings are not compiled a second time just to write a manifest.
 default = ["runtime"]
 runtime = ["dep:egui", "dep:serde", "dep:windows-sys", "dep:ed25519-dalek", "dep:miniz_oxide", "dep:sha2"]
+# The program's settings page in a window of its own, when no Toolbox shows it (kit::window, DESIGN.md 4.4).
+# Brings eframe along: an exe grows by some MB, the background process stays without it in memory.
+window = ["runtime", "dep:eframe"]
 build = []
 
 [dependencies]
 serde_json.workspace = true
+eframe = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 egui = { workspace = true, optional = true }
 ed25519-dalek = { workspace = true, optional = true }

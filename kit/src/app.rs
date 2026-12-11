@@ -568,12 +568,13 @@ fn own_icon<P: Program>(rt: Runtime<P>) {
     tray::run_loop();
 }
 
-/// "Settings" in the program's own tray menu: its page in the Toolbox. If none runs, the Toolbox that last said
-/// `hello` is started for it (without its window, then on this page); only without one, a message names the
-/// settings file.
+/// "Settings" in the program's own tray menu: its page in the running Toolbox. If none runs, the page opens in a
+/// window of the program's own (feature `window`, `kit::window`) – no Toolbox is started for it (the user's choice,
+/// 2026-12-11). Only a program without that feature starts the Toolbox that last said `hello` (without its window,
+/// then on this page), and without one it names its settings file in a message.
 fn settings<P: Program>(rt: &Runtime<P>, name: &str) {
     let id = P::META.id;
-    if open_in_toolbox(id) {
+    if open_in_toolbox(id) || page_window() {
         return;
     }
     let exe = rt.lock().settings.extra(TOOLBOX_EXE_KEY).and_then(|v| v.as_str()).map(PathBuf::from).filter(|p| p.is_file());
@@ -590,6 +591,58 @@ fn settings<P: Program>(rt: &Runtime<P>, name: &str) {
         let text = crate::t!("kit.tray.no_toolbox", file = data_dir().join("settings.json").display());
         message_box(&name, &text, false);
     });
+}
+
+/// Internal argument between our own processes: this process is the program's settings window (`kit::window`).
+pub const PAGE_WINDOW: &str = "--page-window";
+
+/// The settings window's process while it may be open.
+static PAGE_WINDOW_PID: Mutex<Option<u32>> = Mutex::new(None);
+
+/// Opens the program's page in a window of its own – or brings the one already open to the front. `false` if the
+/// program has no such window (built without the feature `window`) or it could not be started.
+fn page_window() -> bool {
+    if !cfg!(feature = "window") {
+        return false;
+    }
+    let mut pid = PAGE_WINDOW_PID.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(open) = *pid
+        && !crate::process::wait_exit(open, Duration::ZERO)
+    {
+        to_front(open);
+        return true;
+    }
+    match std::env::current_exe().and_then(|exe| crate::process::spawn(&exe, &[PAGE_WINDOW])) {
+        Ok(started) => {
+            *pid = Some(started);
+            true
+        }
+        Err(e) => {
+            log(&format!("the settings window could not be started: {e}"));
+            false
+        }
+    }
+}
+
+/// Brings the visible window of process `pid` to the front (restored if it was minimised).
+fn to_front(pid: u32) {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    unsafe extern "system" fn each(hwnd: HWND, wanted: LPARAM) -> windows_sys::core::BOOL {
+        let mut of = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut of);
+            if of == wanted as u32 && IsWindowVisible(hwnd) != 0 && GetWindow(hwnd, GW_OWNER).is_null() {
+                if IsIconic(hwnd) != 0 {
+                    ShowWindow(hwnd, SW_RESTORE);
+                }
+                SetForegroundWindow(hwnd);
+                return 0;
+            }
+        }
+        1
+    }
+    unsafe { EnumWindows(Some(each), pid as LPARAM) };
 }
 
 /// A message box on a thread of its own – the caller (the tray's message loop, a worker) goes on meanwhile.
@@ -749,6 +802,19 @@ pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'sta
     let id = P::META.id;
     init(&P::META);
     let args: Vec<String> = std::env::args().collect();
+    // The settings window: a second process, started by "Settings" when no Toolbox shows the page.
+    if args.iter().any(|a| a == PAGE_WINDOW) {
+        #[cfg(feature = "window")]
+        {
+            let settings = Settings::<P::Settings>::load(data_dir().join("settings.json"));
+            let look: Look = settings.extra(LOOK_KEY).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            i18n::set_language(&look.language);
+            let manifest = crate::manifest::Manifest::parse(P::META.manifest).ok();
+            let name = manifest.map(|m| m.name.get(&look.language).to_string()).unwrap_or_else(|| id.to_string());
+            crate::window::run(id, &name, &look);
+        }
+        return;
+    }
     // The new version after an update: the old one is still giving up the pipe.
     if let Some(pid) = args.iter().position(|a| a == AFTER).and_then(|i| args.get(i + 1)?.parse::<u32>().ok()) {
         crate::process::wait_exit(pid, AFTER_WAIT);

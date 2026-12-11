@@ -16,7 +16,9 @@ name = { de = "Kit-Demo", en = "Kit Demo" }
 description = { de = "Das kleinste Kit-Programm: ein Schalter, ein Regler, eine Statuszeile. Zum Ausprobieren und für die Tests des Kits.", en = "The smallest kit program: one switch, one slider, one live status line. For trying things out and for the kit's tests." }
 
 [dependencies]
-kit.workspace = true
+# `window`: its settings page in a window of its own without a Toolbox – the demo shows it, and the kit's test of
+# that window is built along with it.
+kit = { workspace = true, features = ["window"] }
 serde.workspace = true
 
 [dev-dependencies]

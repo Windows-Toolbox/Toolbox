@@ -390,11 +390,15 @@ How: a page is *described* with building blocks (section, text, choice, switch, 
 - **Without the Toolbox**: the program's tray menu has "Settings". If a Toolbox is there, it opens it on this page;
   if none runs, the program starts the Toolbox it last knew (2026-12-09, section 6) on this page. Without any
   Toolbox the program shows the same page in a small window of its own – the kit function that draws a page in the
-  Toolbox draws it there as well. One description, one renderer, two places. **Not built yet**: that window needs
-  egui in every background program (Discord Plus, Screen Zones, Steam Shortcuts grow from ~1.3 to ~8–10 MB – fine
-  by the user, 2026-12-09, as long as it is written once: a window around `ui::PageView` in the kit, behind a
-  Cargo feature; no program writes egui code for it). Until then "Settings" without any Toolbox says where the
-  settings file is, and what works without a window is in the program's own tray menu (section 6).
+  Toolbox draws it there as well. One description, one renderer, two places. **Built 2026-12-09** as
+  `kit::window`, written once for every program: a program switches on the kit's feature `window` (one line in its
+  `Cargo.toml`) and writes no egui code. The window is a second process of the same exe (`--page-window`), at the
+  bottom right over the tray; it talks to the background over the program's pipe exactly like the Toolbox's window
+  (`hello` wanting page and status, `set` and `action` back, toasts) and closes when the program ends. A second
+  "Settings" brings the open one to the front. The price, accepted by the user: Discord Plus, Screen Zones and
+  Steam Shortcuts grow from ~1.3 to ~8–10 MB; the background process does not load egui. It opens whenever the
+  Toolbox does not run – no Toolbox is started for it (user's decision 2026-12-11). A program without the feature
+  still starts the Toolbox, and without one names its settings file in a message.
 - **Scripts** keep `options` in the manifest; the Toolbox turns them into the same page data itself and writes
   the file the script reads.
 
@@ -551,9 +555,9 @@ on the Hardware Monitor page, "Temperatures in the taskbar", turns them on. Defa
 shows icons of its own. **The program decides which**: its live displays (uids 2–4; the n-th entry of `live` is
 always the same uid) – the Hardware Monitor its two numbers and nothing else; only a program that names none gets
 its own symbol (uid 1), so that it stays reachable (user's decision 2026-11-27). Each icon has the status line as
-tooltip and the same menu: its menu entries, then **Settings** (its page in the Toolbox – if none runs, the Toolbox
-is started for it, from where it lay at its last `hello`, 15.1; only without one a message names the settings
-file), **Start with Windows** (background programs; a check mark when on – the same entry the switch on its page
+tooltip and the same menu: its menu entries, then **Settings** (its page in the running Toolbox – if none runs, the page
+opens in a window of the program's own, 4.4, and no Toolbox is started for it, user's decision 2026-12-11; only a
+program without that window starts the Toolbox from where it lay at its last `hello`, 15.1), **Start with Windows** (background programs; a check mark when on – the same entry the switch on its page
 writes, and the same rule: off only removes this copy's), **Check for updates** (programs with a repository,
 section 9) and **Quit**. What a menu entry answers – in the Toolbox a toast – comes as a message box. Windows lists
 the icons under the program's own name in its taskbar settings. A program of an older kit does not say so in its
@@ -952,8 +956,7 @@ and Last Bastion, M3 Discord Plus, M5 Cube Game, plus Screen Zones and Steam Sho
   (Explorer's `Temp1_<name>.zip`, 7-Zip's `7zO…`, WinRAR's `Rar$EX…`) or from a folder whose `data\` it cannot
   write, with a message in the language of Windows that says what to do. Checked with a real exe in both places.
 - **Done 2026-11-27**: a kit program that runs without a Toolbox offers updates itself (section 9).
-- **Still open**: a program's own settings window without a Toolbox (4.4) – it needs egui in every background
-  program.
+- **Done 2026-12-09**: a program's own settings window without a Toolbox (4.4, `kit::window`, feature `window`).
 
 **M4 – Hardware Monitor in Rust** – done 2026-11-24. Before, its repo held a Rust program that connected
 the Python monitor to the Toolbox (page, Start/Stop, status, settings); the monitor itself – sensors, tray icons,
@@ -1352,7 +1355,7 @@ they are built and written back here.
 | `page` | `Page { blocks }` · `Block` (15.2) · `Builder::{section, section_closed, text, status, switch, slider, choice, choice_marked, choice_pictures, entry, secret, buttons, tiles, screen, list, finish}` · `ListBuilder::{group, sort, empty, add, item, item_renamed}` · `apply_set(&settings, key, value) -> Result<T, String>` · `lookup(&value, key)` – a key may be a path (`games.0.zone`, 15.2) · `check_keys::<Settings>(page)` for the test, `check_keys_with(&settings, page)` for a page whose keys point into a list |
 | `proto` | `Command`, `State`, `Status`, `Health`, `Tray`, `MenuEntry`, `Live`, `ToolboxHello`, `Want`, `AgentCommand`, `PROTOCOL` – the messages of 15.1 as serde types |
 | `ipc` | `pipe_name(id)` · `Server::bind(id)` (`AlreadyExists` = runs already) · `Server::accept()` · `connect(id)` · `connect_wait(id, timeout)` · `exists(id)` · `Conn::{send, send_line, read, read_line, close}` · `TOOLBOX` · `sandbox()` |
-| `ui` | `theme(ctx, theme, zoom)` · `theme_with(ctx, theme, zoom, Density)` · `tab_bar(ui, labels, chosen)` · `segmented(ui, salt, choices, chosen)` · `caption(ui, text)` / `caption_galley` – the compact look (7) · `THEMES` · `PageView::show(ui, &Page) -> Vec<Command>` · `Toast::{show, ui}` · `link_target(&response, target)` / `hovered_target(ctx)` – the bottom bar · `viewport(title)` – how every window starts out · `use_program_icon()` · `no_window(title, error)` – the message when OpenGL is missing · `heading(ui, text)` · `section(ui, title, salt, add)` · `hint(ui, text)` · `bar_button(ui, text, chosen)` – the editor's building blocks · `ACCENT`, `GOOD`, `WARN`, `BAD`, `accent()`, `good()`, `warn()`, `bad()`, `muted()`, `health_color()` |
+| `ui` | `theme(ctx, theme, zoom)` · `theme_with(ctx, theme, zoom, Density)` · `tab_bar(ui, labels, chosen)` · `segmented(ui, salt, choices, chosen)` · `caption(ui, text)` / `caption_galley` – the compact look (7) · `THEMES` · `PageView::show(ui, &Page) -> Vec<Command>` · `Toast::{show, ui}` · `link_target(&response, target)` / `hovered_target(ctx)` – the bottom bar · `viewport(title)` – how every window starts out · `viewport_in_corner(title, size)` / `bottom_right(size)` – at the bottom right of the screen the mouse is on · `system_scale()` · `work_area(x, y)` · `use_program_icon()` · `no_window(title, error)` – the message when OpenGL is missing · `heading(ui, text)` · `section(ui, title, salt, add)` · `hint(ui, text)` · `bar_button(ui, text, chosen)` – the editor's building blocks · `ACCENT`, `GOOD`, `WARN`, `BAD`, `accent()`, `good()`, `warn()`, `bad()`, `muted()`, `health_color()` |
 | `tray` | `create(handler) -> Waker` · `run_loop()` · `Tray::{set_icon(uid, Icon, tip), remove_icon, quit}` – setting what an icon shows already costs nothing · `Tray::left(uid)` – where an icon stands in the taskbar (`None` in the overflow) · `Icon::{Program, Text(text, color, stripe)}` · `program_icon(size)` · `text_icon(text, color, stripe)` · `health_color(Health)` – the colour of a live display · `Event::{LeftClick(uid), Menu, Chosen, Wake, EndSession}` (Windows ends the session – save now), `Item` · `forget(uid)` – removes an icon at once from any thread, for a process about to end (otherwise it stays until the mouse passes over it) |
 | `process` | `Job::{create, open, spawn, active_processes, terminate}` · `job_name(id)` · `spawn(exe, args)` – without a console window · `open(target)` – a file, a folder, an address · `copy_text(text)` – the clipboard, for a page's "Copy" button · `wait_exit(pid, timeout)` · `running(exe) -> pids` · `quote(arg)` · `run_task(name)` – a scheduled task, through `schtasks /run` (M4) · `efficiency_mode(on)` – Windows 11's efficiency mode and idle priority for this process (M4) |
 | `i18n` | `t!("id")`, `t!("id", name = value)` · `texts!()` – loads the program's `assets\i18n.json` · `LANGUAGES` · `set_language(lang)` · `language()` · `system_language()` · `check_ids(crate_dir)` for the test |
@@ -1360,6 +1363,7 @@ they are built and written back here.
 | `build` | `build::manifest()` for `build.rs` (15.4): `program.json`, the facts for `meta!()`, and the resource with icon, name and version – written by hand as a `.res` file, so no resource compiler has to be installed |
 | `autostart` | `read(id) -> Entry { state, target }` · `state(id) -> Off/On/DisabledByWindows` – also reads Windows' "switched off" note · `set(id, Some(exe) / None)` – `Some` switches a disabled entry back on · `repair(id, exe)` – re-points an entry whose exe no longer exists (moved folder), leaves one whose exe exists alone · `all()` – the ids of every `WindowsToolbox.<id>` entry (Clean up) · `ARGUMENT` (`--autostart`: started by Windows, no window) · direct registry calls in HKCU, no PowerShell |
 | `http` | `get(url, headers, limit)` · `post_form(url, fields, limit)` · `Response::{status, body, ok(), text()}` · `encode(s)` – through WinHTTP (part of Windows: no crate, the PC's proxy and certificates); `https://` only, fixed user agent `windows-toolbox`, nothing about the user or the PC sent along |
+| `window` | (feature `window`) `run(id, name, &Look)` – the program's settings page in a window of its own, a second process started with `app::PAGE_WINDOW` (4.4) |
 | `update` | `latest(repository, id) -> Option<Release { version, zip: Option, signature: Option }>` – a release without our two files still tells its version · `download(release, key)` – checks the signature before anything else · `install(zip, folder, id, newer_than) -> Manifest` – the manifest inside the signed zip must name `id` and a newer version; names outside the folder or in `data\` refused; unpacked aside first, files in use put aside, a failed swap undone · `clean_up(folder)` – what an update put aside · `developer_copy(home)` – own builds are not updated · `verify`, `compare_versions`, `base64_encode/decode`, `zip::{write, read}` (stored + deflate, `miniz_oxide`) · `KEY` |
 | `setup` | `Step::{Winget { id, name, service }, Download { name, version, url, sha256, into }, Copy { file, into }, Task { run }}` · `Step::name()` · `done(id, &step) -> Done::{Yes, No, Outdated}` · `pending(id, &steps)` · `present(id)` – task or protected folder there · `run(id, &steps, description)` – downloads, then one admin prompt · `remove(id, &steps, with_winget)` · `remove_all(&ids)` – Clean up / Uninstall all · `installed() -> ids` · `protected_root()`, `protected_dir(id)`, `task_name(id)` · `service_exists(name)` · `HELPER` (`--kit-setup`) · `ROOT_VARIABLE` for tests (section 9) |
 
