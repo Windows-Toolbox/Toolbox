@@ -11,6 +11,8 @@ pub mod app;
 #[cfg(feature = "runtime")]
 pub mod autostart;
 #[cfg(feature = "runtime")]
+pub mod file;
+#[cfg(feature = "runtime")]
 pub mod http;
 #[cfg(feature = "runtime")]
 pub mod i18n;
