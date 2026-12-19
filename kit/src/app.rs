@@ -238,6 +238,33 @@ struct Inner<P: Program> {
     /// The worker waits with the workers off (`sleep`, `wait_running`) or has returned: its work is put away. What
     /// `finish` waits for.
     resting: bool,
+    /// Whether the workers ran when the worker last looked (the end of its last `sleep` or `wait_running`). A
+    /// `sleep` with the workers off while this is still true means they were switched off during a round: the
+    /// worker has not seen it yet, let alone put its work away – so that `sleep` is no rest.
+    seen_running: bool,
+}
+
+/// What wakes the worker, seen from another thread ([`Runtime::news`]).
+pub struct News<P: Program> {
+    rt: Runtime<P>,
+    nudges: u64,
+    running: bool,
+}
+
+impl<P: Program> News<P> {
+    /// Waits – without using the CPU – until there is news since the last `wait` (or since `Runtime::news`), or
+    /// until the time is over. Returns whether there was news.
+    pub fn wait(&mut self, time: Duration) -> bool {
+        let until = Instant::now() + time;
+        let mut g = self.rt.lock();
+        while g.nudges == self.nudges && g.running == self.running {
+            let Some(left) = until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else { break };
+            g = self.rt.inner.1.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        let news = g.nudges != self.nudges || g.running != self.running;
+        (self.nudges, self.running) = (g.nudges, g.running);
+        news
+    }
 }
 
 /// The running program, as its worker sees it.
@@ -289,6 +316,7 @@ impl<P: Program> Runtime<P> {
             g = self.inner.1.wait(g).unwrap_or_else(|e| e.into_inner());
         }
         g.resting = false;
+        g.seen_running = true;
     }
 
     /// What a worker does between two rounds of its work: waits – without using the CPU – until the time is over,
@@ -299,6 +327,14 @@ impl<P: Program> Runtime<P> {
         let mut g = self.lock();
         let running = g.running;
         if !running {
+            if g.seen_running {
+                // Switched off during the round (Quit, a shutdown): back at once, so that the worker sees it and
+                // puts its work away before `finish` ends the process – only its next `sleep` is a rest (found
+                // 2026-12-12: up to five minutes of the Hardware Monitor's power log were lost).
+                g.seen_running = false;
+                g.slept = g.nudges;
+                return;
+            }
             g.resting = true;
             self.inner.1.notify_all();
         }
@@ -309,7 +345,17 @@ impl<P: Program> Runtime<P> {
             g = self.inner.1.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0;
         }
         g.slept = g.nudges;
+        g.seen_running = g.running;
         g.resting = false;
+    }
+
+    /// For another thread of the program, not the worker: what wakes `sleep` (a changed setting, a button, Start,
+    /// Stop, `nudge`), to wait for with [`News::wait`]. Not `sleep` itself: that one also tells `finish` whether the
+    /// worker has put its work away – called from a second thread, it would let Quit end the program while the
+    /// worker is still busy (found 2026-12-19 in Screen Zones: the mouse could stay held in a window).
+    pub fn news(&self) -> News<P> {
+        let g = self.lock();
+        News { rt: self.clone(), nudges: g.nudges, running: g.running }
     }
 
     /// Wakes the worker from `sleep` at once – another thread of the program has news for it (e.g. its own window
@@ -758,21 +804,8 @@ fn announce(id: &'static str) {
 /// How long `finish` waits for the worker to put its work away.
 const PUT_AWAY: Duration = Duration::from_secs(3);
 
-fn finish<P: Program>(rt: &Runtime<P>, mut g: MutexGuard<'_, Inner<P>>) -> ! {
-    // The workers off, and a moment for the worker to put its work away (the Hardware Monitor saves its logs when
-    // its work ends) – without it, Quit and a Windows shutdown cut that off (found 2026-11-24).
-    if g.running {
-        g.running = false;
-        rt.inner.1.notify_all();
-    }
-    let until = Instant::now() + PUT_AWAY;
-    while !g.resting {
-        let Some(left) = until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else {
-            log("the worker did not end its work in time");
-            break;
-        };
-        g = rt.inner.1.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0;
-    }
+fn finish<P: Program>(rt: &Runtime<P>, g: MutexGuard<'_, Inner<P>>) -> ! {
+    let mut g = put_away(rt, g);
     // Whatever happens below, the process ends: a Toolbox that does not read must not keep it alive.
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(2));
@@ -791,6 +824,24 @@ fn finish<P: Program>(rt: &Runtime<P>, mut g: MutexGuard<'_, Inner<P>>) -> ! {
         let _ = c.conn.send(&State::Bye);
     }
     std::process::exit(0);
+}
+
+/// The workers off, and a moment for the worker to put its work away (the Hardware Monitor saves its logs when its
+/// work ends) – without it, Quit and a Windows shutdown cut that off (found 2026-11-24).
+fn put_away<'a, P: Program>(rt: &'a Runtime<P>, mut g: MutexGuard<'a, Inner<P>>) -> MutexGuard<'a, Inner<P>> {
+    if g.running {
+        g.running = false;
+        rt.inner.1.notify_all();
+    }
+    let until = Instant::now() + PUT_AWAY;
+    while !g.resting {
+        let Some(left) = until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else {
+            log("the worker did not end its work in time");
+            break;
+        };
+        g = rt.inner.1.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0;
+    }
+    g
 }
 
 /// Starts the program's background role and never returns. `worker` runs on a thread of its own and gets the
@@ -843,7 +894,7 @@ pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'sta
     i18n::set_language(&look.language);
     let mut program = program;
     program.applied(&settings.value);
-    let inner = Inner { program, settings, look, running: workers, clients: vec![], save_due: None, last_status: None, last_page: None, last_tray: None, own_icon: false, nudges: 0, slept: 0, waker: None, resting: false };
+    let inner = Inner { program, settings, look, running: workers, clients: vec![], save_due: None, last_status: None, last_page: None, last_tray: None, own_icon: false, nudges: 0, slept: 0, waker: None, resting: false, seen_running: workers };
     let rt = Runtime { inner: Arc::new((Mutex::new(inner), Condvar::new())) };
     // What Windows remembers by path follows a moved folder (section 2), and what an update put aside is removed.
     std::thread::spawn(move || {
@@ -1031,5 +1082,111 @@ mod place_tests {
         std::fs::write(ok.join("blocked"), b"").unwrap();
         assert_eq!(wrong_place(&ok, &ok.join("blocked").join("data")), Some("kit.start.read_only"));
         std::fs::remove_dir_all(&ok).ok();
+    }
+}
+
+#[cfg(test)]
+mod put_away_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Busy;
+    impl Program for Busy {
+        type Settings = ();
+        const META: Meta = Meta { id: "kit_put_away_test", version: "0", dist: "", manifest: "" };
+        fn page(&self, _p: &mut Builder, _s: &()) {}
+        fn status(&self, running: bool) -> Status {
+            Status { running, ..Default::default() }
+        }
+    }
+
+    fn runtime(workers: bool) -> Runtime<Busy> {
+        let settings = Settings::<()>::load(std::env::temp_dir().join(format!("kit-put-away-{}.json", std::process::id())));
+        let inner = Inner { program: Busy, settings, look: Look::default(), running: workers, clients: vec![], save_due: None, last_status: None, last_page: None, last_tray: None, own_icon: false, nudges: 0, slept: 0, waker: None, resting: false, seen_running: workers };
+        Runtime { inner: Arc::new((Mutex::new(inner), Condvar::new())) }
+    }
+
+    /// A worker like the Hardware Monitor's: rounds while running, saves when they end, rests in `sleep`.
+    fn start_worker(rt: &Runtime<Busy>, round: Duration, saved: &Arc<AtomicBool>) {
+        let (rt, saved) = (rt.clone(), saved.clone());
+        std::thread::spawn(move || {
+            loop {
+                while !rt.running() {
+                    rt.sleep(Duration::from_secs(3600));
+                }
+                while rt.running() {
+                    std::thread::sleep(round); // the round's work
+                    rt.sleep(Duration::from_secs(5));
+                }
+                saved.store(true, Ordering::SeqCst);
+            }
+        });
+    }
+
+    /// Quit in the middle of a round: the worker ends the round, sees the stop and saves – before `finish` goes on
+    /// (before 2026-12-19 its next `sleep` counted as a rest and the save was cut off).
+    #[test]
+    fn quit_during_a_round_waits_for_the_save() {
+        for _ in 0..3 {
+            let rt = runtime(true);
+            let saved = Arc::new(AtomicBool::new(false));
+            start_worker(&rt, Duration::from_millis(400), &saved);
+            std::thread::sleep(Duration::from_millis(100)); // now in the round
+            let started = Instant::now();
+            let g = put_away(&rt, rt.lock());
+            assert!(saved.load(Ordering::SeqCst), "the save was cut off");
+            assert!(g.resting && started.elapsed() < PUT_AWAY, "it rests again, without waiting for the time limit");
+        }
+    }
+
+    /// Another thread that waits for news (like the one in Screen Zones that wakes its message loop) does not tell
+    /// `finish` that the work is put away – and it does see Stop and a nudge.
+    #[test]
+    fn news_of_another_thread_leave_the_worker_alone() {
+        let rt = runtime(true);
+        let saved = Arc::new(AtomicBool::new(false));
+        start_worker(&rt, Duration::from_millis(400), &saved);
+        let woken = Arc::new(Mutex::new(0));
+        {
+            let (rt, woken) = (rt.clone(), woken.clone());
+            std::thread::spawn(move || {
+                let mut news = rt.news();
+                loop {
+                    if news.wait(Duration::from_secs(3600)) {
+                        *woken.lock().unwrap() += 1;
+                    }
+                }
+            });
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        rt.nudge();
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(*woken.lock().unwrap(), 1, "a nudge wakes it");
+        let g = put_away(&rt, rt.lock()); // the worker is in its round
+        assert!(saved.load(Ordering::SeqCst), "the other thread let Quit cut the save off");
+        drop(g);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(*woken.lock().unwrap(), 2, "Stop wakes it");
+    }
+
+    /// Quit while the worker sleeps between rounds, and while it rests with the workers off: no waiting either.
+    #[test]
+    fn quit_while_sleeping_or_stopped_is_quick() {
+        let rt = runtime(true);
+        let saved = Arc::new(AtomicBool::new(false));
+        start_worker(&rt, Duration::from_millis(1), &saved);
+        std::thread::sleep(Duration::from_millis(100)); // now in the sleep after a round
+        let started = Instant::now();
+        let g = put_away(&rt, rt.lock());
+        assert!(saved.load(Ordering::SeqCst) && g.resting && started.elapsed() < Duration::from_millis(500));
+        drop(g);
+
+        let rt = runtime(false);
+        let saved = Arc::new(AtomicBool::new(false));
+        start_worker(&rt, Duration::from_millis(1), &saved);
+        std::thread::sleep(Duration::from_millis(100));
+        let started = Instant::now();
+        let g = put_away(&rt, rt.lock());
+        assert!(g.resting && started.elapsed() < Duration::from_millis(500), "a stopped worker rests at once");
     }
 }
