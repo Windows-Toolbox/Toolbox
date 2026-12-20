@@ -223,16 +223,16 @@ pub fn text_icon(text: &str, color: u32, stripe: Option<u32>) -> HICON {
 }
 
 /// The program's icon small in the top left corner and `text` (one character) large beside it in `color`
-/// (0x00BBGGRR) – Multiclaude: its logo with the active account's number (`Live::logo`). The logo takes 7/10 of
-/// the icon; where the text covers it, a gap of a pixel (two from 28 px on) keeps them apart. For a sharp logo the
-/// exe's icon should hold that size too (14 px for a 20 px icon), else Windows shrinks the next bigger one.
+/// (0x00BBGGRR) – Multiclaude: its logo with the active account's number (`Live::logo`). The logo takes 17/20 of
+/// the icon (7/10 until 2026-12-20: the user wanted the logo larger), the text 7/10 of its height in the bottom right;
+/// where the text covers the logo, a gap of a pixel (two from 28 px on) keeps them apart. For a sharp logo the exe's
+/// icon should hold that size too (17 px for a 20 px icon), else Windows shrinks the next bigger one.
 pub fn logo_icon(text: &str, color: u32) -> HICON {
     let size = icon_size();
-    let logo = size * 7 / 10;
+    let logo = size * 17 / 20;
     let under = logo_pixels(logo);
-    // The text as in `text_icon` with one or two characters, its middle at 7/10 across and a bit below the middle,
-    // a pixel of air under it at 20 px.
-    let alpha = text_alpha(size, text, size * 4 / 5, RECT { left: size * 2 / 5, top: size / 5, right: size, bottom: size - size / 20 });
+    // The text smaller than in `text_icon`, its middle at 3/4 across and 13/20 down.
+    let alpha = text_alpha(size, text, size * 7 / 10, RECT { left: size / 2, top: size * 3 / 10, right: size, bottom: size });
     let gap = (size / 14).max(1);
     let (cr, cg, cb) = (color & 0xff, (color >> 8) & 0xff, (color >> 16) & 0xff);
     let mut px = vec![0u32; (size * size) as usize];
