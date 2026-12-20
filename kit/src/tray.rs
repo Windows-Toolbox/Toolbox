@@ -53,6 +53,8 @@ pub enum Icon<'a> {
     /// 1–3 characters in a colour (0x00BBGGRR) on transparent ground, optionally with a stripe under them
     /// (0x00RRGGBB).
     Text(&'a str, u32, Option<u32>),
+    /// The program's icon small, one character large beside it in a colour (0x00BBGGRR) – `logo_icon`.
+    Logo(&'a str, u32),
 }
 
 /// Wakes the tray thread from any thread (posts a message; the loop sleeps otherwise).
@@ -108,6 +110,7 @@ impl Tray {
         n.hIcon = match icon {
             Icon::Program => program_icon(unsafe { GetSystemMetrics(SM_CXSMICON) }),
             Icon::Text(text, color, stripe) => text_icon(text, color, stripe),
+            Icon::Logo(text, color) => logo_icon(text, color),
         };
         copy_tip(&mut n.szTip, tip);
         unsafe {
@@ -194,62 +197,157 @@ pub fn health_color(state: crate::proto::Health) -> u32 {
 /// An icon showing `text` (1–3 characters) in `color` (0x00BBGGRR) on transparent ground, in the size the taskbar
 /// shows it (20 px at 125 %): drawn at 32 px and shrunk by Windows, the digits filled the whole icon and went soft.
 pub fn text_icon(text: &str, color: u32, stripe: Option<u32>) -> HICON {
+    let size = icon_size();
+    // Bahnschrift (in Windows since 10 1709): narrow, tall digits like a display – the user's choice
+    // (2026-11-27). 16 px in a 20 px icon, smaller for three characters.
+    let height = size * if text.chars().count() <= 2 { 4 } else { 3 } / 5;
+    // The stripe: 2 rows at 16–20 px, a pixel of room on each side per 7 px of width.
+    let rows = (size / 10).max(2);
+    let inset = (size * 3 / 20).max(2);
+    // With a stripe the number moves up to make room for it, with a row of air between them.
+    let r = RECT { left: 0, top: 0, right: size, bottom: if stripe.is_some() { size - rows - 1 } else { size } };
+    let alpha = text_alpha(size, text, height, r);
+    let (cr, cg, cb) = (color & 0xff, (color >> 8) & 0xff, (color >> 16) & 0xff);
+    let mut px: Vec<u32> = alpha.iter().map(|&a| (a << 24) | ((cr * a / 255) << 16) | ((cg * a / 255) << 8) | (cb * a / 255)).collect();
+    // The stripe in the bottom rows, from 3 rows on with rounded ends (BGRA in memory).
+    if let Some(rgb) = stripe {
+        for y in size - rows..size {
+            let edge = rows >= 3 && (y == size - rows || y == size - 1);
+            let inset = inset + edge as i32;
+            for x in inset..size - inset {
+                px[(y * size + x) as usize] = 0xff00_0000 | (rgb & 0x00ff_ffff);
+            }
+        }
+    }
+    icon_from(size, &px)
+}
+
+/// The program's icon small in the top left corner and `text` (one character) large beside it in `color`
+/// (0x00BBGGRR) – Claude Accounts: its logo with the active account's number (`Live::logo`). The logo takes 7/10 of
+/// the icon; where the text covers it, a gap of a pixel (two from 28 px on) keeps them apart. For a sharp logo the
+/// exe's icon should hold that size too (14 px for a 20 px icon), else Windows shrinks the next bigger one.
+pub fn logo_icon(text: &str, color: u32) -> HICON {
+    let size = icon_size();
+    let logo = size * 7 / 10;
+    let under = logo_pixels(logo);
+    // The text as in `text_icon` with one or two characters, its middle at 7/10 across and a bit below the middle,
+    // a pixel of air under it at 20 px.
+    let alpha = text_alpha(size, text, size * 4 / 5, RECT { left: size * 2 / 5, top: size / 5, right: size, bottom: size - size / 20 });
+    let gap = (size / 14).max(1);
+    let (cr, cg, cb) = (color & 0xff, (color >> 8) & 0xff, (color >> 16) & 0xff);
+    let mut px = vec![0u32; (size * size) as usize];
+    for y in 0..size {
+        for x in 0..size {
+            let i = (y * size + x) as usize;
+            let a = alpha[i];
+            let mut p = if x < logo && y < logo { under[(y * logo + x) as usize] } else { 0 };
+            // The gap: the logo fades out wherever the text is within `gap` pixels.
+            let near = (y - gap..=y + gap)
+                .flat_map(|ny| (x - gap..=x + gap).map(move |nx| (nx, ny)))
+                .filter(|&(nx, ny)| nx >= 0 && ny >= 0 && nx < size && ny < size)
+                .map(|(nx, ny)| alpha[(ny * size + nx) as usize])
+                .max()
+                .unwrap_or(0);
+            let ua = (p >> 24) * (255 - near) / 255;
+            p = (ua << 24) | (p & 0x00ff_ffff);
+            // The text over what is left of the logo (BGRA, straight alpha).
+            let out_a = a + ua * (255 - a) / 255;
+            if out_a == 0 {
+                continue;
+            }
+            let mix = |text: u32, shift: u32| (text * a + ((p >> shift) & 0xff) * ua * (255 - a) / 255) / out_a;
+            px[i] = (out_a << 24) | (mix(cr, 16) << 16) | (mix(cg, 8) << 8) | mix(cb, 0);
+        }
+    }
+    icon_from(size, &px)
+}
+
+/// The size the taskbar shows icons in: 16 px at 100 %, 20 at 125 %, 32 at 200 %.
+fn icon_size() -> i32 {
+    unsafe { GetSystemMetrics(SM_CXSMICON).max(16) }
+}
+
+/// `text` drawn in Bahnschrift SemiBold, `height` pixels high, centred in `r` of a `size`×`size` square: how much
+/// each pixel is covered (0–255), row by row. Drawn white and the brightness taken as cover: smooth edges without
+/// ClearType fringes.
+fn text_alpha(size: i32, text: &str, height: i32, mut r: RECT) -> Vec<u32> {
     unsafe {
-        let size = GetSystemMetrics(SM_CXSMICON).max(16);
         let screen = GetDC(null_mut());
         let dc = CreateCompatibleDC(screen);
-        let mut bi: BITMAPINFO = std::mem::zeroed();
-        bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-        bi.bmiHeader.biWidth = size;
-        bi.bmiHeader.biHeight = -size;
-        bi.bmiHeader.biPlanes = 1;
-        bi.bmiHeader.biBitCount = 32;
+        let bi = bitmap_info(size);
         let mut bits: *mut core::ffi::c_void = null_mut();
-        let color_bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        let old = SelectObject(dc, color_bmp);
+        let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        let old = SelectObject(dc, bmp);
         let px = std::slice::from_raw_parts_mut(bits as *mut u32, (size * size) as usize);
         px.fill(0);
-        // Bahnschrift (in Windows since 10 1709): narrow, tall digits like a display – the user's choice
-        // (2026-11-27). 16 px in a 20 px icon, smaller for three characters.
-        let h = -(size * if text.chars().count() <= 2 { 4 } else { 3 } / 5);
         let face = wide("Bahnschrift SemiBold");
-        let font = CreateFontW(h, 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, ANTIALIASED_QUALITY as u32, 0, face.as_ptr());
+        let font = CreateFontW(-height, 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, ANTIALIASED_QUALITY as u32, 0, face.as_ptr());
         let oldf = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT as i32);
-        // Draw white, then use the brightness as alpha and colour the pixel: smooth edges without ClearType fringes.
         SetTextColor(dc, 0x00FFFFFF);
-        // The stripe: 2 rows at 16–20 px, a pixel of room on each side per 7 px of width.
-        let rows = (size / 10).max(2);
-        let inset = (size * 3 / 20).max(2);
-        // With a stripe the number moves up to make room for it, with a row of air between them.
-        let mut r = RECT { left: 0, top: 0, right: size, bottom: if stripe.is_some() { size - rows - 1 } else { size } };
         let w: Vec<u16> = text.encode_utf16().collect();
         DrawTextW(dc, w.as_ptr(), w.len() as i32, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
         GdiFlush();
-        let (cr, cg, cb) = (color & 0xff, (color >> 8) & 0xff, (color >> 16) & 0xff);
-        for p in px.iter_mut() {
-            let a = (*p & 0xff).max((*p >> 8) & 0xff).max((*p >> 16) & 0xff);
-            *p = (a << 24) | ((cr * a / 255) << 16) | ((cg * a / 255) << 8) | (cb * a / 255);
-        }
-        // The stripe in the bottom rows, from 3 rows on with rounded ends (BGRA in memory).
-        if let Some(rgb) = stripe {
-            for y in size - rows..size {
-                let edge = rows >= 3 && (y == size - rows || y == size - 1);
-                let inset = inset + edge as i32;
-                for x in inset..size - inset {
-                    px[(y * size + x) as usize] = 0xff00_0000 | (rgb & 0x00ff_ffff);
-                }
-            }
-        }
+        let alpha = px.iter().map(|p| (p & 0xff).max((p >> 8) & 0xff).max((p >> 16) & 0xff)).collect();
         SelectObject(dc, oldf);
         DeleteObject(font);
         SelectObject(dc, old);
+        DeleteObject(bmp);
+        DeleteDC(dc);
+        ReleaseDC(null_mut(), screen);
+        alpha
+    }
+}
+
+/// The exe's icon in `size`×`size` as BGRA pixels with straight alpha, row by row – transparent if it cannot be read.
+/// An icon without alpha (old 24-bit ones) counts as opaque.
+fn logo_pixels(size: i32) -> Vec<u32> {
+    let mut px = vec![0u32; (size * size) as usize];
+    unsafe {
+        let icon = program_icon(size);
+        let mut info: ICONINFO = std::mem::zeroed();
+        if GetIconInfo(icon, &mut info) != 0 {
+            let screen = GetDC(null_mut());
+            let mut bi = bitmap_info(size);
+            let read = !info.hbmColor.is_null() && GetDIBits(screen, info.hbmColor, 0, size as u32, px.as_mut_ptr().cast(), &mut bi, DIB_RGB_COLORS) == size;
+            if !read {
+                px.fill(0);
+            } else if px.iter().all(|p| p >> 24 == 0) {
+                px.iter_mut().for_each(|p| *p |= 0xff00_0000);
+            }
+            ReleaseDC(null_mut(), screen);
+            DeleteObject(info.hbmColor);
+            DeleteObject(info.hbmMask);
+        }
+        DestroyIcon(icon);
+    }
+    px
+}
+
+/// A 32-bit top-down bitmap of `size`×`size`.
+fn bitmap_info(size: i32) -> BITMAPINFO {
+    let mut bi: BITMAPINFO = unsafe { std::mem::zeroed() };
+    bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+    bi.bmiHeader.biWidth = size;
+    bi.bmiHeader.biHeight = -size;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi
+}
+
+/// An icon from BGRA pixels (with alpha), row by row.
+fn icon_from(size: i32, px: &[u32]) -> HICON {
+    unsafe {
+        let screen = GetDC(null_mut());
+        let bi = bitmap_info(size);
+        let mut bits: *mut core::ffi::c_void = null_mut();
+        let color_bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        std::slice::from_raw_parts_mut(bits as *mut u32, px.len()).copy_from_slice(px);
         let mask = CreateBitmap(size, size, 1, 1, null());
         let info = ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color_bmp };
         let icon = CreateIconIndirect(&info);
         DeleteObject(mask);
         DeleteObject(color_bmp);
-        DeleteDC(dc);
         ReleaseDC(null_mut(), screen);
         icon
     }

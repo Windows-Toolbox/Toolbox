@@ -546,7 +546,9 @@ fn own_icon<P: Program>(rt: Runtime<P>) {
                     // The numbers, as the Toolbox shows them; each carries the whole menu.
                     for (i, display) in live.iter().enumerate() {
                         let text: String = display.text.chars().take(3).collect();
-                        icon.set_icon(OWN_FIRST_LIVE + i as u32, tray::Icon::Text(&text, tray::health_color(display.state), display.stripe), &tip);
+                        let color = tray::health_color(display.state);
+                        let shows = if display.logo { tray::Icon::Logo(&text, color) } else { tray::Icon::Text(&text, color, display.stripe) };
+                        icon.set_icon(OWN_FIRST_LIVE + i as u32, shows, &tip);
                     }
                     for i in live.len()..live_shown {
                         icon.remove_icon(OWN_FIRST_LIVE + i as u32);
@@ -564,8 +566,16 @@ fn own_icon<P: Program>(rt: Runtime<P>) {
                         told = Some(order);
                     }
                 }
-                // A live display shows its program (the Hardware Monitor's detail window), as in the Toolbox.
-                tray::Event::LeftClick(uid) if uid >= OWN_FIRST_LIVE => rt.lock().program.show(),
+                // A live display shows its program (the Hardware Monitor's detail window), as in the Toolbox – or
+                // does what the program named for its click (Claude Accounts: the next account).
+                tray::Event::LeftClick(uid) if uid >= OWN_FIRST_LIVE => {
+                    let mut g = rt.lock();
+                    let click = g.program.tray().live.into_iter().nth((uid - OWN_FIRST_LIVE) as usize).and_then(|d| d.click);
+                    match click {
+                        Some(action) => run_action(&rt, g, &action, &name),
+                        None => g.program.show(),
+                    }
+                }
                 tray::Event::LeftClick(_) => settings(&rt, &name),
                 tray::Event::Menu => {
                     let tray = rt.lock().program.tray();
@@ -595,15 +605,7 @@ fn own_icon<P: Program>(rt: Runtime<P>) {
                 tray::Event::EndSession => finish(&rt, rt.lock()),
                 tray::Event::Chosen(n) => {
                     if let Some(action) = actions.get((n - MENU_PROGRAM) as usize) {
-                        let mut g = rt.lock();
-                        let toast = act(&mut g, action);
-                        nudge(&mut g, &rt);
-                        push(&mut g, false, None);
-                        drop(g);
-                        // What would be a toast in the Toolbox: here a message, so the click is answered.
-                        if let Some(text) = toast {
-                            tell(&name, &text, false);
-                        }
+                        run_action(&rt, rt.lock(), action, &name);
                     }
                 }
             }
@@ -612,6 +614,18 @@ fn own_icon<P: Program>(rt: Runtime<P>) {
     });
     rt.lock().waker = Some(waker);
     tray::run_loop();
+}
+
+/// A program's action from its own tray icons (a menu entry, a click on a live display), as the Toolbox would run it.
+fn run_action<P: Program>(rt: &Runtime<P>, mut g: MutexGuard<'_, Inner<P>>, action: &str, name: &str) {
+    let toast = act(&mut g, action);
+    nudge(&mut g, rt);
+    push(&mut g, false, None);
+    drop(g);
+    // What would be a toast in the Toolbox: here a message, so the click is answered.
+    if let Some(text) = toast {
+        tell(name, &text, false);
+    }
 }
 
 /// "Settings" in the program's own tray menu: its page in the running Toolbox. If none runs, the page opens in a

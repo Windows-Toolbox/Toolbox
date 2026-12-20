@@ -129,6 +129,15 @@ pub struct Live {
     /// Added 2026-11-24; an older Toolbox shows the number without it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stripe: Option<u32>,
+    /// The program's icon small in the top left corner, the text (one character) large beside it – Claude
+    /// Accounts: its logo with the active account's number. Without a stripe. Added 2026-12-20; only the program's
+    /// own icons draw it (an older Toolbox, which draws the displays of an older kit's program, shows the text alone).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub logo: bool,
+    /// What a left click on the display does: this action (like a menu entry's) instead of `show`. Added 2026-12-20;
+    /// only the program's own icons know it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub click: Option<String>,
 }
 
 /// Sent to the agent's pipe `windows-toolbox.toolbox` (no `hello` needed).

@@ -153,6 +153,7 @@ Windows Toolbox/                just a folder, not a repo
 ├─ Last Bastion/                an external exe: its build writes a program.json into its dist\
 ├─ Screen Zones/                same shape as Hardware Monitor
 ├─ Steam Shortcuts/             same shape
+├─ Claude Accounts/             same shape
 └─ <a script>/                  program.json + the .ps1 – two files, nothing to build (+ .gitignore for data\)
 ```
 
@@ -170,6 +171,7 @@ with `_`; pipe, task, autostart entry and job are derived from it.
 | Last Bastion | `Last Bastion` | `Windows-Toolbox/Last-Bastion` | `LastBastion.exe` | `last_bastion` |
 | Screen Zones | `Screen Zones` | `Windows-Toolbox/Screen-Zones` | `ScreenZones.exe` | `screen_zones` |
 | Steam Shortcuts | `Steam Shortcuts` | `Windows-Toolbox/Steam-Shortcuts` | `SteamShortcuts.exe` | `steam_shortcuts` |
+| Claude Accounts | `Claude Accounts` | `Windows-Toolbox/Claude-Accounts` | `ClaudeAccounts.exe` | `claude_accounts` |
 | the kit | `Toolbox\kit` | inside `Toolbox` | – | crate `toolbox-kit` |
 
 GitHub addresses do not care about upper and lower case; still, every file writes them exactly as in this table,
@@ -274,7 +276,7 @@ folder.
 |---|---|---|---|
 | **Script** | `program.json` with `run` + the script | start hidden, show "running", stop, options as buttons | `template\script\` |
 | **External exe** | `program.json` with `exe`, placed **in the other repo** | start, show "running" (by process), open folder | Last Bastion |
-| **Kit program** | a crate using `toolbox-kit` | all of the above + its full settings page inside the Toolbox, live status, clean stop, language, install steps | Hardware Monitor, Discord Plus, Screen Zones, Steam Shortcuts, Cube Game |
+| **Kit program** | a crate using `toolbox-kit` | all of the above + its full settings page inside the Toolbox, live status, clean stop, language, install steps | Hardware Monitor, Discord Plus, Screen Zones, Steam Shortcuts, Claude Accounts, Cube Game |
 
 Where manifests are found: only in the folders added with the button **Add program…** – one folder, one program
 (folder picker; the list is stored in the Toolbox's `data\settings.json`, relative where possible so that moving
@@ -548,7 +550,8 @@ The same status lines are the icon's tooltip, so hovering shows the temperatures
 the mouse. Under a single Toolbox icon they are one hover or one click away instead. For that reason a program can
 also declare **live displays** – a short text, a colour and optionally a coloured stripe under it, e.g. `52` in
 green over a blue stripe (CPU) – shown as small icons of their own. A left click on one sends `show` – the
-program's own window, or its page (2026-11-24: a temperature that opens the Toolbox is what nobody wants). One switch
+program's own window, or its page (2026-11-24: a temperature that opens the Toolbox is what nobody wants) – unless
+the display names an action for its click (`click`, 2026-12-20): Claude Accounts switches to the next account. One switch
 on the Hardware Monitor page, "Temperatures in the taskbar", turns them on. Default: **off** (opt-in, section 2).
 
 **A program's icons** – rule in `kit::app`, the same with and without a Toolbox: while its workers run, the program
@@ -849,6 +852,7 @@ asks for it (other programs may use the same driver).
 | **Discord Plus** | kit program, background | done (Rust) |
 | **Screen Zones** | kit program, background | done |
 | **Steam Shortcuts** | kit program, background | done |
+| **Claude Accounts** | kit program, background: start scripts `claude`/`claude1`/`claude2` in front of the PATH, a file says which account `claude` starts | done |
 | **Cube Game** | kit program without background role: Play runs the game on the worker's thread until the window closes (`Runtime::stop`) | done (Rust; own Win32 windows + tiny-skia, not macroquad – the window *is* the arena) |
 | **Last Bastion** | external exe | done – its `program.json` lies in its repo |
 | **Hardware Monitor** | kit program, background; its detail window is the same exe in a second role | done (Rust; the bridge `LhmBridge.exe` in C#) – see below and section 11 |
@@ -1183,7 +1187,11 @@ A later `hello` replaces language, look and `want` of that connection.
 **Live displays** (`live` in `tray`): each entry becomes one tray icon of the program itself (uids 2, 3, 4 – section
 6; of the Toolbox only for a program of an older kit), shown only while the program's switch for it is on. The icon is the text drawn large in the colour of its
 `state` (`ok` green, `warn` yellow, `bad` red) on a transparent ground – the CPU/GPU icons of the Hardware
-Monitor, e.g. `[{"text":"52","state":"ok"},{"text":"81","state":"warn"}]`. The limits come from the size of a tray
+Monitor, e.g. `[{"text":"52","state":"ok"},{"text":"81","state":"warn"}]`. With `"logo":true` the program's icon
+stands small (7/10) in the top left corner and one character large beside it, with a pixel of gap where they meet –
+Claude Accounts: the Claude logo with the active account's number (2026-12-20); the exe's icon should hold that
+size (14 px for 20). `"click":"<action>"` runs that action on a left click instead of `show`. Both only in the
+program's own icons. The limits come from the size of a tray
 icon (16×16 pixels at 100 % Windows scaling, 32×32 at 200 %): two digits are well readable, a third one (`100`)
 only just; more characters are cut off. The icon is drawn in exactly that size, in Bahnschrift SemiBold, the digits
 about 4/5 of its height, the stripe 2 pixels (2026-11-27, the user's choice from five variants: drawn at 32 px and
@@ -1357,7 +1365,7 @@ they are built and written back here.
 | `proto` | `Command`, `State`, `Status`, `Health`, `Tray`, `MenuEntry`, `Live`, `ToolboxHello`, `Want`, `AgentCommand`, `PROTOCOL` – the messages of 15.1 as serde types |
 | `ipc` | `pipe_name(id)` · `Server::bind(id)` (`AlreadyExists` = runs already) · `Server::accept()` · `connect(id)` · `connect_wait(id, timeout)` · `exists(id)` · `Conn::{send, send_line, read, read_line, close}` · `TOOLBOX` · `sandbox()` |
 | `ui` | `theme(ctx, theme, zoom)` · `theme_with(ctx, theme, zoom, Density)` · `tab_bar(ui, labels, chosen)` · `segmented(ui, salt, choices, chosen)` · `caption(ui, text)` / `caption_galley` – the compact look (7) · `THEMES` · `PageView::show(ui, &Page) -> Vec<Command>` · `Toast::{show, ui}` · `link_target(&response, target)` / `hovered_target(ctx)` – the bottom bar · `viewport(title)` – how every window starts out · `viewport_in_corner(title, size)` / `bottom_right(size)` – at the bottom right of the screen the mouse is on · `system_scale()` · `work_area(x, y)` · `use_program_icon()` · `no_window(title, error)` – the message when OpenGL is missing · `heading(ui, text)` · `section(ui, title, salt, add)` · `hint(ui, text)` · `bar_button(ui, text, chosen)` – the editor's building blocks · `ACCENT`, `GOOD`, `WARN`, `BAD`, `accent()`, `good()`, `warn()`, `bad()`, `muted()`, `health_color()` |
-| `tray` | `create(handler) -> Waker` · `run_loop()` · `Tray::{set_icon(uid, Icon, tip), remove_icon, quit}` – setting what an icon shows already costs nothing · `Tray::left(uid)` – where an icon stands in the taskbar (`None` in the overflow) · `Icon::{Program, Text(text, color, stripe)}` · `program_icon(size)` · `text_icon(text, color, stripe)` · `health_color(Health)` – the colour of a live display · `Event::{LeftClick(uid), Menu, Chosen, Wake, EndSession}` (Windows ends the session – save now), `Item` · `forget(uid)` – removes an icon at once from any thread, for a process about to end (otherwise it stays until the mouse passes over it) |
+| `tray` | `create(handler) -> Waker` · `run_loop()` · `Tray::{set_icon(uid, Icon, tip), remove_icon, quit}` – setting what an icon shows already costs nothing · `Tray::left(uid)` – where an icon stands in the taskbar (`None` in the overflow) · `Icon::{Program, Text(text, color, stripe), Logo(text, color)}` · `program_icon(size)` · `text_icon(text, color, stripe)` · `logo_icon(text, color)` – the program's icon small with one character beside it · `health_color(Health)` – the colour of a live display · `Event::{LeftClick(uid), Menu, Chosen, Wake, EndSession}` (Windows ends the session – save now), `Item` · `forget(uid)` – removes an icon at once from any thread, for a process about to end (otherwise it stays until the mouse passes over it) |
 | `process` | `Job::{create, open, spawn, active_processes, terminate}` · `job_name(id)` · `spawn(exe, args)` – without a console window · `open(target)` – a file, a folder, an address · `copy_text(text)` – the clipboard, for a page's "Copy" button · `wait_exit(pid, timeout)` · `running(exe) -> pids` · `quote(arg)` · `run_task(name)` – a scheduled task, through `schtasks /run` (M4) · `efficiency_mode(on)` – Windows 11's efficiency mode and idle priority for this process (M4) |
 | `i18n` | `t!("id")`, `t!("id", name = value)` · `texts!()` – loads the program's `assets\i18n.json` · `LANGUAGES` · `set_language(lang)` · `language()` · `system_language()` · `check_ids(crate_dir)` for the test |
 | `manifest` | `Manifest::read(folder)` (`dist\program.json`, else `program.json`) · `Manifest::find(folder)` – the folder or one level below it · `Manifest::kind() -> Script/Kit/Exe` (a manifest without `run` and `exe` is refused) · `Text::{get(lang), key()}` · `ScriptOption` |
