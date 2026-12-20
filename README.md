@@ -16,7 +16,7 @@ planned next stands in [DESIGN.md](DESIGN.md); this file describes what exists t
 | **Screen Zones** | [Screen-Zones](https://github.com/Windows-Toolbox/Screen-Zones) | Puts games and programs borderless into a fixed zone of the screen (16:9 left/centre/right, 21:9, halves) and keeps them there – one entry per game, at every start | kit program |
 | **Steam Shortcuts** | [Steam-Shortcuts](https://github.com/Windows-Toolbox/Steam-Shortcuts) | Adds games and programs to Steam (so the Steam Controller works in them) and points desktop icons at Steam – and back | kit program |
 | **Cube Game** | [Cube-Game](https://github.com/Windows-Toolbox/Cube-Game) | Arena shooter: the game window keeps shrinking, shots against its edges push them back out (WASD + mouse) | kit program |
-| **Claude Accounts** | [Claude-Accounts](https://github.com/Windows-Toolbox/Claude-Accounts) | Switches with one click which Claude subscription the next `claude` in any terminal starts with; the tray shows the Claude logo with the active account's number, a click goes to the next account | kit program |
+| **Multiclaude** | [Multiclaude](https://github.com/Windows-Toolbox/Multiclaude) | Switches with one click which Claude subscription the next `claude` in any terminal starts with; the tray shows the Claude logo with the active account's number, a click goes to the next account | kit program |
 | **Last Bastion** | [Last-Bastion](https://github.com/Windows-Toolbox/Last-Bastion) | Real-time strategy game; only its `program.json` ties it to the Toolbox | external exe |
 | *Script example* | `template\script\` here | The former Rayman Legends script (replaced by Screen Zones), kept as the example of a small script program | script |
 

@@ -567,7 +567,7 @@ fn own_icon<P: Program>(rt: Runtime<P>) {
                     }
                 }
                 // A live display shows its program (the Hardware Monitor's detail window), as in the Toolbox – or
-                // does what the program named for its click (Claude Accounts: the next account).
+                // does what the program named for its click (Multiclaude: the next account).
                 tray::Event::LeftClick(uid) if uid >= OWN_FIRST_LIVE => {
                     let mut g = rt.lock();
                     let click = g.program.tray().live.into_iter().nth((uid - OWN_FIRST_LIVE) as usize).and_then(|d| d.click);

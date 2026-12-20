@@ -153,7 +153,7 @@ Windows Toolbox/                just a folder, not a repo
 ├─ Last Bastion/                an external exe: its build writes a program.json into its dist\
 ├─ Screen Zones/                same shape as Hardware Monitor
 ├─ Steam Shortcuts/             same shape
-├─ Claude Accounts/             same shape
+├─ Multiclaude/                 same shape
 └─ <a script>/                  program.json + the .ps1 – two files, nothing to build (+ .gitignore for data\)
 ```
 
@@ -171,7 +171,7 @@ with `_`; pipe, task, autostart entry and job are derived from it.
 | Last Bastion | `Last Bastion` | `Windows-Toolbox/Last-Bastion` | `LastBastion.exe` | `last_bastion` |
 | Screen Zones | `Screen Zones` | `Windows-Toolbox/Screen-Zones` | `ScreenZones.exe` | `screen_zones` |
 | Steam Shortcuts | `Steam Shortcuts` | `Windows-Toolbox/Steam-Shortcuts` | `SteamShortcuts.exe` | `steam_shortcuts` |
-| Claude Accounts | `Claude Accounts` | `Windows-Toolbox/Claude-Accounts` | `ClaudeAccounts.exe` | `claude_accounts` |
+| Multiclaude | `Multiclaude` | `Windows-Toolbox/Multiclaude` | `Multiclaude.exe` | `multiclaude` |
 | the kit | `Toolbox\kit` | inside `Toolbox` | – | crate `toolbox-kit` |
 
 GitHub addresses do not care about upper and lower case; still, every file writes them exactly as in this table,
@@ -276,7 +276,7 @@ folder.
 |---|---|---|---|
 | **Script** | `program.json` with `run` + the script | start hidden, show "running", stop, options as buttons | `template\script\` |
 | **External exe** | `program.json` with `exe`, placed **in the other repo** | start, show "running" (by process), open folder | Last Bastion |
-| **Kit program** | a crate using `toolbox-kit` | all of the above + its full settings page inside the Toolbox, live status, clean stop, language, install steps | Hardware Monitor, Discord Plus, Screen Zones, Steam Shortcuts, Claude Accounts, Cube Game |
+| **Kit program** | a crate using `toolbox-kit` | all of the above + its full settings page inside the Toolbox, live status, clean stop, language, install steps | Hardware Monitor, Discord Plus, Screen Zones, Steam Shortcuts, Multiclaude, Cube Game |
 
 Where manifests are found: only in the folders added with the button **Add program…** – one folder, one program
 (folder picker; the list is stored in the Toolbox's `data\settings.json`, relative where possible so that moving
@@ -551,7 +551,7 @@ the mouse. Under a single Toolbox icon they are one hover or one click away inst
 also declare **live displays** – a short text, a colour and optionally a coloured stripe under it, e.g. `52` in
 green over a blue stripe (CPU) – shown as small icons of their own. A left click on one sends `show` – the
 program's own window, or its page (2026-11-24: a temperature that opens the Toolbox is what nobody wants) – unless
-the display names an action for its click (`click`, 2026-12-20): Claude Accounts switches to the next account. One switch
+the display names an action for its click (`click`, 2026-12-20): Multiclaude switches to the next account. One switch
 on the Hardware Monitor page, "Temperatures in the taskbar", turns them on. Default: **off** (opt-in, section 2).
 
 **A program's icons** – rule in `kit::app`, the same with and without a Toolbox: while its workers run, the program
@@ -852,7 +852,7 @@ asks for it (other programs may use the same driver).
 | **Discord Plus** | kit program, background | done (Rust) |
 | **Screen Zones** | kit program, background | done |
 | **Steam Shortcuts** | kit program, background | done |
-| **Claude Accounts** | kit program, background: start scripts `claude`/`claude1`/`claude2` in front of the PATH, a file says which account `claude` starts | done |
+| **Multiclaude** | kit program, background: start scripts `claude`/`claude1`/`claude2` in front of the PATH, a file says which account `claude` starts | done |
 | **Cube Game** | kit program without background role: Play runs the game on the worker's thread until the window closes (`Runtime::stop`) | done (Rust; own Win32 windows + tiny-skia, not macroquad – the window *is* the arena) |
 | **Last Bastion** | external exe | done – its `program.json` lies in its repo |
 | **Hardware Monitor** | kit program, background; its detail window is the same exe in a second role | done (Rust; the bridge `LhmBridge.exe` in C#) – see below and section 11 |
@@ -1189,7 +1189,7 @@ A later `hello` replaces language, look and `want` of that connection.
 `state` (`ok` green, `warn` yellow, `bad` red) on a transparent ground – the CPU/GPU icons of the Hardware
 Monitor, e.g. `[{"text":"52","state":"ok"},{"text":"81","state":"warn"}]`. With `"logo":true` the program's icon
 stands small (7/10) in the top left corner and one character large beside it, with a pixel of gap where they meet –
-Claude Accounts: the Claude logo with the active account's number (2026-12-20); the exe's icon should hold that
+Multiclaude: the Claude logo with the active account's number (2026-12-20); the exe's icon should hold that
 size (14 px for 20). `"click":"<action>"` runs that action on a left click instead of `show`. Both only in the
 program's own icons. The limits come from the size of a tray
 icon (16×16 pixels at 100 % Windows scaling, 32×32 at 200 %): two digits are well readable, a third one (`100`)

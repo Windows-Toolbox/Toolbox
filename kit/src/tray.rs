@@ -223,7 +223,7 @@ pub fn text_icon(text: &str, color: u32, stripe: Option<u32>) -> HICON {
 }
 
 /// The program's icon small in the top left corner and `text` (one character) large beside it in `color`
-/// (0x00BBGGRR) – Claude Accounts: its logo with the active account's number (`Live::logo`). The logo takes 7/10 of
+/// (0x00BBGGRR) – Multiclaude: its logo with the active account's number (`Live::logo`). The logo takes 7/10 of
 /// the icon; where the text covers it, a gap of a pixel (two from 28 px on) keeps them apart. For a sharp logo the
 /// exe's icon should hold that size too (14 px for a 20 px icon), else Windows shrinks the next bigger one.
 pub fn logo_icon(text: &str, color: u32) -> HICON {

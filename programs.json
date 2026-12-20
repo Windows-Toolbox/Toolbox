@@ -49,6 +49,16 @@
       },
       "repository": "Windows-Toolbox/Cube-Game",
       "update_key": "03P/g6dXQTOEWT4LCAhPitblYen9X+e3RW/UTLgHheM="
+    },
+    {
+      "id": "multiclaude",
+      "name": "Multiclaude",
+      "description": {
+        "de": "Wechselt mit einem Knopf, mit welchem Claude-Abo das nächste „claude“ in jedem Terminal startet – und mit demselben Knopf wieder zurück.",
+        "en": "Switches with one button which Claude subscription the next “claude” in any terminal starts with – and back with the same button."
+      },
+      "repository": "Windows-Toolbox/Multiclaude",
+      "update_key": "03P/g6dXQTOEWT4LCAhPitblYen9X+e3RW/UTLgHheM="
     }
   ]
 }
