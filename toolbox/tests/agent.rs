@@ -12,6 +12,10 @@ use kit::ipc::{self, Conn};
 use kit::proto::{Command, Health, State, Status, Want};
 use serde_json::{Value, json};
 
+/// How long a started program may take until its pipe is there. Windows holds some starts for a good five seconds
+/// before the first line of ours runs (about 2 in 100 on the PC of 2026-12-22, any exe): five seconds were too few.
+const START: Duration = Duration::from_secs(20);
+
 /// One agent pipe: the tests of this file take turns.
 fn turn() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
@@ -81,7 +85,7 @@ impl Toolbox {
 
     /// Connects the way the window does; the first thing that comes back is the library.
     fn window(&self) -> (Arc<Conn>, Value) {
-        let conn = ipc::connect_wait(ipc::TOOLBOX, Duration::from_secs(5)).expect("the agent's pipe never appeared");
+        let conn = ipc::connect_wait(ipc::TOOLBOX, START).expect("the agent's pipe never appeared");
         conn.send(&json!({"type": "window"})).unwrap();
         let library = library(&conn, |_| true);
         (conn, library)

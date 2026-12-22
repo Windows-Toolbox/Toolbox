@@ -184,8 +184,8 @@ pub fn program_icon(size: i32) -> HICON {
     }
 }
 
-/// The colour of a live display's number (0x00BBGGRR) – the colours of `kit::ui` (GOOD, WARN, BAD). The same in
-/// the Toolbox's icons and in a program's own (section 6).
+/// The colour of a live display's number (0x00BBGGRR) – made for the taskbar, not the colours of `kit::ui`. The
+/// same in the Toolbox's icons and in a program's own (section 6).
 pub fn health_color(state: crate::proto::Health) -> u32 {
     use crate::proto::Health;
     match state {

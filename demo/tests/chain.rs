@@ -13,6 +13,10 @@ use kit::proto::{AgentCommand, Command, State, ToolboxHello, Want};
 
 const ID: &str = "kit_demo";
 
+/// How long a started program may take until its pipe is there. Windows holds some starts for a good five seconds
+/// before the first line of ours runs (about 2 in 100 on the PC of 2026-12-22, any exe): five seconds were too few.
+const START: Duration = Duration::from_secs(20);
+
 /// One program id, one pipe: the tests of this file take turns.
 fn turn() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
@@ -45,7 +49,7 @@ impl Demo {
     }
 
     fn connect(&self, language: &str, want: &[Want]) -> Arc<Conn> {
-        let c = ipc::connect_wait(ID, Duration::from_secs(5)).expect("the demo's pipe never appeared");
+        let c = ipc::connect_wait(ID, START).expect("the demo's pipe never appeared");
         c.send(&Command::Hello(ToolboxHello { language: language.into(), want: want.to_vec(), ..Default::default() })).unwrap();
         let State::Hello { id, pid, protocol, .. } = next(&c) else { panic!("the first answer must be hello") };
         assert_eq!((id.as_str(), pid, protocol), (ID, self.child.id(), 1));
@@ -188,7 +192,7 @@ fn language_and_look() {
 
     // Started again, it speaks German from the first message on – before any Toolbox said hello with a language.
     let mut again = Demo::start_in(demo.data.clone(), false);
-    let c = ipc::connect_wait(ID, Duration::from_secs(5)).unwrap();
+    let c = ipc::connect_wait(ID, START).unwrap();
     c.send_line(r#"{"type":"hello","protocol":1,"want":["page"]}"#).unwrap();
     assert!(matches!(next(&c), State::Hello { .. }));
     // (A hello without a language means "en" – the remembered one only counts until the first hello.)
