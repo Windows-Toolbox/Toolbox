@@ -327,7 +327,7 @@ fn seven() -> Vec<Entry> {
     let mut lost = without_file(demo("lost"));
     lost.manifest.name = "Lost".into();
     lost.run = Run { running: Some(false), ..Default::default() };
-    let discord = r#"{"id":"discord_plus","name":"Discord Plus","exe":"D.exe","protocol":1}"#;
+    let discord = r#"{"id":"discord_plus","name":"Discord Plus","category":{"de":"Allgemein","en":"General"},"exe":"D.exe","protocol":1}"#;
     programs.extend([warm(), kit, lost, entry("C:\\Nowhere\\Discord", discord, Run { running: Some(false), ..Default::default() })]);
     programs
 }
