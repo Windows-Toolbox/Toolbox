@@ -33,6 +33,12 @@ fn order(h: &Window, names: &[&str]) -> Vec<String> {
     found.into_iter().map(|(_, name)| name).collect()
 }
 
+/// The words of a label or a button.
+fn words(node: &egui_kittest::Node) -> String {
+    let node = node.accesskit_node();
+    node.label().or_else(|| node.value()).unwrap_or_default()
+}
+
 fn disabled(h: &Window, name: &str) -> bool {
     h.get_by_role_and_label(Role::Button, name).accesskit_node().is_disabled()
 }
@@ -109,6 +115,81 @@ fn an_installed_program_is_on_the_list_and_cannot_be_got() {
     // Taken off the list, it can be got again.
     change(&mut h, |l| l.programs.clear());
     assert!(!disabled(&h, "Hardware Monitor: Get") && !says(&h, "on the list"));
+}
+
+/// The badges: under the description of the program they belong to, one line each, marked by a shape and not by the colour
+/// alone.
+#[test]
+fn what_a_program_needs_stands_under_its_description() {
+    let (mut h, _agent) = open("get_needs", SIZE, library(vec![]), None);
+    go(&mut h, "Get programs");
+    answer(&mut h, Ok(todays_list()));
+    let all = [
+        "Steam Shortcuts", "needs Steam",
+        "Hardware Monitor", "asks once for admin rights (for the driver PawnIO)",
+        "Cube Game",
+        "Discord Plus", "needs Discord on this PC", "has to be set up once, about 3 minutes",
+        "Multiclaude", "needs Claude Code and two Claude subscriptions",
+    ];
+    assert_eq!(order(&h, &all), all);
+    let warn = h.ctx.global_style().visuals.warn_fg_color;
+    let diamonds = |h: &Window| h.output().shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Path(p) if p.points.len() == 4 && p.fill == warn)).count();
+    assert_eq!(diamonds(&h), 5, "a shape for each line");
+    let place = |h: &Window, name: &str| h.get_by_role_and_label(Role::Label, name).rect();
+    let description = h.query_all_by_label_contains("Extensions for Discord").next().unwrap().rect();
+    let lines = [place(&h, all[6]), place(&h, all[7])];
+    assert!(description.max.y <= lines[0].min.y && lines[0].max.y <= lines[1].min.y, "{description:?}, {lines:?}");
+    assert!(lines.iter().all(|line| line.min.x == description.min.x), "{description:?}, {lines:?}");
+
+    // On the list already: it needs the same.
+    change(&mut h, |l| l.programs.push(hardware_monitor()));
+    assert!(says(&h, "on the list") && says(&h, all[3]));
+    assert_eq!(diamonds(&h), 5);
+
+    // What the signed list says wins over the table, also that nothing is needed.
+    let mut list = todays_list();
+    list.retain(|o| ["discord_plus", "cube_game"].contains(&o.id.as_str()));
+    for offer in &mut list {
+        offer.needs = Some(if offer.id == "cube_game" { vec!["needs a mouse".into()] } else { vec![] });
+    }
+    answer(&mut h, Ok(list));
+    assert!(says(&h, "needs a mouse") && !says(&h, "needs Discord") && !says(&h, "has to be set up once"));
+    assert_eq!(diamonds(&h), 1);
+}
+
+/// Every text and button of the page stays where it is while a program is got, whatever the step – only what stands at
+/// the program itself changes.
+#[test]
+fn nothing_moves_when_get_becomes_a_step() {
+    for (name, size, zoom) in [("get_step", SIZE, 1.0), ("get_step_150", SIZE, 1.5), ("get_step_small", SMALLEST, 1.0), ("get_step_200", SMALLEST, 2.0)] {
+        let mut library = library(vec![]);
+        library.settings.zoom = zoom;
+        let (mut h, _agent) = open(name, size, library, None);
+        go(&mut h, "Get programs");
+        answer(&mut h, Ok(todays_list()));
+        // The first line says something else while the others wait.
+        let changes = [t!("get.open.hint"), t!("get.wait"), "Discord Plus: Get".into()];
+        let places = |h: &Window| -> Vec<_> {
+            let nodes = [Role::Label, Role::Button].into_iter().flat_map(|role| h.query_all_by_role(role));
+            nodes.map(|n| (words(&n), n.rect())).filter(|(name, _)| !changes.contains(name)).collect()
+        };
+        let before = places(&h);
+        assert!(before.iter().any(|(name, _)| name == "has to be set up once, about 3 minutes") && before.len() > 20, "{name}: {before:?}");
+        for step in [Updating::Checking, Updating::Downloading("1.0.0".into()), Updating::Installing("10.10.10".into())] {
+            let text = facts::step_text(&step);
+            change(&mut h, |l| l.updating = [("discord_plus".to_string(), step)].into());
+            let mut now = places(&h);
+            let all = now.len();
+            now.retain(|(name, _)| *name != text);
+            assert_eq!(now.len(), all - 1, "{name}: {text}");
+            for ((words, place), (now, then)) in before.iter().zip(&now) {
+                // egui rounds the height of a line: far less than a pixel.
+                let moved = (place.min - then.min).length().max((place.max - then.max).length());
+                assert!(words == now && moved < 0.2, "{name}: {text}: {words:?} at {place:?}, now {now:?} at {then:?}");
+            }
+            assert_eq!(now.len(), before.len(), "{name}: {text}");
+        }
+    }
 }
 
 /// The icon comes from the exe of the installed program; what is not installed has a letter.
@@ -220,8 +301,9 @@ fn it_fits_a_narrow_window() {
     answer(&mut h, Ok(todays_list()));
     change(&mut h, |l| drop(l.updating.insert("screen_zones".into(), Updating::Installing("10.10.10".into()))));
     let (screen, bar) = (h.ctx.content_rect(), h.get_by_role_and_label(Role::Tab, "Overview").rect().max.x);
-    let page: Vec<_> = [Role::Label, Role::Button].into_iter().flat_map(|role| h.query_all_by_role(role)).map(|n| (n.rect(), n.accesskit_node().label())).filter(|(r, _)| r.min.x > bar).collect();
+    let page: Vec<_> = [Role::Label, Role::Button].into_iter().flat_map(|role| h.query_all_by_role(role)).map(|n| (n.rect(), words(&n))).filter(|(r, _)| r.min.x > bar).collect();
     assert!(page.len() > 20, "{}", page.len());
+    assert!(page.iter().any(|(_, name)| name == "needs Claude Code and two Claude subscriptions"), "what a program needs is there");
     for (rect, name) in page {
         assert!(rect.max.x <= screen.max.x, "{name:?} at {rect:?}, the window ends at {}", screen.max.x);
     }

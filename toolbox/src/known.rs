@@ -1,6 +1,7 @@
 //! Remove after T10. What the Toolbox knows about a few programs whose manifests do not say it yet: that one has a window
 //! of its own, and under which group it stands. T10 gives the programs themselves the fields (`window`, the category).
-//! Whatever a manifest says counts first; this table only fills in.
+//! And what a program needs, until `programs.json` is signed anew with its `needs`.
+//! Whatever a manifest or the list says counts first; this table only fills in.
 
 use crate::library::{Entry, Group};
 
@@ -15,15 +16,19 @@ struct Known {
     instead_of_general: Option<&'static str>,
     /// Its group on the list of "Get programs": an offer has no manifest and no category.
     offer: Option<&'static str>,
+    /// What it needs, while the list of "Get programs" does not say: ids of texts, one badge each.
+    needs: &'static [&'static str],
 }
 
-const TABLE: [Known; 4] = [
+const TABLE: [Known; 5] = [
     // 1.0.0 to 1.0.3 open their window on `show`.
-    Known { id: "hardware_monitor", window: true, instead_of_general: None, offer: None },
+    Known { id: "hardware_monitor", window: true, instead_of_general: None, offer: None, needs: &["need.admin"] },
     // The window is the game; `show` brings it to the front.
-    Known { id: "cube_game", window: true, instead_of_general: None, offer: Some(Group::GAMES) },
-    Known { id: "discord_plus", window: false, instead_of_general: Some(Group::EXTRAS), offer: Some(Group::EXTRAS) },
-    Known { id: "multiclaude", window: false, instead_of_general: Some(Group::EXTRAS), offer: Some(Group::EXTRAS) },
+    Known { id: "cube_game", window: true, instead_of_general: None, offer: Some(Group::GAMES), needs: &[] },
+    Known { id: "discord_plus", window: false, instead_of_general: Some(Group::EXTRAS), offer: Some(Group::EXTRAS), needs: &["need.discord", "need.setup"] },
+    Known { id: "multiclaude", window: false, instead_of_general: Some(Group::EXTRAS), offer: Some(Group::EXTRAS), needs: &["need.claude"] },
+    // Only what it needs.
+    Known { id: "steam_shortcuts", window: false, instead_of_general: None, offer: None, needs: &["need.steam"] },
 ];
 
 fn known(id: &str) -> Option<&'static Known> {
@@ -47,6 +52,11 @@ pub fn offer_group(id: &str, programs: &[Entry]) -> Group {
         Some(listed) => listed.group(),
         None => Group::of(&known(id).and_then(|k| k.offer).unwrap_or_default().into()),
     }
+}
+
+/// What this program needs, as ids of texts – for an offer of a list that does not say it (`Offer::badges`).
+pub fn needs(id: &str) -> &'static [&'static str] {
+    known(id).map_or(&[], |k| k.needs)
 }
 
 #[cfg(test)]
@@ -93,6 +103,29 @@ mod tests {
         // Nobody else is moved, and only programs of the table have a window their manifest does not name.
         assert_eq!(general("screen_zones").group().key, "Tools");
         assert!(!general("screen_zones").own_window());
+    }
+
+    #[test]
+    fn what_each_program_needs() {
+        for (id, expected) in [
+            ("hardware_monitor", &["need.admin"][..]),
+            ("steam_shortcuts", &["need.steam"]),
+            ("discord_plus", &["need.discord", "need.setup"]),
+            ("multiclaude", &["need.claude"]),
+            ("cube_game", &[]),
+            ("screen_zones", &[]),
+            ("something_new", &[]),
+        ] {
+            assert_eq!(needs(id), expected, "{id}");
+        }
+        // `check_ids` does not see the ids of the table.
+        let texts: serde_json::Value = serde_json::from_str(include_str!("../assets/i18n.json")).unwrap();
+        for id in TABLE.iter().flat_map(|k| k.needs) {
+            assert!(["de", "en"].iter().all(|l| texts[id][l].as_str().is_some_and(|t| !t.is_empty())), "{id}");
+        }
+        // Steam Shortcuts is in the table for that alone.
+        let steam = general("steam_shortcuts");
+        assert_eq!((steam.own_window(), steam.group().key, offer_group("steam_shortcuts", &[]).key), (false, "Tools".into(), "Tools".into()));
     }
 
     #[test]

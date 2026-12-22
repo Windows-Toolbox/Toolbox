@@ -239,6 +239,21 @@ fn the_golden_list_of_programs() {
     assert_eq!(line_of(&v1_0_1::read_programs(&line).unwrap()), line, "v1.0.1");
 }
 
+/// `needs` came after v1.0.1 (2026-12-22): today's code reads it from a signed list, the old versions pass over it and lose
+/// no program – neither the ones that have it nor the ones that do not.
+#[test]
+fn the_old_versions_read_a_list_with_needs() {
+    let mut with = offers();
+    with[0].needs = Some(vec!["Steam".into(), Text::PerLanguage([("de".to_string(), "braucht Discord".to_string()), ("en".to_string(), "needs Discord".to_string())].into())]);
+    with.push(Offer { id: "nothing".into(), needs: Some(vec![]), ..with[1].clone() });
+    let line = line_of(&with);
+    assert!(line.contains(r#""needs":["Steam",{"de":"braucht Discord","en":"needs Discord"}]"#) && line.contains(r#""needs":[]"#), "{line}");
+    assert_eq!(today_reads(&line), with);
+    let without: Vec<_> = with.into_iter().map(|offer| Offer { needs: None, ..offer }).collect();
+    assert_eq!(line_of(&v1_0_0::read_programs(&line).unwrap()), line_of(&without), "v1.0.0");
+    assert_eq!(line_of(&v1_0_1::read_programs(&line).unwrap()), line_of(&without), "v1.0.1");
+}
+
 /// The list in this repo is loaded by every Toolbox out there: one entry an old one cannot read, and its whole list
 /// is gone.
 #[test]

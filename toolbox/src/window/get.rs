@@ -132,7 +132,7 @@ struct OfferRow<'a> {
 }
 
 impl OfferRow<'_> {
-    /// Icon, name and description, at the right – or below, where it is too narrow – what can be done; `room`: how wide
+    /// Icon, name, description and what the program needs, at the right – or below, where it is too narrow – what can be done; `room`: how wide
     /// that can be. `true`: "Get" was clicked.
     fn show(&self, ui: &mut egui::Ui, language: &str, room: f32) -> bool {
         let card = egui::Frame::new().fill(ui::card_fill(ui)).corner_radius(8.0).inner_margin(egui::Margin::symmetric(12, 8));
@@ -153,6 +153,11 @@ impl OfferRow<'_> {
                     if !self.offer.description.is_empty() {
                         ui::hint(ui, self.offer.description.get(language));
                     }
+                    // Also for a program that is on the list already: it needs it all the same.
+                    ui.style_mut().override_text_style = Some(TextStyle::Small);
+                    for need in self.offer.badges() {
+                        ui::status_line(ui, ui::Shape::Diamond, ui::Tone::Warn, &need);
+                    }
                 });
                 if beside {
                     ui.spacing_mut().item_spacing = spacing;
@@ -160,7 +165,16 @@ impl OfferRow<'_> {
                 }
             });
             if !beside {
-                clicked = ui.horizontal_wrapped(|ui| self.state(ui)).inner;
+                // As high as the button and as the longest step, or what stands below would move when one becomes the
+                // other. In the smallest window at 200 % that step needs two lines.
+                let lines = (room / ui.available_width().max(1.0)).ceil().max(1.0);
+                let button = ui.text_style_height(&TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
+                let height = button.max(ui.spacing().interact_size.y) + (lines - 1.0) * ui.text_style_height(&TextStyle::Body);
+                let below = ui.vertical(|ui| {
+                    ui.set_min_height(height);
+                    ui.horizontal_wrapped(|ui| self.state(ui)).inner
+                });
+                clicked = below.inner;
             }
             clicked
         });
