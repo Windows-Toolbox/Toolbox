@@ -218,9 +218,12 @@ impl App {
     }
 
     /// What must not wait for the window to be drawn: eframe does not draw a minimised one, it only calls `logic`. The
-    /// agent has ended – or it asks the window to come back.
+    /// agent has ended – or it asks the window to come back. And since when a program warns (`home::State::note`).
     fn hear(&mut self, ctx: &egui::Context) {
         let mut s = lock(&self.shared);
+        if let Some(library) = &s.library {
+            self.home.note(library, Instant::now());
+        }
         if s.closed {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
