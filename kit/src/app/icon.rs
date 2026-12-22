@@ -19,6 +19,9 @@ pub fn open_in_toolbox(id: &str) -> bool {
     ipc::connect(ipc::TOOLBOX).is_ok_and(|c| c.send(&AgentCommand::Show { id: Some(id.to_string()) }).is_ok())
 }
 
+/// What a Toolbox started for "Settings" is told: no window of its own (the autostart argument), and why it starts.
+pub(super) const FOR_SETTINGS: [&str; 3] = [crate::autostart::ARGUMENT, BY, "program"];
+
 /// How long a Toolbox started for "Settings" may take until its pipe is there.
 pub(super) const TOOLBOX_START: Duration = Duration::from_secs(10);
 
@@ -121,9 +124,9 @@ pub(super) fn own_icon<P: Program>(rt: Runtime<P>) {
                 tray::Event::Chosen(MENU_SETTINGS) => settings(&rt, &name),
                 tray::Event::Chosen(MENU_AUTOSTART) => toggle_autostart(&P::META, &name),
                 tray::Event::Chosen(MENU_UPDATE) => update_alone(&rt, &name),
-                tray::Event::Chosen(MENU_QUIT) => finish(&rt, rt.lock()),
+                tray::Event::Chosen(MENU_QUIT) => finish(&rt, None, "Quit in its own menu"),
                 // Windows shuts down or logs off: like Quit, so that the worker saves what it holds.
-                tray::Event::EndSession => finish(&rt, rt.lock()),
+                tray::Event::EndSession => finish(&rt, None, "Windows shuts down"),
                 tray::Event::Chosen(n) => {
                     if let Some(action) = actions.get((n - MENU_PROGRAM) as usize) {
                         run_action(&rt, rt.lock(), action, &name);
@@ -163,7 +166,7 @@ pub(super) fn settings<P: Program>(rt: &Runtime<P>, name: &str) {
     // Waiting for the Toolbox takes a moment – not on the tray's thread.
     std::thread::spawn(move || {
         if let Some(exe) = exe {
-            let started = crate::process::spawn(&exe, &[crate::autostart::ARGUMENT]);
+            let started = crate::process::spawn(&exe, &FOR_SETTINGS);
             if started.is_ok() && ipc::connect_wait(ipc::TOOLBOX, TOOLBOX_START).is_ok() && open_in_toolbox(id) {
                 return;
             }
@@ -313,7 +316,7 @@ pub(super) fn update_alone<P: Program>(rt: &Runtime<P>, name: &str) {
             log(&format!("updated to {} – the new version starts", release.version));
             let pid = std::process::id().to_string();
             crate::process::spawn(&installed_exe(&P::META), &[AFTER, &pid]).map_err(|e| e.to_string())?;
-            finish(&rt, rt.lock())
+            finish(&rt, None, "update")
         })();
         BUSY.store(false, Ordering::SeqCst);
         match result {

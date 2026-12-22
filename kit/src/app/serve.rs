@@ -48,7 +48,7 @@ pub(super) fn serve<P: Program>(rt: Runtime<P>, conn: Arc<Conn>) {
     let (tx, rx) = sync_channel::<String>(256);
     {
         let conn = conn.clone();
-        std::thread::spawn(move || {
+        thread("pipe", move || {
             for line in rx {
                 if conn.send_line(&line).is_err() {
                     conn.close();
@@ -110,7 +110,9 @@ pub(super) fn serve<P: Program>(rt: Runtime<P>, conn: Arc<Conn>) {
                 push(&mut g, false, None);
             }
             Command::Start => {
-                if !g.running {
+                // Not while it ends: the worker is putting its work away.
+                if !g.running && !ending() {
+                    note_start(P::META.version);
                     g.running = true;
                     rt.inner.1.notify_all();
                     announce(P::META.id);
@@ -123,7 +125,7 @@ pub(super) fn serve<P: Program>(rt: Runtime<P>, conn: Arc<Conn>) {
                 push(&mut g, false, None);
             }
             Command::Show => g.program.show(),
-            Command::Quit => finish(&rt, g),
+            Command::Quit => finish(&rt, Some(g), "asked to quit"),
             Command::Hello(h) => greet(&mut g, &conn, h),
             Command::Unknown => {}
         }
