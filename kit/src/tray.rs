@@ -10,6 +10,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+use crate::icon::{bitmap_info, pixels};
 use crate::ipc::{sandbox, wide};
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -300,39 +301,11 @@ fn text_alpha(size: i32, text: &str, height: i32, mut r: RECT) -> Vec<u32> {
 }
 
 /// The exe's icon in `size`×`size` as BGRA pixels with straight alpha, row by row – transparent if it cannot be read.
-/// An icon without alpha (old 24-bit ones) counts as opaque.
 fn logo_pixels(size: i32) -> Vec<u32> {
-    let mut px = vec![0u32; (size * size) as usize];
-    unsafe {
-        let icon = program_icon(size);
-        let mut info: ICONINFO = std::mem::zeroed();
-        if GetIconInfo(icon, &mut info) != 0 {
-            let screen = GetDC(null_mut());
-            let mut bi = bitmap_info(size);
-            let read = !info.hbmColor.is_null() && GetDIBits(screen, info.hbmColor, 0, size as u32, px.as_mut_ptr().cast(), &mut bi, DIB_RGB_COLORS) == size;
-            if !read {
-                px.fill(0);
-            } else if px.iter().all(|p| p >> 24 == 0) {
-                px.iter_mut().for_each(|p| *p |= 0xff00_0000);
-            }
-            ReleaseDC(null_mut(), screen);
-            DeleteObject(info.hbmColor);
-            DeleteObject(info.hbmMask);
-        }
-        DestroyIcon(icon);
-    }
-    px
-}
-
-/// A 32-bit top-down bitmap of `size`×`size`.
-fn bitmap_info(size: i32) -> BITMAPINFO {
-    let mut bi: BITMAPINFO = unsafe { std::mem::zeroed() };
-    bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-    bi.bmiHeader.biWidth = size;
-    bi.bmiHeader.biHeight = -size;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    bi
+    let icon = program_icon(size);
+    let px = pixels(icon, size, false);
+    unsafe { DestroyIcon(icon) };
+    px.unwrap_or_else(|| vec![0; (size * size) as usize])
 }
 
 /// An icon from BGRA pixels (with alpha), row by row.
@@ -483,6 +456,51 @@ pub fn run_loop() {
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How the logo's pixels were read until 2026-12-22, before `kit::icon` shared it: the reference.
+    fn as_before(icon: HICON, size: i32) -> Vec<u32> {
+        let mut px = vec![0u32; (size * size) as usize];
+        unsafe {
+            let mut info: ICONINFO = std::mem::zeroed();
+            if GetIconInfo(icon, &mut info) != 0 {
+                let screen = GetDC(null_mut());
+                let mut bi = bitmap_info(size);
+                let read = !info.hbmColor.is_null() && GetDIBits(screen, info.hbmColor, 0, size as u32, px.as_mut_ptr().cast(), &mut bi, DIB_RGB_COLORS) == size;
+                if !read {
+                    px.fill(0);
+                } else if px.iter().all(|p| p >> 24 == 0) {
+                    px.iter_mut().for_each(|p| *p |= 0xff00_0000);
+                }
+                ReleaseDC(null_mut(), screen);
+                DeleteObject(info.hbmColor);
+                DeleteObject(info.hbmMask);
+            }
+        }
+        px
+    }
+
+    #[test]
+    fn the_logo_is_read_as_before() {
+        for size in [13, 17, 20, 27, 32, 48] {
+            let icon = program_icon(size);
+            assert!(logo_pixels(size) == as_before(icon, size), "{size} px");
+            unsafe { DestroyIcon(icon) };
+            // With alpha, and without any (counts as opaque).
+            for pattern in [0x80_10_20_30u32, 0x00_10_20_30] {
+                let px: Vec<u32> = (0..(size * size) as u32).map(|i| pattern.wrapping_add(i % 7)).collect();
+                let icon = icon_from(size, &px);
+                let got = pixels(icon, size, false).unwrap();
+                assert!(got == as_before(icon, size), "{size} px, {pattern:x}");
+                assert_eq!(got[0] >> 24, if pattern >> 24 == 0 { 0xff } else { 0x80 });
+                unsafe { DestroyIcon(icon) };
+            }
         }
     }
 }
