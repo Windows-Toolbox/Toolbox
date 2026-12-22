@@ -23,6 +23,54 @@
     "de": "Zähler zurücksetzen",
     "en": "Reset counter"
   },
+  "page.more": {
+    "de": "Weitere Bausteine",
+    "en": "More blocks"
+  },
+  "page.value": {
+    "de": "Wert",
+    "en": "Value"
+  },
+  "page.count": {
+    "de": "Messungen",
+    "en": "Readings taken"
+  },
+  "page.measure": {
+    "de": "Jetzt messen",
+    "en": "Measure now"
+  },
+  "page.folder": {
+    "de": "Datenordner öffnen",
+    "en": "Open data folder"
+  },
+  "page.clear": {
+    "de": "Zähler löschen",
+    "en": "Clear counter"
+  },
+  "page.clear.ask": {
+    "de": "Der Zähler beginnt wieder bei 0. Die Einstellungen bleiben, wie sie sind.",
+    "en": "The counter starts again at 0. The settings stay as they are."
+  },
+  "page.error": {
+    "de": "Fehlermeldung zeigen",
+    "en": "Show an error message"
+  },
+  "page.error.send": {
+    "de": "Falschen Wert senden",
+    "en": "Send a wrong value"
+  },
+  "page.about": {
+    "de": "Gut zu wissen",
+    "en": "Good to know"
+  },
+  "page.about.demo": {
+    "de": "Die Kit-Demo misst nichts Echtes: Der Wert ist ausgedacht. Sie zeigt, was eine Programmseite alles kann.",
+    "en": "The Kit Demo measures nothing real: the value is made up. It shows what a program's page can do."
+  },
+  "page.about.error": {
+    "de": "„Falschen Wert senden“ ist Absicht: Das Programm lehnt den Wert ab, und du siehst, wie eine Fehlermeldung aussieht. Es ändert sich nichts.",
+    "en": "“Send a wrong value” is on purpose: the program refuses the value, and you see what an error message looks like. Nothing changes."
+  },
   "status.value": {
     "de": "Wert {value}",
     "en": "Value {value}"
