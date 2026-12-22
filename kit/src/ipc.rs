@@ -143,6 +143,12 @@ impl Conn {
         }
     }
 
+    /// The process that made the pipe, as Windows knows it – not what the other side says about itself.
+    pub fn server_pid(&self) -> Option<u32> {
+        let mut pid = 0;
+        (unsafe { GetNamedPipeServerProcessId(self.h, &mut pid) } != 0).then_some(pid)
+    }
+
     /// Makes a `read_line` waiting in another thread return `None`.
     pub fn close(&self) {
         unsafe { CancelIoEx(self.h, null()) };
@@ -373,6 +379,15 @@ mod tests {
             let conn = server.accept().unwrap();
             assert_eq!((conn.read_line().as_deref(), conn.read_line()), (Some(line), None));
         }
+    }
+
+    #[test]
+    fn the_process_behind_a_pipe() {
+        let id = format!("kit-test-server-{}", std::process::id());
+        let server = Server::bind(&id).unwrap();
+        let client = connect(&id).unwrap();
+        assert_eq!(client.server_pid(), Some(std::process::id()));
+        drop(server);
     }
 
     #[test]
