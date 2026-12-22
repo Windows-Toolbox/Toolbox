@@ -10,7 +10,7 @@ fn entry(folder: &str, json: &str, run: Run) -> Entry {
     let manifest = Manifest::parse(json).unwrap();
     let kind = manifest.kind();
     let options = manifest.options.iter().map(|(name, option)| (name.clone(), option.default.clone())).collect();
-    Entry { stored: folder.into(), folder: folder.into(), home: folder.into(), manifest, kind, options, run, autostart: None }
+    Entry { stored: folder.into(), folder: folder.into(), home: folder.into(), manifest, kind, options, run, autostart: None, files: Default::default() }
 }
 
 /// DESIGN.md 13: the drawing, without a window. Every kind of program, running, stopped and crashed, the gear
@@ -40,7 +40,7 @@ fn every_page_is_drawn_without_a_window() {
         Missing { stored: "..\\Broken".into(), folder: "C:\\Broken".into(), problem: Problem::Broken("expected value at line 1".into()) },
         Missing { stored: "..\\Twice".into(), folder: "C:\\Twice".into(), problem: Problem::SameId("Monitor".into()) },
     ];
-    let library = |programs: &[Entry], theme: &str| Arc::new(Library { settings: Settings { language: "en".into(), theme: theme.into(), zoom: 1.0, ..Default::default() }, programs: programs.to_vec(), missing: missing.clone(), folder: "C:\\Nowhere\\Toolbox\\dist".into(), data: "C:\\Nowhere\\Toolbox\\dist\\data".into(), updating: Default::default(), own: Default::default() });
+    let library = |programs: &[Entry], theme: &str| Arc::new(Library { settings: Settings { language: "en".into(), theme: theme.into(), zoom: 1.0, ..Default::default() }, programs: programs.to_vec(), missing: missing.clone(), folder: "C:\\Nowhere\\Toolbox\\dist".into(), data: "C:\\Nowhere\\Toolbox\\dist\\data".into(), updating: Default::default(), own: Default::default(), pid: std::process::id() });
 
     for theme in ["dark", "light"] {
         let shared = Arc::new(Mutex::new(Shared::default()));
@@ -166,6 +166,7 @@ fn harness(name: &str, theme: &str, size: [f32; 2], programs: Vec<Entry>, page: 
         data: "C:\\Nowhere\\Toolbox\\data".into(),
         updating: Default::default(),
         own: Default::default(),
+        pid: std::process::id(),
     };
     let shared = Arc::new(Mutex::new(Shared { library: Some(Arc::new(library)), page, ..Default::default() }));
     let app = App { shared, agent, look: None, zoom_changed: None, zoom_exact: 1.0, selected: None, wanted: None, tab: String::new(), gear: false, view: PageView::default(), viewed: None, toast: Toast::default(), conflicts: vec![], picking: Arc::new(AtomicBool::new(false)), catalog_open: false, catalog: None, plan: None, traces: None, first_frame: true };

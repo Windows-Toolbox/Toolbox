@@ -192,7 +192,7 @@ mod tests {
 
     fn entry(home: &Path, json: &str) -> Entry {
         let manifest = Manifest::parse(json).unwrap();
-        Entry { stored: String::new(), folder: home.into(), home: home.into(), kind: manifest.kind(), manifest, options: Default::default(), run: Default::default(), autostart: None }
+        Entry { stored: String::new(), folder: home.into(), home: home.into(), kind: manifest.kind(), manifest, options: Default::default(), run: Default::default(), autostart: None, files: Default::default() }
     }
 
     #[test]

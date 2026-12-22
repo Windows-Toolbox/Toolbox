@@ -14,6 +14,8 @@ use kit::proto::Health;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::known;
+
 /// `data\settings.json` of the Toolbox.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(default)]
@@ -78,6 +80,49 @@ pub struct Run {
     pub gave_up: bool,
 }
 
+/// What lies in a program's folder, as far as its page shows it. Looked at only while a window is open, and never under
+/// the agent's lock: a folder may lie on a drive that takes its time (`agent::look_at_files`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct Files {
+    /// `false`: not looked at yet, or the folder cannot be reached. Then nothing below says anything – least of all
+    /// that something is missing.
+    pub looked: bool,
+    /// The exe's time of change (milliseconds since 1970) and length: another build has another icon.
+    pub exe: Option<(u64, u64)>,
+    /// The folder is there, but what Start would run is not in it.
+    pub start_missing: bool,
+    pub readme: Option<PathBuf>,
+    /// There is a log (`Entry::log`) …
+    pub log: bool,
+    /// … and a settings file (`backup::settings_file`).
+    pub settings: bool,
+}
+
+/// Where a program stands in the window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group {
+    /// What groups are compared by, the same in every language: `TOOLS`, `GAMES`, `EXTRAS` or a category of its own.
+    pub key: String,
+    /// What to show if the Toolbox has no text of its own for the key: what the program calls it.
+    #[allow(dead_code)] // The side bar of the new window shows it.
+    pub heading: Text,
+}
+
+impl Group {
+    pub const TOOLS: &str = "Tools";
+    pub const GAMES: &str = "Games";
+    pub const EXTRAS: &str = "Extras";
+
+    /// General and no category at all are Tools too.
+    pub fn of(category: &Text) -> Group {
+        match category.key() {
+            "" | "General" | Self::TOOLS => Group { key: Self::TOOLS.into(), heading: Self::TOOLS.into() },
+            key => Group { key: key.into(), heading: category.clone() },
+        }
+    }
+}
+
 /// One program on the list.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -95,6 +140,8 @@ pub struct Entry {
     /// What Windows has noted for "Start with Windows" – only for background kit programs, `None` for the others.
     #[serde(default)]
     pub autostart: Option<autostart::Entry>,
+    #[serde(default)]
+    pub files: Files,
 }
 
 impl Entry {
@@ -164,6 +211,42 @@ impl Entry {
         }
     }
 
+    /// Looks at its files (`Files`). Slow if the drive is: never call it under the agent's lock.
+    pub fn look(&self) -> Files {
+        let reachable = || self.home.is_dir();
+        if !reachable() {
+            return Files::default();
+        }
+        let gone = |file: PathBuf| std::fs::metadata(file).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        let files = Files {
+            looked: true,
+            exe: self.exe().and_then(|exe| stamp(&exe)),
+            // Only the exe or the script: what `launch` names is an address or belongs to somebody else.
+            start_missing: self.start_target().is_some_and(gone),
+            readme: self.readme(),
+            log: self.log().is_file(),
+            settings: crate::backup::settings_file(self).is_file(),
+        };
+        // A drive that went away in between makes everything look missing.
+        if reachable() { files } else { Files::default() }
+    }
+
+    /// `show` opens or brings forward a window of its own (only a kit program hears `show`).
+    #[allow(dead_code)] // The new window's main button is "Open" for it.
+    pub fn own_window(&self) -> bool {
+        self.kind == Kind::Kit && (self.manifest.window || known::has_window(self.id()))
+    }
+
+    /// The group it stands in.
+    #[allow(dead_code)] // The new window's side bar and overview group by it.
+    pub fn group(&self) -> Group {
+        let category = &self.manifest.category;
+        match known::category(self.id(), category.key()) {
+            key if key == category.key() => Group::of(category),
+            other => Group::of(&other.into()),
+        }
+    }
+
     fn read_options(&mut self) {
         let saved: BTreeMap<String, Value> = std::fs::read_to_string(self.options_file()).ok().and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok()).unwrap_or_default();
         self.options = self.manifest.options.iter().map(|(name, option)| {
@@ -188,6 +271,13 @@ impl Entry {
         self.options.insert(name.to_string(), value);
         Ok(())
     }
+}
+
+/// A file's time of change (milliseconds since 1970) and length.
+fn stamp(file: &Path) -> Option<(u64, u64)> {
+    let m = std::fs::metadata(file).ok().filter(|m| m.is_file())?;
+    let time = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    Some((time.as_millis() as u64, m.len()))
 }
 
 /// A script's page (DESIGN.md 4.4): its hint and its options as the same building blocks a kit program sends, so
@@ -261,6 +351,10 @@ pub struct Library {
     /// What the Toolbox itself has in Windows: "Start with Windows", the Start menu shortcut.
     #[serde(default)]
     pub own: crate::system::Own,
+    /// The agent's process – 0: an agent from before this field. The window finds out with it whether the agent is of
+    /// another build than itself (the head of `talk.rs`).
+    #[serde(default)]
+    pub pid: u32,
 }
 
 /// The Toolbox's own id: its manifest lies in its `dist\`, but it does not list itself.
@@ -373,7 +467,7 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 // ---------- the list ----------
 
 /// Reads every folder on the list. `old` hands the run state of the programs that were known before over to
-/// the new list.
+/// the new list – and what was seen of their files, if they still lie in the same folder.
 pub fn load(settings: &Settings, base: &Path, old: &[Entry]) -> (Vec<Entry>, Vec<Missing>) {
     let (mut programs, mut missing): (Vec<Entry>, Vec<Missing>) = (vec![], vec![]);
     for stored in &settings.programs {
@@ -386,8 +480,10 @@ pub fn load(settings: &Settings, base: &Path, old: &[Entry]) -> (Vec<Entry>, Vec
                     continue;
                 }
                 let kind = found.manifest.kind();
-                let run = old.iter().find(|e| e.id() == found.manifest.id).map(|e| e.run.clone()).unwrap_or_default();
-                let mut entry = Entry { stored: stored.clone(), folder: folder.clone(), home: found.home, manifest: found.manifest, kind, options: BTreeMap::new(), run, autostart: None };
+                let before = old.iter().find(|e| e.id() == found.manifest.id);
+                let run = before.map(|e| e.run.clone()).unwrap_or_default();
+                let files = before.filter(|e| e.home == found.home).map(|e| e.files.clone()).unwrap_or_default();
+                let mut entry = Entry { stored: stored.clone(), folder: folder.clone(), home: found.home, manifest: found.manifest, kind, options: BTreeMap::new(), run, autostart: None, files };
                 entry.read_options();
                 entry.read_autostart();
                 programs.push(entry);
@@ -503,7 +599,7 @@ mod tests {
         let dir = temp("autostart");
         write(dir.join("P.exe"), "");
         let manifest = Manifest::parse(r#"{"id":"plus","name":"Plus","exe":"P.exe","protocol":1,"background":true}"#).unwrap();
-        let mut e = Entry { stored: String::new(), folder: dir.clone(), home: dir.clone(), kind: manifest.kind(), manifest, options: BTreeMap::new(), run: Run::default(), autostart: None };
+        let mut e = Entry { stored: String::new(), folder: dir.clone(), home: dir.clone(), kind: manifest.kind(), manifest, options: BTreeMap::new(), run: Run::default(), autostart: None, files: Files::default() };
         assert!(e.has_autostart());
         let noted = |state, target: PathBuf| Some(autostart::Entry { state, target: Some(target) });
         assert!(!e.autostart_on() && !e.autostart_is_mine(), "nothing noted");
@@ -523,6 +619,79 @@ mod tests {
         s.read_autostart();
         assert_eq!(s.autostart, None);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn groups_go_by_the_key() {
+        let group = |category: &str| {
+            let g = Group::of(&serde_json::from_str(category).unwrap());
+            (g.key, g.heading.get("de").to_string())
+        };
+        let is = |key: &str, heading: &str| (key.to_string(), heading.to_string());
+        for tools in [r#""""#, r#""General""#, r#""Tools""#, r#"{"de":"Allgemein","en":"General"}"#, r#"{"de":"Werkzeuge","en":"Tools"}"#] {
+            assert_eq!(group(tools), is("Tools", "Tools"), "{tools}");
+        }
+        assert_eq!(group(r#"{"de":"Spiele","en":"Games"}"#).0, Group::GAMES);
+        assert_eq!(group(r#""Extras""#).0, Group::EXTRAS);
+        assert_eq!(group(r#"{"de":"Musik","en":"Music"}"#), is("Music", "Musik"));
+        // The shown text never counts: this one only looks like Tools in German.
+        assert_eq!(group(r#"{"de":"Tools","en":"Music"}"#).0, "Music");
+        // A window of its own is something only a kit program can be asked for.
+        let dir = temp("window");
+        for (json, window) in [
+            (r#"{"id":"a","name":"A","exe":"A.exe","protocol":1,"window":true}"#, true),
+            (r#"{"id":"a","name":"A","exe":"A.exe","protocol":1}"#, false),
+            (r#"{"id":"a","name":"A","exe":"A.exe","window":true}"#, false),
+        ] {
+            write(dir.join("program.json"), json);
+            let settings = Settings { programs: vec![dir.to_string_lossy().into_owned()], ..Default::default() };
+            assert_eq!(load(&settings, &dir, &[]).0[0].own_window(), window, "{json}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// What `look` says about a program's files – and that "missing" is only said about a folder that is there.
+    #[test]
+    fn a_look_at_the_files() {
+        let root = temp("files");
+        write(root.join("P/program.json"), r#"{"id":"p","name":"P","exe":"P.exe","protocol":1}"#);
+        write(root.join("S/program.json"), r#"{"id":"s","name":"S","run":"s.ps1","launch":"uplay://launch/410/0"}"#);
+        write(root.join("P/P.exe"), "12345");
+        write(root.join("S/s.ps1"), "");
+        let settings = Settings { programs: vec!["P".into(), "S".into()], ..Default::default() };
+        let (mut programs, _) = load(&settings, &root, &[]);
+        assert!(programs.iter().all(|e| e.files == Files::default()), "loading looks at nothing");
+
+        let seen = programs[0].look();
+        let (time, length) = seen.exe.unwrap();
+        assert!(time > 1_700_000_000_000 && length == 5, "{time} {length}");
+        assert_eq!(seen, Files { looked: true, exe: seen.exe, ..Default::default() });
+        // The script is there; its link is nothing that could be missing.
+        assert_eq!(programs[1].look(), Files { looked: true, ..Default::default() });
+
+        write(root.join("P/README.md"), "");
+        write(root.join("P/data/log.txt"), "");
+        write(root.join("P/data/settings.json"), "{}");
+        std::fs::remove_file(root.join("S/s.ps1")).unwrap();
+        assert_eq!(programs[0].look(), Files { looked: true, exe: seen.exe, start_missing: false, readme: Some(root.join("P/README.md")), log: true, settings: true });
+        assert!(programs[1].look().start_missing);
+        std::fs::remove_file(root.join("P/P.exe")).unwrap();
+        let deleted = programs[0].look();
+        assert!(deleted.looked && deleted.start_missing && deleted.exe.is_none());
+
+        // Read again, what was seen stays – but not for the same program in another folder.
+        programs[0].files = deleted.clone();
+        assert_eq!(load(&settings, &root, &programs).0[0].files, deleted);
+        write(root.join("Copy/program.json"), r#"{"id":"p","name":"P","exe":"P.exe","protocol":1}"#);
+        let moved = Settings { programs: vec!["Copy".into()], ..Default::default() };
+        assert_eq!(load(&moved, &root, &programs).0[0].files, Files::default());
+
+        // A folder that cannot be reached: nothing is known, so nothing is missing.
+        std::fs::remove_dir_all(root.join("P")).unwrap();
+        assert_eq!(programs[0].look(), Files::default());
+        programs[0].home = r"\\.\No Such Drive\P".into();
+        assert_eq!(programs[0].look(), Files::default());
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

@@ -226,9 +226,13 @@ pub(super) fn start(shared: &Shared, id: &str) {
                 lock(shared).toast(t!("toast.new_build", name = name_of(&entry)), false);
             }
             if let Some(exe) = entry.exe() {
-                // It announces itself (`started`) once its workers run.
-                if let Err(e) = process::spawn(&exe, &[]) {
-                    failed(e.to_string());
+                match process::spawn(&exe, &[]) {
+                    // On a thread of its own: an update that starts a program again goes on with the next one.
+                    Ok(pid) => {
+                        let (shared, id) = (shared.clone(), id.to_string());
+                        std::thread::spawn(move || follow_started(&shared, &id, pid));
+                    }
+                    Err(e) => failed(e.to_string()),
                 }
             }
         }
@@ -254,6 +258,25 @@ pub(super) fn start(shared: &Shared, id: &str) {
             }
         }
     }
+}
+
+/// How long a program that was just started may take until its pipe is there. Windows holds some starts for a good five
+/// seconds before the program's first line runs (measured 2026-12-22).
+pub(super) const PIPE_WAIT: Duration = Duration::from_secs(20);
+
+/// Follows a kit program the agent has just started (process `pid`) as soon as its pipe is there. It also announces
+/// itself (`started`), but only to the Toolbox in daily use: the preview (`crate::NEXT`) would never hear of it. Returns
+/// when the program is followed, whoever was quicker, or when nothing more can come: it has ended, or left the list.
+pub(super) fn follow_started(shared: &Shared, id: &str, pid: u32) {
+    wait_until(PIPE_WAIT, || {
+        // Asked before the pipe: a process may hand over to another one, which serves the pipe, and end.
+        let ended = process::wait_exit(pid, Duration::ZERO);
+        if ipc::exists(id) {
+            follow(shared, id, None);
+        }
+        let a = lock(shared);
+        ended || a.links.contains_key(id) || a.entry(id).is_none()
+    });
 }
 
 pub(super) fn stop(shared: &Shared, id: &str) {

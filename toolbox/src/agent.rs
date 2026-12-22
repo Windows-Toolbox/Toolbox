@@ -21,7 +21,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
 use crate::backup::{self, Plan};
 use crate::catalog::{self, Offer};
-use crate::library::{self, Entry, Library, Missing, Run, Target, Updatable, Updating};
+use crate::library::{self, Entry, Files, Library, Missing, Run, Target, Updatable, Updating};
 use crate::system::{self, Own, Trace};
 use crate::talk::{Ask, Tell};
 
@@ -139,7 +139,7 @@ impl Agent {
     }
 
     fn library(&self) -> Library {
-        Library { settings: self.settings.value.clone(), programs: self.programs.clone(), missing: self.missing.clone(), folder: self.base.clone(), data: app::data_dir(), updating: self.updating.clone(), own: self.own.clone() }
+        Library { settings: self.settings.value.clone(), programs: self.programs.clone(), missing: self.missing.clone(), folder: self.base.clone(), data: app::data_dir(), updating: self.updating.clone(), own: self.own.clone(), pid: std::process::id() }
     }
 
     fn tell(&self, msg: &Tell) {
@@ -197,7 +197,8 @@ impl Agent {
 
     /// Looks at what does not report by itself: scripts (their job), plain exes (their process), and "Start with
     /// Windows" – Task Manager can switch it off at any time. Kit programs push their status. `true` if something
-    /// changed.
+    /// changed. It also runs for the tray menu, without a window: the programs' files are looked at elsewhere
+    /// (`look_at_files`).
     fn refresh(&mut self) -> bool {
         // The Toolbox's own entry (the Start menu shortcut is read only when it may have changed – it needs COM).
         let own = autostart::read(crate::PIPE);
@@ -216,6 +217,19 @@ impl Agent {
                 // "Crashed" stays until the program runs again.
                 let after = running != Some(true);
                 e.run = Run { running, crashed: e.run.crashed && after, gave_up: e.run.gave_up && after, ..Default::default() };
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Takes over what `Entry::look` found – not for a program that has left the list meanwhile, or whose folder or
+    /// manifest is another one now. `true` if something changed.
+    fn saw(&mut self, seen: Vec<(Entry, Files)>) -> bool {
+        let mut changed = false;
+        for (then, files) in seen {
+            if let Some(e) = self.programs.iter_mut().find(|e| e.home == then.home && e.manifest == then.manifest && e.files != files) {
+                e.files = files;
                 changed = true;
             }
         }
@@ -387,7 +401,7 @@ mod tests {
     fn entry(json: &str, running: Option<bool>) -> Entry {
         let manifest = Manifest::parse(json).unwrap();
         let kind = manifest.kind();
-        Entry { stored: manifest.id.clone(), folder: PathBuf::new(), home: PathBuf::new(), manifest, kind, options: Default::default(), run: Run { running, ..Default::default() }, autostart: None }
+        Entry { stored: manifest.id.clone(), folder: PathBuf::new(), home: PathBuf::new(), manifest, kind, options: Default::default(), run: Run { running, ..Default::default() }, autostart: None, files: Files::default() }
     }
 
     fn agent(programs: Vec<Entry>) -> Agent {
@@ -467,6 +481,122 @@ mod tests {
         let mut a = agent(vec![entry(r#"{"id":"monitor","name":"Monitor","exe":"M.exe","protocol":1}"#, Some(false))]);
         a.programs[0].run.crashed = true;
         assert_eq!(labels(&build_menu(&mut a))[2], "⚠ Monitor > Start | Settings");
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("toolbox-agent-unit-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A kit program with an id – so a pipe name – of this test run.
+    fn kit_program(id: &str, home: &std::path::Path, exe: &str) -> Entry {
+        Entry { home: home.into(), folder: home.into(), ..entry(&format!(r#"{{"id":"{id}","name":"P","exe":"{exe}","protocol":1}}"#), Some(false)) }
+    }
+
+    /// The step of the watch loop: what is deleted shows after the next look, and only then; a folder that cannot be
+    /// reached says nothing about what is in it.
+    #[test]
+    fn a_deleted_exe_shows_after_the_next_look() {
+        let root = temp("look");
+        let home = root.join("P");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("P.exe"), "x").unwrap();
+        let shared: Shared = Arc::new(Mutex::new(agent(vec![kit_program("p", &home, "P.exe")])));
+        let files = || lock(&shared).programs[0].files.clone();
+        assert_eq!(files(), Files::default());
+        look_at_files(&shared);
+        assert!(files().looked && files().exe.is_some() && !files().start_missing);
+
+        std::fs::remove_file(home.join("P.exe")).unwrap();
+        assert!(!files().start_missing, "not looked again yet");
+        look_at_files(&shared);
+        assert!(files().looked && files().exe.is_none() && files().start_missing);
+
+        std::fs::remove_dir_all(&home).unwrap();
+        look_at_files(&shared);
+        assert_eq!(files(), Files::default(), "the folder cannot be reached: nothing is missing");
+
+        // Seen before the list was read again: what belongs to another folder is not taken over.
+        let old = lock(&shared).programs[0].clone();
+        lock(&shared).programs[0].home = root.join("Elsewhere");
+        let seen = Files { looked: true, start_missing: true, ..Default::default() };
+        assert!(!lock(&shared).saw(vec![(old.clone(), seen.clone())]));
+        lock(&shared).programs[0].home = old.home.clone();
+        assert!(lock(&shared).saw(vec![(old.clone(), seen.clone())]));
+        assert!(!lock(&shared).saw(vec![(old, seen)]), "the same again is no change");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// `refresh` also runs for the tray menu, without a window: it leaves what was seen of the files as it is, and it
+    /// does not touch a kit program's files. For that the "exe" here is a pipe: whoever looks at it is noticed.
+    #[test]
+    fn refresh_looks_at_no_file() {
+        let id = format!("toolbox-files-test-{}\\P.exe", std::process::id());
+        let server = ipc::Server::bind(&id).unwrap();
+        let (tx, looked_at) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let conn = server.accept();
+            let _ = tx.send(conn.is_ok());
+        });
+        let exe = PathBuf::from(ipc::pipe_name(&id));
+        let mut a = agent(vec![kit_program("files_test", exe.parent().unwrap(), "P.exe")]);
+        assert_eq!(a.programs[0].exe(), Some(exe.clone()));
+        let seen = Files { looked: true, exe: Some((1, 2)), start_missing: true, readme: Some("R".into()), log: true, settings: true };
+        a.programs[0].files = seen.clone();
+        a.programs[0].run.running = Some(true);
+        assert!(a.windows.is_empty() && a.refresh(), "it did look whether the program runs");
+        assert_eq!((a.programs[0].run.running, &a.programs[0].files), (Some(false), &seen));
+        assert!(looked_at.recv_timeout(Duration::from_millis(300)).is_err(), "refresh touched the program's exe");
+        // The trap works: a look at the file is noticed.
+        let _ = std::fs::metadata(&exe);
+        assert_eq!(looked_at.recv_timeout(Duration::from_secs(10)), Ok(true));
+    }
+
+    /// The thread that waits for the pipe of a started program: it does not sit out its 20 seconds when the program
+    /// ends at once, or when the program is followed.
+    #[test]
+    fn waiting_for_a_started_program_ends_early() {
+        let id = format!("toolbox_started_test_{}", std::process::id());
+        let shared: Shared = Arc::new(Mutex::new(agent(vec![kit_program(&id, &PathBuf::new(), "P.exe")])));
+        let shell = PathBuf::from(std::env::var("WINDIR").unwrap()).join("System32").join("cmd.exe");
+        let pid = process::spawn(&shell, &["/c", "exit"]).unwrap();
+        let t = Instant::now();
+        follow_started(&shared, &id, pid);
+        assert!(t.elapsed() < Duration::from_secs(12), "it waited {:?} for a program that had ended", t.elapsed());
+        assert!(lock(&shared).links.is_empty());
+
+        // The pipe appears while the process (this test) goes on: followed, and with that done.
+        let server = ipc::Server::bind(&id).unwrap();
+        let t = Instant::now();
+        follow_started(&shared, &id, std::process::id());
+        let conn = server.accept().unwrap();
+        assert!(matches!(conn.read::<Command>(), Some(Command::Hello(_))));
+        // Followed already, by its own `started`: no second connection, no waiting.
+        follow_started(&shared, &id, std::process::id());
+        assert!(t.elapsed() < Duration::from_secs(12) && lock(&shared).links.contains_key(&id));
+        // Off the list: nobody to wait for.
+        lock(&shared).programs.clear();
+        lock(&shared).links.clear();
+        follow_started(&shared, &id, std::process::id());
+        assert!(t.elapsed() < Duration::from_secs(12));
+        let _ = conn.send(&State::Bye);
+    }
+
+    /// An update starts a program again with `start` and goes on with the next: it must not wait for the pipe.
+    #[test]
+    fn start_does_not_wait_for_the_pipe() {
+        let home = temp("start");
+        std::fs::write(home.join("P.cmd"), "@ping -n 4 127.0.0.1 >nul\r\n@echo x>done.txt\r\n").unwrap();
+        let id = format!("toolbox_start_test_{}", std::process::id());
+        let shared: Shared = Arc::new(Mutex::new(agent(vec![kit_program(&id, &home, "P.cmd")])));
+        start(&shared, &id);
+        assert!(!home.join("done.txt").exists(), "start came back only after the program had ended");
+        // The lock is free while the other thread waits.
+        assert!(wait_until(Duration::from_secs(1), || shared.try_lock().is_ok()));
+        assert!(wait_until(Duration::from_secs(30), || home.join("done.txt").exists()), "the program was started");
+        std::fs::remove_dir_all(&home).ok();
     }
 
     #[test]

@@ -38,7 +38,8 @@ pub(super) fn open_window(a: &mut Agent, id: Option<String>) {
     }
 }
 
-/// While a window is open: once a second, look at what does not report by itself.
+/// While a window is open: once a second, look at what does not report by itself, and at the programs' files. Ends with
+/// the last window. The first round comes at once.
 pub(super) fn watch(shared: &Shared) {
     let shared = shared.clone();
     std::thread::spawn(move || {
@@ -53,9 +54,25 @@ pub(super) fn watch(shared: &Shared) {
                     a.changed();
                 }
             }
+            look_at_files(&shared);
             std::thread::sleep(Duration::from_secs(1));
         }
     });
+}
+
+/// Looks at the files of every program on the list. Not part of `Agent::refresh`, which the tray's thread calls too: a
+/// drive that is asleep or gone makes one wait for seconds. So the lock is free while this looks.
+pub(super) fn look_at_files(shared: &Shared) {
+    let programs = lock(shared).programs.clone();
+    let look = |e: Entry| {
+        let files = e.look();
+        (e, files)
+    };
+    let seen = programs.into_iter().map(look).collect();
+    let mut a = lock(shared);
+    if a.saw(seen) {
+        a.changed();
+    }
 }
 
 pub(super) fn serve(shared: Shared, conn: Arc<Conn>) {
@@ -175,6 +192,7 @@ pub(super) fn handle(shared: &Shared, ask: Ask) {
             a.reload();
             a.changed();
         }
+        Ask::Open { id } => show_program(&mut lock(shared), &id),
         Ask::Start { id } => act(shared, start, id),
         Ask::Stop { id } => act(shared, stop, id),
         Ask::Restart { id } => act(shared, restart, id),

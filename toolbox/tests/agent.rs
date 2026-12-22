@@ -342,6 +342,97 @@ fn start_loads_a_new_build() {
     let _ = current.wait();
 }
 
+/// A program the agent started is followed without announcing itself: `started` goes to the Toolbox in daily use, never
+/// to the preview. Here this test plays the program: it opens the pipe after Start – and after Restart – and says
+/// nothing. The program's "exe" is a script that notes each start and keeps running for a while; it ends when its folder
+/// is deleted at the end of the test.
+#[test]
+fn a_started_program_need_not_announce_itself() {
+    let _turn = turn();
+    const ID: &str = "fake_kit";
+    let toolbox = Toolbox::start("quiet");
+    toolbox.write("Fake/program.json", &FAKE.replace("Fake.exe", "Fake.cmd"));
+    let script = [
+        "@echo off", "echo x>>started.txt", r#"cd /d "%SystemRoot%""#, "set n=0", ":wait", "set /a n+=1", "if %n% geq 40 exit", "ping -n 2 127.0.0.1 >nul", "goto wait", "",
+    ];
+    toolbox.write("Fake/Fake.cmd", &script.join("\r\n"));
+    let started = |times: usize| {
+        let t = Instant::now();
+        while std::fs::read_to_string(toolbox.root.join("Fake/started.txt")).unwrap_or_default().lines().count() < times {
+            assert!(t.elapsed() < START, "the program was not started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // Its pipe appears, and the agent is there with its hello.
+    let appear = || {
+        let program = ipc::Server::bind(ID).unwrap();
+        let link = program.accept().unwrap();
+        hello_of(&link);
+        program_status(&link, true);
+        (program, link)
+    };
+    let (window, _) = toolbox.window();
+    window.send(&json!({"type": "add", "folder": toolbox.root.join("Fake")})).unwrap();
+    library(&window, |l| l["programs"][0]["run"]["running"] == false);
+
+    window.send(&json!({"type": "start", "id": ID})).unwrap();
+    started(1);
+    let (program, link) = appear();
+    library(&window, |l| l["programs"][0]["run"]["running"] == true);
+
+    window.send(&json!({"type": "restart", "id": ID})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Quit));
+    link.send(&State::Bye).unwrap();
+    drop(link);
+    drop(program);
+    library(&window, |l| l["programs"][0]["run"]["running"] == false);
+    started(2);
+    let (_program, link) = appear();
+    library(&window, |l| l["programs"][0]["run"]["running"] == true);
+    link.send(&State::Bye).unwrap();
+}
+
+/// "Open": `show` for a program that runs, its page for one that does not. And what the window learns about the files:
+/// the first look comes by itself, a deleted exe shows, a folder that is gone says nothing.
+#[test]
+fn open_and_the_files() {
+    let _turn = turn();
+    const ID: &str = "fake_kit";
+    let program = ipc::Server::bind(ID).unwrap();
+    let toolbox = Toolbox::start("open");
+    toolbox.write("Fake/program.json", FAKE);
+    toolbox.write("Fake/Fake.exe", "not really");
+    let (window, first) = toolbox.window();
+    let agent = toolbox.child.lock().unwrap().id();
+    assert_eq!(first["pid"], json!(agent), "the window learns which process the agent is");
+    window.send(&json!({"type": "add", "folder": toolbox.root.join("Fake")})).unwrap();
+    let link = program.accept().unwrap();
+    hello_of(&link);
+    program_status(&link, true);
+    library(&window, |l| l["programs"][0]["run"]["running"] == true);
+    window.send(&json!({"type": "open", "id": ID})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Show));
+
+    link.send(&State::Bye).unwrap();
+    drop(link);
+    drop(program);
+    library(&window, |l| l["programs"][0]["run"]["running"] == false);
+    window.send(&json!({"type": "open", "id": ID})).unwrap();
+    assert_eq!(until(&window, |told| (told["type"] == "show").then(|| told["id"].clone())), ID);
+    drop(window);
+
+    // Another window: what was seen is there, or comes at once.
+    let (window, _) = toolbox.window();
+    let seen = |fits: fn(&Value) -> bool| library(&window, |l| fits(&l["programs"][0]["files"]));
+    window.send(&json!({"type": "look", "language": "en", "theme": "light", "zoom": 1.0})).unwrap();
+    let files = seen(|f| f["looked"] == true)["programs"][0]["files"].clone();
+    assert_eq!((&files["exe"][1], &files["start_missing"]), (&json!(10), &json!(false)));
+    std::fs::remove_file(toolbox.root.join("Fake/Fake.exe")).unwrap();
+    seen(|f| f["looked"] == true && f["start_missing"] == true && f["exe"].is_null());
+    std::fs::remove_dir_all(toolbox.root.join("Fake")).unwrap();
+    seen(|f| f["looked"] == false && f["start_missing"] == false);
+}
+
 /// When the agent starts ("Restart the Toolbox") and finds a program running an older build, it starts that
 /// program again from the new exe; one running the current build is left alone.
 #[test]
