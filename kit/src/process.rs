@@ -1,5 +1,5 @@
-//! Starting and finding processes (DESIGN.md 5): scripts in named job objects, programs without a console
-//! window, "open this file or address", waiting for an exit. Direct API calls – no hidden PowerShell.
+//! Starting, finding and ending processes (DESIGN.md 5): programs without a console window, "open this file or
+//! address", waiting for an exit. Direct API calls – no hidden PowerShell.
 
 use std::ffi::OsString;
 use std::io;
@@ -11,132 +11,11 @@ use std::time::Duration;
 
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
-use windows_sys::Win32::System::JobObjects::*;
-use windows_sys::Win32::System::SystemServices::{JOB_OBJECT_ASSIGN_PROCESS, JOB_OBJECT_QUERY, JOB_OBJECT_TERMINATE};
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
 
-use crate::ipc::{sandbox, wide};
-
-/// The job a script of the program `id` runs in.
-pub fn job_name(id: &str) -> String {
-    format!("WindowsToolbox.{id}{}", sandbox())
-}
-
-/// A named Windows job object (DESIGN.md 4.2): "running" = the job has processes, Stop = end all of them –
-/// the script together with everything it started.
-pub struct Job(HANDLE);
-unsafe impl Send for Job {}
-impl Drop for Job {
-    fn drop(&mut self) {
-        unsafe { CloseHandle(self.0) };
-    }
-}
-
-impl Job {
-    /// Opens the job if it exists (somebody holds a handle to it), else `None`.
-    pub fn open(id: &str) -> Option<Job> {
-        let name = wide(&job_name(id));
-        let h = unsafe { OpenJobObjectW(JOB_OBJECT_QUERY | JOB_OBJECT_TERMINATE | JOB_OBJECT_ASSIGN_PROCESS, 0, name.as_ptr()) };
-        if h.is_null() { None } else { Some(Job(h)) }
-    }
-
-    /// Creates the job, or opens it if it exists already.
-    pub fn create(id: &str) -> io::Result<Job> {
-        let name = wide(&job_name(id));
-        let h = unsafe { CreateJobObjectW(null(), name.as_ptr()) };
-        if h.is_null() { Err(io::Error::last_os_error()) } else { Ok(Job(h)) }
-    }
-
-    pub fn active_processes(&self) -> u32 {
-        let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
-        let ok = unsafe {
-            QueryInformationJobObject(self.0, JobObjectBasicAccountingInformation, &mut info as *mut _ as *mut _, size_of_val(&info) as u32, null_mut())
-        };
-        if ok == 0 { 0 } else { info.ActiveProcesses }
-    }
-
-    /// Ends every process in the job.
-    pub fn terminate(&self) -> bool {
-        unsafe { TerminateJobObject(self.0, 1) != 0 }
-    }
-
-    /// Starts `cmdline` without a window and suspended, puts it into the job, then lets it run – so even a child
-    /// it starts in its first instant belongs to the job. Returns the process id.
-    pub fn spawn(&self, cmdline: &str, cwd: Option<&Path>) -> io::Result<u32> {
-        let mut cmd = wide(cmdline);
-        let cwd = cwd.map(|p| wide(&p.to_string_lossy()));
-        // The job's name lives only as long as somebody holds a handle to the job – processes inside it do not
-        // count. So the script inherits one handle (and only that one, through the handle list): the job stays
-        // findable by name as long as the script's first process runs, even after the agent was restarted.
-        let mut inherit: HANDLE = null_mut();
-        unsafe {
-            let me = GetCurrentProcess();
-            if DuplicateHandle(me, self.0, me, &mut inherit, 0, 1, DUPLICATE_SAME_ACCESS) == 0 {
-                return Err(io::Error::last_os_error());
-            }
-        }
-        let mut size = 0usize;
-        unsafe { InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size) };
-        let mut attr_buf = vec![0u8; size];
-        let attrs = attr_buf.as_mut_ptr() as LPPROC_THREAD_ATTRIBUTE_LIST;
-        let mut si: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
-        si.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
-        si.StartupInfo.dwFlags = STARTF_USESHOWWINDOW;
-        si.StartupInfo.wShowWindow = 0; // SW_HIDE
-        si.lpAttributeList = attrs;
-        let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-        let initialised = unsafe { InitializeProcThreadAttributeList(attrs, 1, 0, &mut size) != 0 };
-        let ok = unsafe {
-            initialised
-                && UpdateProcThreadAttribute(
-                    attrs,
-                    0,
-                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-                    &inherit as *const HANDLE as *const _,
-                    size_of::<HANDLE>(),
-                    null_mut(),
-                    null(),
-                ) != 0
-                && CreateProcessW(
-                    null(),
-                    cmd.as_mut_ptr(),
-                    null(),
-                    null(),
-                    1,
-                    CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
-                    null(),
-                    cwd.as_ref().map_or(null(), |c| c.as_ptr()),
-                    &si.StartupInfo,
-                    &mut pi,
-                ) != 0
-        };
-        let err = io::Error::last_os_error();
-        unsafe {
-            if initialised {
-                DeleteProcThreadAttributeList(attrs);
-            }
-            CloseHandle(inherit);
-        }
-        if !ok {
-            return Err(err);
-        }
-        unsafe {
-            if AssignProcessToJobObject(self.0, pi.hProcess) == 0 {
-                let e = io::Error::last_os_error();
-                TerminateProcess(pi.hProcess, 1);
-                CloseHandle(pi.hThread);
-                CloseHandle(pi.hProcess);
-                return Err(e);
-            }
-            ResumeThread(pi.hThread);
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
-        }
-        Ok(pi.dwProcessId)
-    }
-}
+use crate::ipc::wide;
 
 /// One argument, quoted the way Windows programs take their command line apart.
 pub fn quote(arg: &str) -> String {
@@ -418,7 +297,6 @@ mod tests {
     /// A folder can be reached through a junction: the same file, another path.
     #[test]
     fn a_process_and_its_exe_through_a_junction() {
-        let _turn = my_turn();
         let me = std::env::current_exe().unwrap();
         let link = std::env::temp_dir().join(format!("kit-junction-{}", std::process::id()));
         // `mklink` belongs to cmd, and a junction needs no admin rights.
@@ -442,16 +320,8 @@ mod tests {
 
     const LONG: Duration = Duration::from_secs(20);
 
-    /// Tests that start processes take turns. The handle a script inherits (`Job::spawn`) can for a moment be inherited
-    /// by any process this one starts; a slow one then keeps the job's name for longer than the job's test waits.
-    fn my_turn() -> std::sync::MutexGuard<'static, ()> {
-        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        TURN.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
     #[test]
     fn a_started_process_and_its_exit_code() {
-        let _turn = my_turn();
         // 259 is what Windows says for "still running": here it is a real code.
         for code in [0, 7, 259] {
             let p = start(&system("cmd.exe"), &["/d", "/c", "exit", &code.to_string()]).unwrap();
@@ -466,7 +336,6 @@ mod tests {
 
     #[test]
     fn a_process_is_ended() {
-        let _turn = my_turn();
         let started = start(&system("ping.exe"), &["-n", "30", "127.0.0.1"]).unwrap();
         // The same process, held a second time by its id: this is how the agent gets it.
         let opened = Process::open(started.pid()).unwrap();
@@ -510,43 +379,5 @@ mod tests {
         assert!(running(Path::new(r"C:\nowhere\nothing.exe")).is_empty());
         assert!(wait_exit(0xffff_fff0, Duration::from_millis(10)), "a process that does not exist has ended");
         assert!(!wait_exit(std::process::id(), Duration::from_millis(10)));
-    }
-
-    /// DESIGN.md 4.2: a script in its job is found by name – also by somebody who did not start it – and is
-    /// stopped as a whole.
-    #[test]
-    fn a_script_in_its_job() {
-        let _turn = my_turn();
-        let id = format!("kit-test-{}", std::process::id());
-        assert!(Job::open(&id).is_none());
-        let job = Job::create(&id).unwrap();
-        // The script starts a child of its own; both must end with the job.
-        let script = "Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-Command','Start-Sleep 60'; Start-Sleep 60";
-        let cmd = format!("powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command {}", quote(script));
-        job.spawn(&cmd, None).unwrap();
-        // Our own handle is closed: now only the script itself keeps the name alive.
-        drop(job);
-        let t = std::time::Instant::now();
-        let found = loop {
-            let job = Job::open(&id).expect("the job is still found by its name");
-            if job.active_processes() >= 2 {
-                break job;
-            }
-            assert!(t.elapsed() < Duration::from_secs(20), "the script's child never appeared");
-            std::thread::sleep(Duration::from_millis(100));
-        };
-        assert!(found.terminate());
-        let t = std::time::Instant::now();
-        while found.active_processes() > 0 {
-            assert!(t.elapsed() < Duration::from_secs(5), "the job did not end");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        drop(found);
-        // Windows needs a moment to take an ended process apart – with it goes the handle that kept the name.
-        let t = std::time::Instant::now();
-        while Job::open(&id).is_some() {
-            assert!(t.elapsed() < Duration::from_secs(5), "with its last process the job's name must be gone");
-            std::thread::sleep(Duration::from_millis(20));
-        }
     }
 }
