@@ -1,12 +1,13 @@
-//! Kit Demo – the smallest kit program: one switch, one slider, one live status line, one button. It shows a
-//! whole program on one screen, and the kit's tests talk to it (`tests\chain.rs`).
+//! Kit Demo – the smallest kit program: one switch, one slider, one live status line, a few buttons. It shows a
+//! whole program on one screen, and the kit's tests talk to it (`tests\chain.rs`). Its page also shows the tabs,
+//! button looks and error message that no other program uses yet, so they can be seen and tried.
 //!
 //! What is *not* here is the point: no pipe code, no loading or saving, no single-instance check, no manifest –
 //! all of that is the kit's job (DESIGN.md 5).
 #![windows_subsystem = "windows"]
 
 use kit::app::{self, Program};
-use kit::page::Builder;
+use kit::page::{Builder, Tile};
 use kit::proto::{Health, MenuEntry, Status, Tray};
 use kit::t;
 use serde::{Deserialize, Serialize};
@@ -48,7 +49,7 @@ impl Program for Demo {
     const META: kit::Meta = kit::meta!();
 
     fn page(&self, p: &mut Builder, _s: &Settings) {
-        p.section(t!("page.readings"), |p| {
+        p.tab("content", t!("page.readings"), true, |p| {
             if self.running {
                 p.status(t!("page.reading", value = self.value(), count = self.count), self.health());
             } else {
@@ -59,6 +60,22 @@ impl Program for Demo {
             p.buttons(|b| {
                 b.button(t!("page.reset"), "reset");
             });
+        });
+        p.tab("more", t!("page.more"), true, |p| {
+            let tile = |caption: String, value: u64| Tile { caption, value: value.to_string(), ..Tile::default() };
+            p.tiles(vec![tile(t!("page.value"), self.value()), tile(t!("page.count"), self.count)]);
+            p.buttons(|b| {
+                b.primary(t!("page.measure"), "measure");
+                b.link(t!("page.folder"), "folder");
+                b.danger(t!("page.clear"), "clear", t!("page.clear.ask"));
+            });
+            // Wrong on purpose: `rate` is a number, so the kit refuses this text – the only way to see an error toast,
+            // because the toast of an action never is one.
+            p.choice(t!("page.error"), "rate", &[("fast", t!("page.error.send"))]);
+        });
+        p.tab("about", t!("page.about"), false, |p| {
+            p.text(t!("page.about.demo"));
+            p.text(t!("page.about.error"));
         });
     }
 
@@ -76,9 +93,21 @@ impl Program for Demo {
 
     fn action(&mut self, name: &str, _s: &mut Settings) -> Option<String> {
         match name {
-            "reset" => {
+            // The plain button and the red one: the same, only the red one asks first (the kit does the asking).
+            "reset" | "clear" => {
                 self.count = 0;
                 Some(t!("toast.reset"))
+            }
+            "measure" => {
+                self.count += 1;
+                Some(t!("page.reading", value = self.value(), count = self.count))
+            }
+            "folder" => {
+                // It only exists once something was saved.
+                let dir = app::data_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                kit::process::open(&dir.to_string_lossy());
+                None
             }
             _ => None,
         }
@@ -117,9 +146,33 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kit::page::{ActionButton, Block, ButtonLook, Page};
 
     fn demo() -> Demo {
         Demo { count: 3, running: true, settings: Settings::default() }
+    }
+
+    fn page() -> Page {
+        let settings = serde_json::to_value(Settings::default()).unwrap();
+        let mut b = Builder::new(&settings);
+        demo().page(&mut b, &Settings::default());
+        b.finish()
+    }
+
+    /// The tabs in their order: id, open, blocks.
+    fn tabs(page: &Page) -> Vec<(&str, bool, &[Block])> {
+        page.blocks
+            .iter()
+            .map(|b| match b {
+                Block::Section { tab, open, blocks, .. } => (tab.as_str(), *open, blocks.as_slice()),
+                other => panic!("outside the tabs: {other:?}"),
+            })
+            .collect()
+    }
+
+    fn buttons(page: &Page) -> Vec<&ActionButton> {
+        let blocks = tabs(page).into_iter().flat_map(|(_, _, blocks)| blocks);
+        blocks.filter_map(|b| if let Block::Buttons { buttons } = b { Some(buttons) } else { None }).flatten().collect()
     }
 
     /// Every key the page names is a field of the settings (DESIGN.md 13) – one line per program.
@@ -149,5 +202,46 @@ mod tests {
         assert_eq!((&blocks[1]["type"], &blocks[1]["value"]), (&"slider".into(), &2.5.into()));
         assert_eq!(blocks[2]["value"], true);
         assert_eq!(blocks[3]["buttons"][0]["action"], "reset");
+    }
+
+    #[test]
+    fn the_page_has_tabs() {
+        let page = page();
+        let order: Vec<_> = tabs(&page).iter().map(|(id, open, _)| (*id, *open)).collect();
+        assert_eq!(order, [("content", true), ("more", true), ("about", false)]);
+    }
+
+    /// One button of each look. Only the red one asks: the plain `reset` runs at once, as it always did.
+    #[test]
+    fn a_button_of_each_look() {
+        let page = page();
+        let buttons = buttons(&page);
+        let with = |look: ButtonLook| buttons.iter().filter(|b| b.look == look).map(|b| (b.action.as_str(), !b.confirm.is_empty())).collect::<Vec<_>>();
+        assert_eq!(with(ButtonLook::Plain), [("reset", false)]);
+        assert_eq!(with(ButtonLook::Primary), [("measure", false)]);
+        assert_eq!(with(ButtonLook::Link), [("folder", false)]);
+        assert_eq!(with(ButtonLook::Danger), [("clear", true)]);
+    }
+
+    #[test]
+    fn the_red_button_resets_only_the_counter() {
+        let mut d = demo();
+        let mut s = Settings { rate: 2.5, warn_hot: true };
+        d.applied(&s);
+        assert!(d.action("clear", &mut s).is_some());
+        assert_eq!((d.count, d.running), (0, true));
+        assert_eq!((s.rate, s.warn_hot), (2.5, true));
+        assert_eq!((d.settings.rate, d.settings.warn_hot), (2.5, true));
+    }
+
+    /// The choice that shows an error toast does so because the kit refuses its value.
+    #[test]
+    fn the_error_choice_is_refused() {
+        let page = page();
+        let choices: Vec<_> = tabs(&page)[1].2.iter().filter_map(|b| if let Block::Choice { key, options, .. } = b { Some((key, options)) } else { None }).collect();
+        let [(key, options)] = choices[..] else { panic!("one choice, not {choices:?}") };
+        assert_eq!((key.as_str(), options.len(), &options[0].value), ("rate", 1, &"fast".into()));
+        assert!(kit::page::apply_set(&Settings::default(), key, options[0].value.clone()).is_err());
+        assert!(kit::page::apply_set(&Settings::default(), key, 2.0.into()).is_ok(), "the key itself is fine");
     }
 }
