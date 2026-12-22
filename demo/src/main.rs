@@ -44,6 +44,20 @@ impl Demo {
     }
 }
 
+/// Waits as long as this environment variable says, in milliseconds – for the kit's tests of the end (`tests\chain.rs`). Only
+/// in their sandbox.
+fn slow(variable: &str) {
+    if in_test()
+        && let Some(ms) = std::env::var(variable).ok().and_then(|v| v.parse().ok())
+    {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+}
+
+fn in_test() -> bool {
+    !kit::ipc::sandbox().is_empty()
+}
+
 impl Program for Demo {
     type Settings = Settings;
     const META: kit::Meta = kit::meta!();
@@ -109,8 +123,19 @@ impl Program for Demo {
                 kit::process::open(&dir.to_string_lossy());
                 None
             }
+            // What a crash leaves in the log.
+            "test_panic" if in_test() => panic!("a test asked for it"),
             _ => None,
         }
+    }
+
+    fn shutdown(&mut self) {
+        if in_test() {
+            use std::io::Write;
+            let file = std::fs::OpenOptions::new().create(true).append(true).open(app::data_dir().join("shutdown.txt"));
+            let _ = file.and_then(|mut f| f.write_all(b"called\n"));
+        }
+        slow("KIT_DEMO_SHUTDOWN_MS");
     }
 }
 
@@ -134,6 +159,7 @@ fn main() {
                 rt.with(|d, _| d.count += 1);
                 rt.changed();
             }
+            slow("KIT_DEMO_WORK_END_MS");
             rt.with(|d, _| d.running = false);
             rt.changed();
             // What a program saves when its work ends – Quit waits for it (tests/chain.rs).

@@ -45,10 +45,22 @@ impl Demo {
         Demo { child: Demo::spawn(&data, workers), data }
     }
 
+    /// One that takes its time where this variable says so, in milliseconds (`slow` in the demo).
+    fn start_slow(name: &str, workers: bool, variable: &str, ms: u64) -> Demo {
+        let data = std::env::temp_dir().join(format!("kit-demo-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        Demo { child: Demo::spawn_with(&data, workers, &[(variable, ms.to_string())]), data }
+    }
+
     fn spawn(data: &Path, workers: bool) -> Child {
+        Demo::spawn_with(data, workers, &[])
+    }
+
+    fn spawn_with(data: &Path, workers: bool, variables: &[(&str, String)]) -> Child {
         assert!(!ipc::exists(ID), "a demo of an earlier test is still running");
         let mut cmd = Process::new(env!("CARGO_BIN_EXE_kit-demo"));
         cmd.env(kit::app::data_dir_variable(ID), data);
+        cmd.envs(variables.iter().map(|(name, value)| (name, value)));
         if !workers {
             cmd.arg(kit::app::WORKERS_OFF);
         }
@@ -71,6 +83,26 @@ impl Demo {
 
     fn settings(&self) -> serde_json::Value {
         serde_json::from_str(&std::fs::read_to_string(self.data.join("settings.json")).unwrap()).unwrap()
+    }
+
+    /// The lines of its log, without date and time.
+    fn log(&self) -> Vec<String> {
+        let log = std::fs::read_to_string(self.data.join("log.txt")).unwrap_or_default();
+        log.lines().map(|line| line.get(20..).unwrap_or(line).to_string()).collect()
+    }
+
+    /// The first and the last line of its life in the log, in the order they stand there.
+    fn life(&self) -> Vec<String> {
+        self.log().into_iter().filter(|line| line.starts_with("start ") || line.starts_with("end: ")).collect()
+    }
+
+    fn start_line(&self, how: &str) -> String {
+        format!("start v{}, pid {} ({how})", env!("CARGO_PKG_VERSION"), self.child.id())
+    }
+
+    /// How often its `shutdown` was called.
+    fn shutdowns(&self) -> usize {
+        std::fs::read_to_string(self.data.join("shutdown.txt")).unwrap_or_default().lines().count()
     }
 
     fn wait_exit(&mut self, within: Duration) {
@@ -392,4 +424,168 @@ fn started_is_announced_and_stop_keeps_the_page() {
     assert!(demo.child.try_wait().unwrap().is_none(), "a quit without hello is not obeyed");
     c.send(&Command::Quit).unwrap();
     demo.wait_exit(Duration::from_secs(3));
+}
+
+const LATE: &str = "the program did not end in time";
+
+/// One line when the workers first run, one when the program ends – and a second start adds none.
+#[test]
+fn start_and_end_are_in_the_log() {
+    let _turn = turn();
+    let toolbox = PretendToolbox::new();
+    let mut demo = Demo::start("life", true);
+    let c = demo.connect("en", &[Want::Page]);
+    demo.start_again();
+    toolbox.wait_for_show();
+    // Stop and Start are no new life.
+    c.send(&Command::Stop).unwrap();
+    c.send(&Command::Start).unwrap();
+    c.send(&Command::Quit).unwrap();
+    demo.wait_exit(Duration::from_secs(5));
+    assert_eq!(demo.life(), [demo.start_line("by hand"), "end: asked to quit".into()]);
+    assert_eq!(demo.shutdowns(), 1);
+}
+
+/// A process that only serves its page leaves no trace in the log. If it gets `start`, its life begins there – and the
+/// Toolbox had started it.
+#[test]
+fn a_page_alone_is_not_in_the_log() {
+    let _turn = turn();
+    let mut demo = Demo::start("page_only", false);
+    let c = demo.connect("en", &[Want::Page]);
+    c.send(&Command::Quit).unwrap();
+    demo.wait_exit(Duration::from_secs(3));
+    assert_eq!(demo.life(), [""; 0]);
+
+    demo.child = Demo::spawn(&demo.data, false);
+    let c = demo.connect("en", &[Want::Status, Want::Page]);
+    c.send(&Command::Start).unwrap();
+    until(&c, |s| matches!(s, State::Status(st) if st.running).then_some(()));
+    assert_eq!(demo.life(), [demo.start_line("Toolbox")]);
+    // Stopped, and nobody looks at its page any more.
+    c.send(&Command::Stop).unwrap();
+    until(&c, |s| matches!(s, State::Status(st) if !st.running).then_some(()));
+    drop(c);
+    demo.wait_exit(Duration::from_secs(5));
+    assert_eq!(demo.life(), [demo.start_line("Toolbox"), "end: nobody needs it any more".into()]);
+}
+
+/// A panic: thread, version and process in the log with the way there, code 101, and no `bye`.
+#[test]
+fn a_panic_is_in_the_log() {
+    let _turn = turn();
+    let mut demo = Demo::start("panic", true);
+    let c = demo.connect("en", &[]);
+    c.send(&Command::Action { name: "test_panic".into(), confirmed: false }).unwrap();
+    assert_eq!(c.read_line(), None, "no bye");
+    assert_eq!(demo.child.wait().unwrap().code(), Some(101));
+    let log = demo.log();
+    let at = log.iter().position(|line| line.starts_with("PANIC")).expect("no panic in the log");
+    let first = format!("PANIC in thread \"pipe\" (v{}, pid {}): panicked at ", env!("CARGO_PKG_VERSION"), demo.child.id());
+    assert!(log[at].starts_with(&first) && log[at].ends_with("a test asked for it"), "{log:?}");
+    let text = std::fs::read_to_string(demo.data.join("log.txt")).unwrap();
+    assert!(text.lines().any(|line| line.starts_with("  kit-demo.exe+0x")), "{text}");
+    assert_eq!(demo.life(), [demo.start_line("by hand")], "a crash is no end on purpose");
+}
+
+/// `shutdown()` may take its time: the last word is out before it.
+#[test]
+fn bye_does_not_wait_for_shutdown() {
+    let _turn = turn();
+    let mut demo = Demo::start_slow("slow_shutdown", false, "KIT_DEMO_SHUTDOWN_MS", 3000);
+    let c = demo.connect("en", &[Want::Status]);
+    let quit = Instant::now();
+    c.send(&Command::Quit).unwrap();
+    until(&c, |s| matches!(s, State::Bye).then_some(()));
+    assert!(quit.elapsed() < Duration::from_secs(2), "bye came after {:?}", quit.elapsed());
+    demo.wait_exit(Duration::from_secs(5));
+    assert!(quit.elapsed() >= Duration::from_secs(3), "shutdown was cut off");
+    assert!(!demo.log().iter().any(|line| line == LATE));
+}
+
+/// A client whose pipe is full because it does not read keeps `bye` neither from the others nor the program alive.
+#[test]
+fn bye_comes_although_another_client_does_not_read() {
+    let _turn = turn();
+    let mut demo = Demo::start("deaf", false);
+    // Connected first, so it is the first in the list.
+    let deaf = demo.connect("en", &[Want::Page]);
+    let c = demo.connect("en", &[Want::Page]);
+    // Each one sends the page again: far more than the 64 KB of a pipe, but fewer than the 256 lines that may wait. (In steps
+    // of 1/64, which JSON carries exactly.)
+    let mut sent = 0;
+    for i in 1..=150 {
+        c.send(&Command::Set { key: "rate".into(), value: (1.0 + i as f64 / 64.0).into() }).unwrap();
+        sent += until(&c, |s| (slider(s) == Some(1.0 + i as f64 / 64.0)).then(|| serde_json::to_string(s).unwrap().len()));
+    }
+    assert!(sent > 100 * 1024, "only {sent} bytes: the pipe is not full");
+    let quit = Instant::now();
+    c.send(&Command::Quit).unwrap();
+    until(&c, |s| matches!(s, State::Bye).then_some(()));
+    assert!(quit.elapsed() < Duration::from_secs(1), "bye came after {:?}", quit.elapsed());
+    demo.wait_exit(Duration::from_secs(2));
+    assert!(!demo.log().iter().any(|line| line == LATE));
+    drop(deaf);
+}
+
+/// `shutdown()` that never comes back: the process ends all the same, before a Toolbox of 1.0.1 gives up (5 s) – and
+/// what was changed last is saved.
+#[test]
+fn a_hanging_shutdown_is_cut_off() {
+    let _turn = turn();
+    let mut demo = Demo::start_slow("hangs", false, "KIT_DEMO_SHUTDOWN_MS", 60_000);
+    let c = demo.connect("en", &[Want::Page]);
+    c.send(&Command::Set { key: "rate".into(), value: 3.5.into() }).unwrap();
+    let quit = Instant::now();
+    c.send(&Command::Quit).unwrap();
+    // `wait_exit` wants the code 0.
+    demo.wait_exit(Duration::from_secs(8));
+    assert!(quit.elapsed() > Duration::from_secs(4), "ended after {:?}: it did not hang", quit.elapsed());
+    assert_eq!(demo.settings()["rate"], 3.5);
+    assert_eq!(demo.log(), [LATE]);
+    assert_eq!(demo.shutdowns(), 1);
+}
+
+/// Quit twice while the worker still puts its work away – and by then the housekeeping, too, finds that nobody needs the
+/// program: only the first one ends it, and the others do not hold it up.
+#[test]
+fn only_the_first_end_counts() {
+    let _turn = turn();
+    let mut demo = Demo::start_slow("twice", true, "KIT_DEMO_WORK_END_MS", 2600);
+    let c = demo.connect("en", &[Want::Status]);
+    let c2 = demo.connect("en", &[Want::Status]);
+    until(&c, |s| matches!(s, State::Status(st) if st.running).then_some(()));
+    let quit = Instant::now();
+    c.send(&Command::Quit).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    c2.send(&Command::Quit).unwrap();
+    until(&c2, |s| matches!(s, State::Bye).then_some(()));
+    demo.wait_exit(Duration::from_secs(3));
+    assert!(quit.elapsed() < Duration::from_secs(4), "it took {:?}", quit.elapsed());
+    assert_eq!(demo.life(), [demo.start_line("by hand"), "end: asked to quit".into()]);
+    assert!(!demo.log().iter().any(|line| line == LATE));
+    assert_eq!(demo.shutdowns(), 1);
+    assert!(demo.data.join("work_ended.txt").exists(), "the worker was cut off");
+}
+
+/// `start` that comes while the program already ends does not bring its workers back.
+#[test]
+fn start_during_the_end_is_too_late() {
+    let _turn = turn();
+    let mut demo = Demo::start_slow("too_late", true, "KIT_DEMO_WORK_END_MS", 1000);
+    let c = demo.connect("en", &[Want::Status]);
+    let c2 = demo.connect("en", &[Want::Status]);
+    until(&c2, |s| matches!(s, State::Status(st) if st.running).then_some(()));
+    c.send(&Command::Quit).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    c2.send(&Command::Start).unwrap();
+    until(&c2, |s| matches!(s, State::Status(st) if !st.running).then_some(()));
+    let mut again = false;
+    until(&c2, |s| {
+        again |= matches!(s, State::Status(st) if st.running);
+        matches!(s, State::Bye).then_some(())
+    });
+    assert!(!again, "it runs again");
+    demo.wait_exit(Duration::from_secs(3));
+    assert_eq!(demo.life(), [demo.start_line("by hand"), "end: asked to quit".into()]);
 }

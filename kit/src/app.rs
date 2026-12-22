@@ -3,12 +3,14 @@
 //! saving with a short delay, ending when the workers are off and nobody looks at the page any more.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::mpsc::{SyncSender, channel, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
 use crate::ipc::{self, Conn};
@@ -399,6 +401,31 @@ pub const AFTER: &str = "--after";
 /// How long a new version waits for the old one at most.
 const AFTER_WAIT: Duration = Duration::from_secs(10);
 
+/// Internal argument between our own processes: who starts this one – `toolbox`, `crash` (the Toolbox, after a crash) or
+/// `program` (a program that needs the Toolbox for its settings). Only for the log (`how_started`).
+pub const BY: &str = "--by";
+
+/// Why this process was started, for the first line of its life in the log.
+pub fn how_started(args: &[String]) -> &'static str {
+    let has = |argument: &str| args.iter().any(|a| a == argument);
+    let by = args.iter().position(|a| a == BY).and_then(|i| args.get(i + 1)).map(String::as_str);
+    match by {
+        _ if has(AFTER) => "new version or restart",
+        Some("crash") => "Toolbox, after a crash",
+        Some("toolbox") => "Toolbox",
+        Some("program") => "a program, for its settings",
+        _ if has(crate::autostart::ARGUMENT) => "autostart",
+        // Only the Toolbox's window starts a program for its page alone.
+        _ if has(WORKERS_OFF) => "Toolbox",
+        _ => "by hand",
+    }
+}
+
+/// Starts a thread with a name; a panic names it in the log. Panics if Windows cannot start one, like `std::thread::spawn`.
+pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) -> std::thread::JoinHandle<()> {
+    std::thread::Builder::new().name(name.to_string()).spawn(f).expect("failed to spawn thread")
+}
+
 /// Internal argument between our own processes: this process is the program's settings window (`kit::window`).
 pub const PAGE_WINDOW: &str = "--page-window";
 
@@ -415,26 +442,119 @@ fn announce(id: &'static str) {
 /// How long `finish` waits for the worker to put its work away.
 const PUT_AWAY: Duration = Duration::from_secs(3);
 
-fn finish<P: Program>(rt: &Runtime<P>, g: MutexGuard<'_, Inner<P>>) -> ! {
-    let mut g = put_away(rt, g);
-    // Whatever happens below, the process ends: a Toolbox that does not read must not keep it alive.
-    std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_secs(2));
-        std::process::exit(0);
-    });
-    g.program.shutdown();
-    for uid in OWN_ICON..OWN_FIRST_LIVE + MAX_LIVE as u32 {
-        tray::forget(uid);
+/// How far this process is: its workers have never run (it only serves its page), they have – the log has its start line –,
+/// or it ends.
+static LIFE: AtomicU8 = AtomicU8::new(SERVES);
+const SERVES: u8 = 0;
+const STARTED: u8 = 1;
+const ENDS: u8 = 2;
+
+/// The start line, once per process: when its workers run for the first time.
+fn note_start(version: &str) {
+    if LIFE.compare_exchange(SERVES, STARTED, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        let args: Vec<String> = std::env::args().collect();
+        log(&format!("start v{version}, pid {} ({})", std::process::id(), how_started(&args)));
     }
+}
+
+fn ending() -> bool {
+    LIFE.load(Ordering::SeqCst) == ENDS
+}
+
+/// How long the last word to every connection may take.
+const BYE: Duration = Duration::from_millis(500);
+
+/// Ends the program on purpose; `reason` is for the log. `held`: the runtime, if the caller has it locked. Only the first call
+/// does it – a later one (the housekeeping, a second Quit) lets go of the runtime and waits for the end.
+fn finish<'a, P: Program>(rt: &'a Runtime<P>, held: Option<MutexGuard<'a, Inner<P>>>, reason: &str) -> ! {
+    let before = LIFE.swap(ENDS, Ordering::SeqCst);
+    if before == ENDS {
+        drop(held);
+        loop {
+            std::thread::park();
+        }
+    }
+    // Whatever hangs below – even the lock of the runtime or the log's drive –, the process ends.
+    let saved = guard();
+    // Before anything that waits: when Windows shuts down, there may be no time left later.
+    if before == STARTED {
+        log(&format!("end: {reason}"));
+    }
+    let mut g = put_away(rt, held.unwrap_or_else(|| rt.lock()));
+    // Before `shutdown`, which may hang and cannot change them. From here on the runtime stays locked.
     if g.save_due.take().is_some() {
         if let Err(e) = g.settings.save() {
             log(&format!("settings could not be saved: {e}"));
         }
     }
+    *saved.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    // Each on a thread of its own: a client that does not read must not keep it from the agent, which would take the end for a
+    // crash.
+    let (out, byes) = channel();
     for c in &g.clients {
-        let _ = c.conn.send(&State::Bye);
+        let (conn, out) = (c.conn.clone(), out.clone());
+        let _ = std::thread::Builder::new().spawn(move || {
+            let _ = conn.send(&State::Bye);
+            let _ = out.send(());
+        });
     }
+    drop(out);
+    let until = Instant::now() + BYE;
+    g.program.shutdown();
+    for uid in OWN_ICON..OWN_FIRST_LIVE + MAX_LIVE as u32 {
+        tray::forget(uid);
+    }
+    // Ends with an error when the last one is out, or when the time is over.
+    while byes.recv_timeout(until.saturating_duration_since(Instant::now())).is_ok() {}
     std::process::exit(0);
+}
+
+/// When the process is ended from outside of `finish`. A Toolbox of 1.0.1 waits 5 s after Quit, then it says that the program
+/// did not stop – so a little less. The settings come first: something is left for what follows them, and as long as
+/// they are not through, it waits for them. But not for ever.
+fn guard_ends(start: Instant, saved: Option<Instant>) -> Instant {
+    let latest = start + Duration::from_secs(8);
+    saved.map_or(latest, |saved| (saved + Duration::from_millis(1500)).max(start + Duration::from_millis(4500)).min(latest))
+}
+
+/// Watches over `finish`, which notes in the result when the settings are through.
+fn guard() -> Arc<Mutex<Option<Instant>>> {
+    let (start, saved) = (Instant::now(), Arc::new(Mutex::new(None)));
+    let noted = saved.clone();
+    // Without this thread the program still ends the usual way, so a failed start is no reason to stop here.
+    let _ = std::thread::Builder::new().name("guard".into()).spawn(move || {
+        loop {
+            let left = guard_ends(start, *noted.lock().unwrap_or_else(|e| e.into_inner())).saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(100)));
+        }
+        // Another thread writes: a log on a drive that does not answer must not hold this one up.
+        let (tx, written) = channel();
+        let _ = std::thread::Builder::new().spawn(move || {
+            log("the program did not end in time");
+            let _ = tx.send(());
+        });
+        let _ = written.recv_timeout(Duration::from_millis(200));
+        // Not `exit`: that one waits for what a hanging thread may hold (Windows' lock around loading DLLs).
+        unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+    });
+    saved
+}
+
+/// A save that failed – another program holds the file – is tried again this much later.
+const SAVE_AGAIN: Duration = Duration::from_secs(60);
+
+/// Writes the settings if a change waits for it long enough; `again`: how long after a failure.
+fn save_if_due<P: Program>(g: &mut Inner<P>, again: Duration) {
+    if g.save_due.is_some_and(|t| Instant::now() >= t) {
+        g.save_due = None;
+        if let Err(e) = g.settings.save() {
+            log(&format!("settings could not be saved: {e}"));
+            g.save_due = Some(Instant::now() + again);
+        }
+    }
 }
 
 /// The workers off, and a moment for the worker to put its work away (the Hardware Monitor saves its logs when its
@@ -503,6 +623,9 @@ pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'sta
         }
     };
 
+    if workers {
+        note_start(P::META.version);
+    }
     let mut settings = Settings::<P::Settings>::load(data_dir().join("settings.json"));
     let look = remembered_look(&mut settings);
     i18n::set_language(&look.language);
@@ -519,14 +642,14 @@ pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'sta
     });
     {
         let rt = rt.clone();
-        std::thread::spawn(move || own_icon(rt));
+        thread("icon", move || own_icon(rt));
     }
     if workers {
         announce(id);
     }
     {
         let rt = rt.clone();
-        std::thread::spawn(move || {
+        thread("worker", move || {
             worker(rt.clone());
             rt.lock().resting = true;
             rt.inner.1.notify_all();
@@ -535,7 +658,7 @@ pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'sta
     // Housekeeping: delayed saving, and ending when idle with the workers off.
     {
         let rt = rt.clone();
-        std::thread::spawn(move || {
+        thread("housekeeping", move || {
             let mut idle_since = Instant::now();
             loop {
                 std::thread::sleep(Duration::from_millis(200));
@@ -549,18 +672,13 @@ pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'sta
                         waker.wake();
                     }
                 }
-                if g.save_due.is_some_and(|t| Instant::now() >= t) {
-                    g.save_due = None;
-                    if let Err(e) = g.settings.save() {
-                        log(&format!("settings could not be saved: {e}"));
-                    }
-                }
+                save_if_due(&mut g, SAVE_AGAIN);
                 // Only a shown settings page keeps a stopped program alive – the agent is connected to every
                 // running program all the time and must not keep a stopped one around (found in M0).
                 if g.running || g.clients.iter().any(|c| c.want.contains(&Want::Page)) {
                     idle_since = Instant::now();
                 } else if idle_since.elapsed() > IDLE_EXIT {
-                    finish(&rt, g);
+                    finish(&rt, Some(g), "nobody needs it any more");
                 }
             }
         });
@@ -569,7 +687,7 @@ pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'sta
         match server.accept() {
             Ok(conn) => {
                 let rt = rt.clone();
-                std::thread::spawn(move || serve(rt, conn));
+                thread("pipe", move || serve(rt, conn));
             }
             Err(e) => {
                 log(&format!("accepting a connection failed: {e}"));
@@ -662,9 +780,55 @@ mod look_tests {
 }
 
 #[cfg(test)]
+mod life_tests {
+    use super::*;
+
+    #[test]
+    fn how_a_process_was_started() {
+        let rows: [(&[&str], &str); 14] = [
+            (&[AFTER, "123"], "new version or restart"),
+            (&[AFTER, "123", BY, "toolbox"], "new version or restart"),
+            (&[BY, "crash"], "Toolbox, after a crash"),
+            (&[BY, "toolbox"], "Toolbox"),
+            (&[BY, "program"], "a program, for its settings"),
+            (&icon::FOR_SETTINGS, "a program, for its settings"),
+            (&[crate::autostart::ARGUMENT, BY, "crash"], "Toolbox, after a crash"),
+            (&[crate::autostart::ARGUMENT], "autostart"),
+            (&[WORKERS_OFF], "Toolbox"),
+            (&[], "by hand"),
+            // A word it does not know, or none: as if `--by` were not there.
+            (&[BY, "moon"], "by hand"),
+            (&[BY], "by hand"),
+            (&[crate::autostart::ARGUMENT, BY, "moon"], "autostart"),
+            (&[BY, "moon", WORKERS_OFF], "Toolbox"),
+        ];
+        for (args, words) in rows {
+            let args: Vec<String> = [r"C:\Tools\Demo.exe"].iter().chain(args).map(|a| a.to_string()).collect();
+            assert_eq!(how_started(&args), words, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn a_thread_has_its_name() {
+        let (tx, name) = channel();
+        thread("follow kit_demo", move || tx.send(std::thread::current().name().map(String::from)).unwrap()).join().unwrap();
+        assert_eq!(name.recv().unwrap().as_deref(), Some("follow kit_demo"));
+    }
+
+    #[test]
+    fn when_the_guard_ends_the_process() {
+        let start = Instant::now();
+        let ends = |saved: Option<u64>| guard_ends(start, saved.map(|ms| start + Duration::from_millis(ms))).duration_since(start).as_millis();
+        for (saved, end) in [(Some(0), 4500), (Some(3000), 4500), (Some(3100), 4600), (Some(5000), 6500), (Some(6500), 8000), (Some(7900), 8000), (None, 8000)] {
+            assert_eq!(ends(saved), end, "{saved:?}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod put_away_tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::AtomicBool;
 
     struct Busy;
     impl Program for Busy {
@@ -680,6 +844,31 @@ mod put_away_tests {
         let settings = Settings::<()>::load(std::env::temp_dir().join(format!("kit-put-away-{}.json", std::process::id())));
         let inner = Inner { program: Busy, settings, look: Look::default(), running: workers, clients: vec![], save_due: None, last_status: None, last_page: None, last_tray: None, own_icon: false, nudges: 0, slept: 0, waker: None, resting: false, seen_running: workers };
         Runtime { inner: Arc::new((Mutex::new(inner), Condvar::new())) }
+    }
+
+    /// The folder cannot be made while a file is in its place: the first save fails, the second one writes the change.
+    #[test]
+    fn a_failed_save_is_tried_again() {
+        let rt = runtime(true);
+        let dir = std::env::temp_dir().join(format!("kit-save-again-{}", std::process::id()));
+        std::fs::write(&dir, b"").unwrap();
+        let again = Duration::from_millis(300);
+        let mut g = rt.lock();
+        g.settings.path = dir.join("settings.json");
+        g.settings.set_extra("note", 5.into());
+        save_if_due(&mut g, again);
+        assert!(g.save_due.is_none(), "nothing has changed");
+        g.save_due = Some(Instant::now());
+        save_if_due(&mut g, again);
+        assert!(g.save_due.is_some_and(|t| t > Instant::now()), "it failed and is due again");
+        std::fs::remove_file(&dir).unwrap();
+        save_if_due(&mut g, again);
+        assert!(!g.settings.path.exists(), "not before its time");
+        std::thread::sleep(again);
+        save_if_due(&mut g, again);
+        assert!(g.save_due.is_none());
+        assert_eq!(std::fs::read_to_string(&g.settings.path).unwrap().replace(char::is_whitespace, ""), r#"{"note":5}"#);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A worker like the Hardware Monitor's: rounds while running, saves when they end, rests in `sleep`.
