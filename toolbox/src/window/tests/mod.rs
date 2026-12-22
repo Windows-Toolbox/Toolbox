@@ -818,6 +818,16 @@ fn the_way_back_onto_the_list_is_named() {
     }
 }
 
+/// Texts that are there before the code that shows them (2026-12-22): their packages do not touch `i18n.json`. One that is
+/// used meanwhile is no failure; the last package empties this list and takes it away.
+const PENDING: &[&str] = &[
+    "toast.why.ended", "toast.why.no_answer", "toast.forced", "toast.force_failed", "toast.fetched", "update.older",
+    "home.recent", "home.recent.clear", "welcome.first.title", "welcome.first.text", "welcome.clock.title",
+    "welcome.clock.text", "welcome.close.title", "welcome.close.text", "welcome.place.title", "welcome.place.text",
+    "welcome.done", "second.text", "second.version", "need.admin", "need.steam", "need.discord", "need.setup",
+    "need.claude",
+];
+
 /// No text without a use: every id in the Toolbox's own `i18n.json` stands somewhere in its code. (`check_ids` finds the
 /// opposite: an id without a text.)
 #[test]
@@ -837,6 +847,8 @@ fn every_text_is_used() {
     let mut code = String::new();
     read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut code);
     let texts: std::collections::BTreeMap<String, serde_json::Value> = serde_json::from_str(include_str!("../../../assets/i18n.json")).unwrap();
-    let unused: Vec<_> = texts.keys().filter(|id| !code.contains(&format!("\"{id}\""))).collect();
+    let unused: Vec<_> = texts.keys().filter(|id| !code.contains(&format!("\"{id}\"")) && !PENDING.contains(&id.as_str())).collect();
     assert!(unused.is_empty(), "{unused:?}");
+    let gone: Vec<_> = PENDING.iter().filter(|id| !texts.contains_key(**id)).collect();
+    assert!(gone.is_empty(), "no such text: {gone:?}");
 }
