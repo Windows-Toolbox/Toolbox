@@ -66,7 +66,7 @@ impl PageView {
     /// `i`: the block's place among its siblings – tells two sections with the same title apart.
     fn block(&mut self, ui: &mut egui::Ui, b: &Block, i: usize, out: &mut Vec<Command>) {
         match b {
-            Block::Section { title, blocks, open } => {
+            Block::Section { title, blocks, open, .. } => {
                 section_folded(ui, title, (title, i), *open, |ui| self.blocks(ui, blocks, out));
             }
             Block::List(list) => self.list(ui, list, out),
@@ -150,7 +150,7 @@ impl PageView {
                 ui.horizontal_wrapped(|ui| {
                     for btn in buttons {
                         if ui.button(&btn.label).clicked() {
-                            out.push(Command::Action { name: btn.action.clone() });
+                            out.push(Command::Action { name: btn.action.clone(), confirmed: false });
                         }
                     }
                 });
@@ -227,6 +227,7 @@ mod tests {
         let page = Page {
             blocks: vec![Block::Section {
                 open: true,
+                tab: String::new(),
                 title: "S".into(),
                 blocks: vec![
                     Block::Switch { label: "On".into(), key: "on".into(), value: false },

@@ -370,7 +370,7 @@ impl PageView {
                         if let Some(b) = &item.button
                             && ui.small_button(&b.label).clicked()
                         {
-                            out.push(Command::Action { name: b.action.clone() });
+                            out.push(Command::Action { name: b.action.clone(), confirmed: false });
                         }
                         for tag in item.tags.iter().rev() {
                             egui::Frame::new()

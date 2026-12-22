@@ -67,7 +67,7 @@ fn follow(conn: Arc<Conn>, news: Arc<Mutex<News>>, ctx: egui::Context) {
             match state {
                 State::Page(page) => n.page = Some(page),
                 State::Status(status) => n.status = Some(status),
-                State::Toast { text } => n.toasts.push(text),
+                State::Toast { text, .. } => n.toasts.push(text),
                 State::Bye => break,
                 _ => continue,
             }

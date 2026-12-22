@@ -130,6 +130,10 @@ pub struct Manifest {
     pub protocol: Option<u32>,
     /// Keeps running without a window: its menu sits under the Toolbox's tray icon, "quit all" includes it.
     pub background: bool,
+    /// `show` opens or brings forward a window of the program's own while it runs (the Hardware Monitor, a game) – not
+    /// the kit's settings window. Added 2026-12-22.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub window: bool,
     /// `owner/name` on GitHub – for updates.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repository: Option<String>,
@@ -250,6 +254,9 @@ mod tests {
         assert_eq!(kit.kind(), Kind::Kit);
         assert!(kit.background);
         assert_eq!(kit.other["later"]["x"], 1, "unknown fields are kept");
+        assert!(!kit.window && !serde_json::to_string(&kit).unwrap().contains("window"), "no window, no field");
+        let window = Manifest::parse(r#"{"id":"cube_game","name":"Cube Game","exe":"CubeGame.exe","protocol":1,"window":true}"#).unwrap();
+        assert!(window.window && window.other.is_empty() && serde_json::to_string(&window).unwrap().contains(r#""window":true"#));
         assert_eq!(Manifest::parse(r#"{"id":"last_bastion","name":"Last Bastion","exe":"LastBastion.exe"}"#).unwrap().kind(), Kind::Exe);
         let first = Manifest::parse(r#"{"id":"x","name":"X","run":"x.ps1","options":{"Pos":{"values":["Left","Right"]}}}"#).unwrap();
         assert_eq!(first.options["Pos"].default, "Left", "without a default the first value");

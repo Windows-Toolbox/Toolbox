@@ -65,7 +65,7 @@ fn every_page_is_drawn_without_a_window() {
         // A kit program whose page has arrived – with a block this Toolbox does not know.
         {
             let mut s = lock(&shared);
-            s.page.page = Some(Page { blocks: vec![Block::Section { open: true, title: "Section".into(), blocks: vec![Block::Switch { label: "Switch".into(), key: "on".into(), value: true }, Block::Unknown] }] });
+            s.page.page = Some(Page { blocks: vec![Block::Section { open: true, tab: String::new(), title: "Section".into(), blocks: vec![Block::Switch { label: "Switch".into(), key: "on".into(), value: true }, Block::Unknown] }] });
             s.toasts.push(("Saved".into(), false));
         }
         draw(&mut app);
@@ -203,7 +203,7 @@ fn pictures() {
         let run = Run { running: Some(true), text: "52 °C".into(), gave_up: true, ..Default::default() };
         let monitor = entry("C:\\Nowhere\\Monitor", r#"{"id":"monitor","name":"Monitor","version":"2.0","description":"Temperatures","exe":"M.exe","protocol":1,"background":true}"#, run);
         let monitor = Entry { autostart: Some(kit::autostart::Entry { state: Autostart::DisabledByWindows, target: Some("C:\\Nowhere\\Monitor\\M.exe".into()) }), ..monitor };
-        let page = Page { blocks: vec![Block::Section { open: true, title: "Section".into(), blocks: vec![Block::Switch { label: "Switch".into(), key: "on".into(), value: true }] }] };
+        let page = Page { blocks: vec![Block::Section { open: true, tab: String::new(), title: "Section".into(), blocks: vec![Block::Switch { label: "Switch".into(), key: "on".into(), value: true }] }] };
         let (mut h, _agent) = harness(&format!("page-{theme}"), theme, [980.0, 640.0], vec![monitor], Some(page));
         results.add(h.try_snapshot(format!("kit_{theme}")));
 

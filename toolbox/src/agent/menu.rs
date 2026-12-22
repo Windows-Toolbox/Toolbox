@@ -146,7 +146,7 @@ pub(super) fn chosen(shared: &Shared, tray: &mut Tray, choice: Choice) {
         Choice::Restart(id) => act(shared, restart, id),
         Choice::Program(id, name) => {
             if let Some(link) = lock(shared).links.get(&id) {
-                let _ = link.conn.send(&Command::Action { name });
+                let _ = link.conn.send(&Command::Action { name, confirmed: false });
             }
         }
         Choice::Quit { all } => {

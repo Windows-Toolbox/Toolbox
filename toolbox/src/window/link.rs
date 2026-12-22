@@ -40,7 +40,7 @@ pub(super) fn open_page(shared: &Arc<Mutex<Shared>>, ctx: &egui::Context, entry:
                         s.page.page = Some(page);
                         s.page.tries = 0;
                     }
-                    State::Toast { text } => s.toasts.push((text, false)),
+                    State::Toast { text, .. } => s.toasts.push((text, false)),
                     _ => continue,
                 }
                 drop(s);

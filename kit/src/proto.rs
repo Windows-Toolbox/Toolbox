@@ -1,5 +1,6 @@
 //! The messages on the pipe (DESIGN.md 4.3, 15.1). Every message is one JSON object with a `type`. Unknown types
-//! and unknown fields are ignored by both sides, so old and new programs and Toolboxes can talk to each other.
+//! and unknown fields are ignored by both sides, so old and new programs and Toolboxes can talk to each other – as long
+//! as what is added here keeps to the rules at the start of section 15.
 //! Nothing is ever answered: a program sends its state whenever it changes, the other side sends commands.
 
 use serde::{Deserialize, Serialize};
@@ -8,13 +9,24 @@ use crate::page::Page;
 
 pub use crate::PROTOCOL;
 
+/// The action that lets the program look for a newer version of itself, as "Check for updates" in its own tray menu
+/// does. The kit carries it out; the program never hears of it. A program whose background process has an older kit does
+/// not know it and passes it on to the program.
+pub const KIT_UPDATE: &str = "kit.update";
+
 /// Sent to a program (from the agent or the window).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
     Hello(ToolboxHello),
     Set { key: String, value: serde_json::Value },
-    Action { name: String },
+    Action {
+        name: String,
+        /// The user was asked the button's question (`page::ActionButton::confirm`) and said yes. Added 2026-12-22; an
+        /// older Toolbox never sends it, and the program's kit then wants the button pressed twice (15.2).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        confirmed: bool,
+    },
     Start,
     Stop,
     Show,
@@ -75,6 +87,9 @@ pub enum State {
     Tray(Tray),
     Toast {
         text: String,
+        /// A `set` was refused – set for nothing else, the result of an action is never an error. Added 2026-12-22.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        error: bool,
     },
     Bye,
     #[serde(other)]
@@ -175,6 +190,10 @@ mod tests {
             Command::Set { key: "icon_interval".into(), value: 1.0.into() }
         );
         assert_eq!(serde_json::to_string(&Command::Start).unwrap(), r#"{"type":"start"}"#);
+        let action = |confirmed| serde_json::to_string(&Command::Action { name: "delete".into(), confirmed }).unwrap();
+        assert_eq!((action(false).as_str(), action(true).as_str()), (r#"{"type":"action","name":"delete"}"#, r#"{"type":"action","name":"delete","confirmed":true}"#));
+        let toast = |error| serde_json::to_string(&State::Toast { text: "x".into(), error }).unwrap();
+        assert_eq!((toast(false).as_str(), toast(true).as_str()), (r#"{"type":"toast","text":"x"}"#, r#"{"type":"toast","text":"x","error":true}"#));
         assert_eq!(serde_json::to_string(&State::Bye).unwrap(), r#"{"type":"bye"}"#);
         assert_eq!(serde_json::from_str::<AgentCommand>(r#"{"type":"show"}"#).unwrap(), AgentCommand::Show { id: None });
         assert_eq!(serde_json::from_str::<AgentCommand>(r#"{"type":"quit"}"#).unwrap(), AgentCommand::Quit { all: false });

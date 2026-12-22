@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::proto::Health;
@@ -12,7 +12,15 @@ use crate::proto::Health;
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(default)]
 pub struct Page {
+    #[serde(deserialize_with = "one_by_one")]
     pub blocks: Vec<Block>,
+}
+
+/// Reads a list of blocks block by block: one that cannot be read becomes `Unknown`, its neighbours stay (15.2).
+/// The kit of 1.0.x throws the whole page away instead.
+fn one_by_one<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Block>, D::Error> {
+    let blocks = Vec::<Value>::deserialize(from)?;
+    Ok(blocks.into_iter().map(|block| serde_json::from_value(block).unwrap_or(Block::Unknown)).collect())
 }
 
 /// The building blocks. A `key` is a field of the program's settings struct; `value` is its current value.
@@ -21,11 +29,17 @@ pub struct Page {
 pub enum Block {
     Section {
         title: String,
+        #[serde(deserialize_with = "one_by_one")]
         blocks: Vec<Block>,
         /// Open when the page is first shown (the user may fold it either way). Missing = open – pages from before
         /// this field.
         #[serde(default = "yes", skip_serializing_if = "is_yes")]
         open: bool,
+        /// The tab this section belongs to – an id, never shown; the tab is called like the first section with it
+        /// (15.2). Counts only for sections that lie directly on the page. Added 2026-12-22; an older Toolbox shows
+        /// the sections one below the other.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        tab: String,
     },
     Text {
         text: String,
@@ -64,7 +78,7 @@ pub enum Block {
         secret: bool,
     },
     Buttons {
-        buttons: Vec<Button>,
+        buttons: Vec<ActionButton>,
     },
     /// Many entries of one kind (Screen Zones: the games) – flat or in groups, opening under the row or beside the
     /// list, with a filter field, chips per group and sorting, all worked out by the renderer itself (DESIGN.md 15.2).
@@ -139,6 +153,7 @@ pub struct Item {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rename: Option<Rename>,
     /// What opens under the row – or beside the list with Detail.
+    #[serde(deserialize_with = "one_by_one")]
     pub blocks: Vec<Block>,
 }
 
@@ -214,6 +229,10 @@ pub enum Look {
     Active,
     /// A dashed frame with its label in a small box (the chosen entry's place).
     Chosen,
+    /// A look this kit does not know yet – drawn like `Plain`. No new word may be sent as long as programs and
+    /// Toolboxes of 1.0.x are in use: they cannot read it.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -236,6 +255,7 @@ pub struct Sort {
 #[serde(default)]
 pub struct Add {
     pub label: String,
+    #[serde(deserialize_with = "one_by_one")]
     pub blocks: Vec<Block>,
 }
 
@@ -255,10 +275,46 @@ pub struct ChoiceOption {
     pub text: String,
 }
 
+/// The button in the row of a list's entry. It gets no new field: programs write it as a literal (15, rule 8).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Button {
     pub label: String,
     pub action: String,
+}
+
+/// A button of the block `buttons`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct ActionButton {
+    pub label: String,
+    pub action: String,
+    #[serde(default, skip_serializing_if = "ButtonLook::is_plain")]
+    pub look: ButtonLook,
+    /// The question asked before the action runs; empty: it runs at once. The program's own kit sees to it, too
+    /// (`app::serve`), so it also holds in a Toolbox that does not know this field.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub confirm: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ButtonLook {
+    #[default]
+    Plain,
+    /// What the page is there for – at most one per tab.
+    Primary,
+    /// It deletes or resets something.
+    Danger,
+    /// It only opens something: a folder, an address.
+    Link,
+    /// A look this kit does not know yet – drawn like `Plain`.
+    #[serde(other)]
+    Unknown,
+}
+
+impl ButtonLook {
+    fn is_plain(&self) -> bool {
+        *self == ButtonLook::Plain
+    }
 }
 
 /// Builds a page. It knows the settings as JSON, so a block looks its value up by key.
@@ -281,13 +337,21 @@ impl<'a> Builder<'a> {
 
     pub fn section(&mut self, title: impl Into<String>, f: impl FnOnce(&mut Builder)) {
         let blocks = self.inner(f);
-        self.blocks.push(Block::Section { title: title.into(), blocks, open: true });
+        self.blocks.push(Block::Section { title: title.into(), blocks, open: true, tab: String::new() });
     }
 
     /// A section that starts folded – for what is seldom needed.
     pub fn section_closed(&mut self, title: impl Into<String>, f: impl FnOnce(&mut Builder)) {
         let blocks = self.inner(f);
-        self.blocks.push(Block::Section { title: title.into(), blocks, open: false });
+        self.blocks.push(Block::Section { title: title.into(), blocks, open: false, tab: String::new() });
+    }
+
+    /// A section that is a tab of the page: `p.tab("fans", t!("tab.fans"), true, |p| { … });`. Two or more ids make a
+    /// tab bar; sections with the same id share a tab. `open: false` – a finished set-up, good to know –: not the
+    /// tab the page starts with, and a folded section in a Toolbox that knows no tabs.
+    pub fn tab(&mut self, id: &str, title: impl Into<String>, open: bool, f: impl FnOnce(&mut Builder)) {
+        let blocks = self.inner(f);
+        self.blocks.push(Block::Section { title: title.into(), blocks, open, tab: id.into() });
     }
 
     /// Blocks built apart (a section's, an entry's) – their keys still count for `check_keys`.
@@ -319,8 +383,13 @@ impl<'a> Builder<'a> {
         self.blocks.push(Block::Switch { label: label.into(), key: key.into(), value });
     }
 
+    /// NaN and infinite numbers do not exist in JSON and would make the page unreadable: such a value or `max`
+    /// becomes `min`, such a `min` or `step` becomes 0 (a slider without steps).
     pub fn slider(&mut self, label: impl Into<String>, key: &str, min: f64, max: f64, step: f64, unit: &str) {
-        let value = self.value(key).as_f64().unwrap_or(min);
+        let number = |v: f64, instead: f64| if v.is_finite() { v } else { instead };
+        let min = number(min, 0.0);
+        let (max, step) = (number(max, min), number(step, 0.0));
+        let value = number(self.value(key).as_f64().unwrap_or(min), min);
         self.blocks.push(Block::Slider { label: label.into(), key: key.into(), value, min, max, step, unit: unit.into() });
     }
 
@@ -424,12 +493,38 @@ impl ListBuilder<'_> {
 }
 
 pub struct ButtonRow {
-    buttons: Vec<Button>,
+    buttons: Vec<ActionButton>,
 }
 impl ButtonRow {
-    pub fn button(&mut self, label: impl Into<String>, action: &str) -> &mut Self {
-        self.buttons.push(Button { label: label.into(), action: action.into() });
+    fn push(&mut self, label: String, action: &str, look: ButtonLook, confirm: String) -> &mut Self {
+        self.buttons.push(ActionButton { label, action: action.into(), look, confirm });
         self
+    }
+
+    pub fn button(&mut self, label: impl Into<String>, action: &str) -> &mut Self {
+        self.push(label.into(), action, ButtonLook::Plain, String::new())
+    }
+
+    /// What the page is there for – at most one per tab.
+    pub fn primary(&mut self, label: impl Into<String>, action: &str) -> &mut Self {
+        self.push(label.into(), action, ButtonLook::Primary, String::new())
+    }
+
+    /// It deletes or resets something, so it always asks: `confirm` is the text of the question, its title is the
+    /// label.
+    pub fn danger(&mut self, label: impl Into<String>, action: &str, confirm: impl Into<String>) -> &mut Self {
+        self.push(label.into(), action, ButtonLook::Danger, confirm.into())
+    }
+
+    /// It only opens something: a folder, an address.
+    pub fn link(&mut self, label: impl Into<String>, action: &str) -> &mut Self {
+        self.push(label.into(), action, ButtonLook::Link, String::new())
+    }
+
+    /// A plain button that asks first. A program that already asks by itself (a message box) does not use it: the
+    /// user would be asked twice.
+    pub fn ask(&mut self, label: impl Into<String>, action: &str, confirm: impl Into<String>) -> &mut Self {
+        self.push(label.into(), action, ButtonLook::Plain, confirm.into())
     }
 }
 
@@ -646,9 +741,89 @@ mod tests {
         assert_eq!(serde_json::from_value::<Page>(json).unwrap(), page, "and back");
         // The name's key is checked like any other.
         assert!(check_keys_with(&s, |p| p.list("g", |l| l.item_renamed(Item::default(), "games.0.name", "", |_| {}))).is_err());
-        // An older Toolbox reads the new fields of an option and an entry as nothing and the new blocks as unknown.
-        let old: Page = serde_json::from_str(r#"{"blocks":[{"type":"tiles","tiles":[]},{"type":"screen","size":[1,1]}]}"#).unwrap();
-        assert_eq!(old.blocks.len(), 2);
+    }
+
+    /// Tabs, looks and questions: what goes over the pipe, field by field (`tests/formats.rs` has the older readers).
+    #[test]
+    fn tabs_and_buttons_are_plain_data() {
+        let v = serde_json::json!({"on": true});
+        let mut b = Builder::new(&v);
+        b.tab("setup", "Set up", false, |p| p.switch("On", "on"));
+        b.tab("fans", "Fans", true, |p| {
+            p.buttons(|b| {
+                b.primary("Apply", "apply").danger("Delete", "delete", "Delete it all?").link("Folder", "folder").ask("Reset", "reset", "Reset?").button("Test", "test");
+            });
+        });
+        let page = b.finish();
+        let json = serde_json::to_value(&page).unwrap();
+        assert_eq!((&json["blocks"][0]["tab"], &json["blocks"][0]["open"]), (&"setup".into(), &false.into()));
+        assert_eq!(json["blocks"][1]["tab"], "fans");
+        assert_eq!(
+            json["blocks"][1]["blocks"][0]["buttons"],
+            serde_json::json!([
+                {"label": "Apply", "action": "apply", "look": "primary"},
+                {"label": "Delete", "action": "delete", "look": "danger", "confirm": "Delete it all?"},
+                {"label": "Folder", "action": "folder", "look": "link"},
+                {"label": "Reset", "action": "reset", "confirm": "Reset?"},
+                {"label": "Test", "action": "test"},
+            ])
+        );
+        assert_eq!(serde_json::from_value::<Page>(json).unwrap(), page, "and back");
+        assert!(check_keys::<S>(|p| p.tab("t", "T", true, |p| p.switch("x", "onn"))).is_err(), "the keys in a tab are checked");
+    }
+
+    #[test]
+    fn a_look_of_a_newer_kit_is_unknown() {
+        let p: Page = serde_json::from_str(r#"{"blocks":[{"type":"buttons","buttons":[{"label":"a","action":"a","look":"glowing"}]},{"type":"screen","areas":[{"look":"dotted"}]}]}"#).unwrap();
+        assert!(matches!(&p.blocks[0], Block::Buttons { buttons } if buttons[0].look == ButtonLook::Unknown));
+        assert!(matches!(&p.blocks[1], Block::Screen(s) if s.areas[0].look == Look::Unknown));
+    }
+
+    /// Block by block, wherever blocks can stand: what cannot be read is one unknown block, and all around it stays.
+    #[test]
+    fn a_broken_block_leaves_its_neighbours_alone() {
+        const AROUND: &str = r#"[{"type":"text","text":"before"}, BROKEN, {"type":"text","text":"after"}]"#;
+        let text = |t: &str| Block::Text { text: t.into() };
+        for broken in [r#"{"type":"text"}"#, r#"{"type":"switch","label":"x","key":"x","value":"no bool"}"#, r#"{"type":"slider","label":"x","key":"x","value":null,"min":0,"max":1,"step":1,"unit":""}"#, r#"{"no":"type"}"#, "7", "null"] {
+            let around = AROUND.replace("BROKEN", broken);
+            let json = format!(r#"{{"blocks":[{{"type":"section","title":"S","blocks":{around}}},{{"type":"list","items":[{{"id":"i","blocks":{around}}}],"add":{{"label":"+","blocks":{around}}}}},{}]}}"#, &around[1..around.len() - 1]);
+            let page: Page = serde_json::from_str(&json).unwrap_or_else(|e| panic!("{broken}: {e}"));
+            let expected = [text("before"), Block::Unknown, text("after")];
+            assert_eq!(page.blocks[2..], expected, "{broken}: on the page");
+            let Block::Section { blocks, .. } = &page.blocks[0] else { panic!() };
+            assert_eq!(blocks[..], expected, "{broken}: in a section");
+            let Block::List(list) = &page.blocks[1] else { panic!() };
+            assert_eq!(list.items[0].blocks[..], expected, "{broken}: in an entry");
+            assert_eq!(list.add.as_ref().unwrap().blocks[..], expected, "{broken}: under the add button");
+        }
+        // A list that is no list is no page at all, as before.
+        assert!(serde_json::from_str::<Page>(r#"{"blocks":7}"#).is_err());
+    }
+
+    /// NaN becomes `null` in JSON, and one `null` in a slider makes the page unreadable for a Toolbox of 1.0.x.
+    #[test]
+    fn a_slider_holds_only_real_numbers() {
+        #[derive(Serialize)]
+        struct Odd {
+            level: f64,
+        }
+        let slider = |level: f64, min: f64, max: f64, step: f64| {
+            let v = serde_json::to_value(Odd { level }).unwrap();
+            let mut b = Builder::new(&v);
+            b.slider("Level", "level", min, max, step, "");
+            let page = b.finish();
+            let json = serde_json::to_string(&page).unwrap();
+            assert!(!json.contains("null"), "{json}");
+            assert_eq!(serde_json::from_str::<Page>(&json).unwrap(), page);
+            let Block::Slider { value, min, max, step, .. } = page.blocks[0] else { panic!() };
+            (value, min, max, step)
+        };
+        assert_eq!(slider(5.0, 1.0, 10.0, 0.5), (5.0, 1.0, 10.0, 0.5));
+        for odd in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(slider(odd, 1.0, 10.0, 0.5), (1.0, 1.0, 10.0, 0.5), "{odd} as value");
+            assert_eq!(slider(5.0, 1.0, odd, 0.5), (5.0, 1.0, 1.0, 0.5), "{odd} as max");
+            assert_eq!(slider(5.0, odd, 10.0, odd), (5.0, 0.0, 10.0, 0.0), "{odd} as min and step");
+        }
     }
 
     #[test]
