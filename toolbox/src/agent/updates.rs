@@ -14,6 +14,47 @@ pub(super) enum Outcome {
     Failed(String),
 }
 
+/// What the files of a program are loaded for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Mode {
+    /// Only something newer.
+    Update,
+    /// "Download again": the files are damaged or gone, so the same version does too.
+    Again,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Decision {
+    Go,
+    UpToDate,
+    Older,
+}
+
+/// Is the release worth loading, given the version that is installed (for `Again`: that the manifest names)?
+pub(super) fn decide(mode: Mode, release: &str, installed: &str) -> Decision {
+    use std::cmp::Ordering;
+    match (mode, update::compare_versions(release, installed)) {
+        (_, Ordering::Greater) | (Mode::Again, Ordering::Equal) => Decision::Go,
+        (Mode::Again, Ordering::Less) => Decision::Older,
+        (Mode::Update, _) => Decision::UpToDate,
+    }
+}
+
+/// Is something being loaded already? Then that is the answer to the click.
+pub(super) fn busy(a: &mut Agent) -> bool {
+    let busy = !a.updating.is_empty();
+    if busy {
+        a.toast(t!("toast.update.busy"), false);
+    }
+    busy
+}
+
+/// The first step, set under the same lock as the look at `busy`: of two quick clicks only one gets through.
+pub(super) fn first_step(a: &mut Agent, id: &str) {
+    a.updating.insert(id.to_string(), Updating::Checking);
+    a.changed();
+}
+
 /// The Toolbox itself, as something to update: its manifest is compiled in, its folder is the agent's.
 pub(super) fn own_target(base: &std::path::Path) -> Option<Target> {
     let manifest = kit::manifest::Manifest::parse(crate::META.manifest).ok()?;
@@ -50,38 +91,56 @@ pub(super) fn make_way(shared: &Shared, id: &str) -> bool {
     ran
 }
 
-/// One update, start to end (DESIGN.md 9): ask GitHub, and only if there is a newer release load it, check its
-/// signature against the installed version's key, make way, swap the files, start again what ran. The page shows
-/// each step.
-pub(super) fn update_one(shared: &Shared, target: &Target) -> Outcome {
+/// One update, start to end (DESIGN.md 9): ask GitHub, and only if there is a newer release (`Again`: none that is older)
+/// load it, check its signature against the installed version's key, make way, swap the files, start again what ran. The
+/// page shows each step.
+pub(super) fn update_one(shared: &Shared, target: &Target, mode: Mode) -> Outcome {
     let step = |s: Option<Updating>| set_step(shared, &target.id, s);
     step(Some(Updating::Checking));
     let result = (|| -> Result<Outcome, String> {
         let (Some(repository), Some(key)) = (&target.repository, &target.key) else { return Err(t!("update.not_possible")) };
         let Some(release) = update::latest(repository, &target.id)? else { return Ok(Outcome::NoRelease) };
-        if update::compare_versions(&release.version, &target.version) != std::cmp::Ordering::Greater {
-            return Ok(Outcome::UpToDate);
+        match decide(mode, &release.version, &target.version) {
+            Decision::Go => {}
+            Decision::UpToDate => return Ok(Outcome::UpToDate),
+            Decision::Older => return Err(t!("update.older", version = release.version, installed = target.version)),
         }
         step(Some(Updating::Downloading(release.version.clone())));
         let zip = update::download(&release, key)?;
         step(Some(Updating::Installing(release.version.clone())));
-        let own = target.id == library::OWN_ID;
-        let ran = !own && make_way(shared, &target.id);
-        let installed = update::install(&zip, &target.home, &target.id, Some(&target.version));
-        if !own {
-            // The new manifest (its version) – or, after a failure, the old files, which are back in place.
-            let mut a = lock(shared);
-            a.reload();
-            a.refresh();
-            a.changed();
-        }
-        if ran {
-            start(shared, &target.id);
-        }
-        Ok(Outcome::Updated(installed?.version))
+        Ok(Outcome::Updated(swap(shared, target, mode, &zip)?))
     })();
     step(None);
     result.unwrap_or_else(Outcome::Failed)
+}
+
+/// The part of an update that needs no network: the checked zip takes the place of the files. The version that is there now.
+pub(super) fn swap(shared: &Shared, target: &Target, mode: Mode, zip: &[u8]) -> Result<String, String> {
+    let own = target.id == library::OWN_ID;
+    let ran = !own && make_way(shared, &target.id);
+    let installed = match mode {
+        Mode::Update => update::install(zip, &target.home, &target.id, Some(&target.version)),
+        Mode::Again => update::reinstall(zip, &target.home, &target.id, &target.version),
+    };
+    if !own {
+        // The new manifest (its version) – or, after a failure, the old files, which are back in place.
+        let mut a = lock(shared);
+        a.reload();
+        a.refresh();
+        a.changed();
+    }
+    if mode == Mode::Again {
+        // Seen now, not only with the next round of `watch`: or the page would offer the download once more for a moment.
+        let entry = lock(shared).entry(&target.id).cloned();
+        if let Some(entry) = entry {
+            let files = entry.look();
+            lock(shared).saw(vec![(entry, files)]);
+        }
+    }
+    if ran {
+        start(shared, &target.id);
+    }
+    Ok(installed?.version)
 }
 
 /// How far the update (or "Get") of `id` is – `None`: done.
@@ -105,6 +164,19 @@ pub(super) fn outcome_text(target: &Target, outcome: &Outcome) -> (String, bool)
     }
 }
 
+/// The message for "Download again".
+pub(super) fn fetched_text(target: &Target, outcome: &Outcome) -> (String, bool) {
+    let name = target.name.get(&i18n::language()).to_string();
+    let failed = |why: String| (t!("toast.get.failed", name = name, why = why), true);
+    match outcome {
+        Outcome::Updated(version) => (t!("toast.fetched", name = name, version = version), false),
+        // `decide` never says so for `Again`.
+        Outcome::UpToDate => (t!("toast.fetched", name = name, version = target.version), false),
+        Outcome::NoRelease => failed(t!("get.no_release")),
+        Outcome::Failed(why) => failed(why.clone()),
+    }
+}
+
 /// The Toolbox was updated: it ends and the new version starts (the window too, if one is open).
 pub(super) fn restart_updated(shared: &Shared) {
     lock(shared).ask_to_quit(Quit { all: false, relaunch: true, reason: "update" });
@@ -120,17 +192,16 @@ pub(super) fn own_update(target: &Target, outcome: &Outcome) -> bool {
 pub(super) fn update_program(shared: &Shared, id: String) {
     let target = {
         let mut a = lock(shared);
-        if !a.updating.is_empty() {
-            return a.toast(t!("toast.update.busy"), false);
+        if busy(&mut a) {
+            return;
         }
-        match target_of(&a, &id) {
-            Some(t) => t,
-            None => return,
-        }
+        let Some(target) = target_of(&a, &id) else { return };
+        first_step(&mut a, &id);
+        target
     };
     let shared = shared.clone();
     app::thread("update", move || {
-        let outcome = update_one(&shared, &target);
+        let outcome = update_one(&shared, &target, Mode::Update);
         let (text, error) = outcome_text(&target, &outcome);
         if own_update(&target, &outcome) {
             lock(&shared).report(text, error);
@@ -143,14 +214,39 @@ pub(super) fn update_program(shared: &Shared, id: String) {
     });
 }
 
+/// "Download again", for a program whose exe is gone. Not for the Toolbox itself: without its files it would not run.
+pub(super) fn fetch_program(shared: &Shared, id: String) {
+    if id == library::OWN_ID {
+        return;
+    }
+    let target = {
+        let mut a = lock(shared);
+        if busy(&mut a) {
+            return;
+        }
+        let Some(target) = target_of(&a, &id) else { return };
+        first_step(&mut a, &id);
+        target
+    };
+    let shared = shared.clone();
+    app::thread("update", move || {
+        let (text, error) = fetched_text(&target, &update_one(&shared, &target, Mode::Again));
+        lock(&shared).toast(text, error);
+    });
+}
+
 /// "Update all": one program after the other, the Toolbox last (it restarts afterwards). One message at the end.
 pub(super) fn update_all(shared: &Shared) {
     let targets: Vec<Target> = {
         let mut a = lock(shared);
-        if !a.updating.is_empty() {
-            return a.toast(t!("toast.update.busy"), false);
+        if busy(&mut a) {
+            return;
         }
-        a.programs.iter().map(Entry::target).chain(own_target(&a.base)).filter(|t| t.updatable() == Updatable::Yes).collect()
+        let targets: Vec<Target> = a.programs.iter().map(Entry::target).chain(own_target(&a.base)).filter(|t| t.updatable() == Updatable::Yes).collect();
+        if let Some(first) = targets.first() {
+            first_step(&mut a, &first.id);
+        }
+        targets
     };
     if targets.is_empty() {
         return lock(shared).toast(t!("toast.update.nothing"), false);
@@ -159,7 +255,7 @@ pub(super) fn update_all(shared: &Shared) {
     app::thread("update", move || {
         let (mut updated, mut current, mut problems, mut restart, mut own) = (0, 0, vec![], false, false);
         for target in &targets {
-            let outcome = update_one(&shared, target);
+            let outcome = update_one(&shared, target, Mode::Update);
             own |= own_update(target, &outcome);
             match &outcome {
                 Outcome::Updated(_) => {
