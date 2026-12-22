@@ -6,7 +6,8 @@
 //!   `dist\`),
 //! - hands id and manifest to the code (`kit::meta!()`),
 //! - compiles name, description, version and icon into the exe, so Task Manager and the taskbar show
-//!   "Hardware Monitor" with its icon.
+//!   "Hardware Monitor" with its icon,
+//! - has the linker of a release build write a map, to look up the addresses in `log.txt` (`map_argument`).
 //!
 //! So every one of these facts exists once.
 
@@ -76,7 +77,26 @@ fn run() -> Result<(), String> {
     let res_file = out_dir.join("program.res");
     std::fs::write(&res_file, res::build(icon.as_deref(), &info)?).map_err(|e| format!("{}: {e}", res_file.display()))?;
     println!("cargo:rustc-link-arg-bins={}", res_file.display());
+    if let Some(argument) = map_argument(&env("PROFILE")?) {
+        println!("cargo:rustc-link-arg-bins={argument}");
+    }
     Ok(())
+}
+
+/// A release build gets `target\release\deps\<name>.map` beside it: a text file with every function and its address.
+/// The exe itself is stripped, so a panic can only write offsets into `log.txt`, such as `Toolbox.exe+0x1a2b3c`.
+///
+/// To look one up: add 0x140000000 (the "preferred load address" at the top of the map) and find the sum in the column
+/// `Rva+Base`. It rarely stands there itself: the function is the one with the greatest address that is not above it.
+/// The functions of the second list, "Static symbols", count too. The names are mangled, but legible.
+///
+/// The map fits only the build it was written with, and the next one overwrites it. It is neither installed nor
+/// released.
+///
+/// This reaches every program that calls [`manifest`] from its `build.rs`, on purpose: each has a `log.txt` of its own
+/// with such offsets, and gets the map in its own `target` folder. A debug build needs none.
+fn map_argument(profile: &str) -> Option<&'static str> {
+    (profile == "release").then_some("/MAP")
 }
 
 /// Asks cargo for the package as it sees it – `cargo metadata` prints every `Cargo.toml` as JSON, including the
@@ -214,6 +234,12 @@ mod tests {
         assert!(unknown_keys(&all).is_empty());
         let typo = json!({"id": "x", "backgruond": true, "window": true, "colour": "red"});
         assert_eq!(unknown_keys(typo.as_object().unwrap()), ["backgruond", "colour"]);
+    }
+
+    #[test]
+    fn only_a_release_build_gets_a_map() {
+        assert_eq!(map_argument("release"), Some("/MAP"));
+        assert_eq!(map_argument("debug"), None);
     }
 
     #[test]
