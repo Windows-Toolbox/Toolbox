@@ -127,12 +127,8 @@ impl App {
         match entry.kind {
             Kind::Kit => match page {
                 Some(page) => {
-                    let commands = self.view.show(ui, page);
-                    if let Some(conn) = &lock(&self.shared).page.conn {
-                        for command in commands {
-                            let _ = conn.send(&command);
-                        }
-                    }
+                    let commands = ui.push_id(entry.id(), |ui| self.view.show(ui, page)).inner;
+                    self.send_from_page(entry.id(), entry.kind, commands);
                 }
                 None if page_failed => {
                     ui.add_space(8.0);
@@ -150,11 +146,9 @@ impl App {
             },
             Kind::Script => {
                 // The script's options, drawn like a program's page; a `set` from it is an option to save.
-                for command in self.view.show(ui, &library::script_page(entry, &language)) {
-                    if let Command::Set { key, value } = command {
-                        self.ask(Ask::SetOption { id: entry.id().into(), name: key, value });
-                    }
-                }
+                let page = library::script_page(entry, &language);
+                let commands = ui.push_id(entry.id(), |ui| self.view.show(ui, &page)).inner;
+                self.send_from_page(entry.id(), entry.kind, commands);
             }
             Kind::Exe => {}
         }

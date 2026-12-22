@@ -3,28 +3,38 @@
 
 use std::time::{Duration, Instant};
 
-use egui::{Color32, RichText, TextStyle};
+use egui::{Color32, Id, RichText, TextStyle};
+use serde_json::Value;
 
-use super::{health_color, muted, section_folded, warn};
-use crate::page::{Block, Page};
+use super::{Question, Rank, Shape, Tone, ask, button, health_color, hint, muted, section_folded, segmented, status_line, tab_bar, toggle, warn};
+use crate::page::{ActionButton, Block, ButtonLook, ChoiceOption, Page};
 use crate::proto::{Command, Health};
 use crate::t;
 
 mod figures;
 mod list;
 
-/// What the renderer remembers between frames: the slider the user is holding (4.3, the slider rule).
+/// What the renderer remembers between frames of one program's page. Another page is shown: `leave` first.
 #[derive(Default)]
 pub struct PageView {
+    /// The slider the user is holding (4.3, the slider rule).
     held: Option<Held>,
     /// The text field the user is typing in: its key and what it holds now. The program hears of it when the
     /// field is left – until then pushed pages must not overwrite what is being typed.
     typing: Option<Typing>,
+    /// The question of a button that is open, and the button's action.
+    asking: Option<(Question, String)>,
 }
 
 struct Typing {
+    /// The text field on the screen, and the setting it is for.
+    id: Id,
     key: String,
     text: String,
+    /// What the program's page held when the field was last drawn.
+    value: String,
+    /// The field was drawn in this frame.
+    drawn: bool,
     /// Set when the field was left and the text was sent.
     left: Option<Instant>,
 }
@@ -38,7 +48,8 @@ struct Held {
 
 impl PageView {
     /// Draws `page`; returns the commands the user's input caused (`set`, `action`) – the caller sends them to
-    /// the program.
+    /// the program. Call it inside `ui.push_id(<the program's id>, …)`: the chosen tab and the folded sections are
+    /// remembered by it.
     pub fn show(&mut self, ui: &mut egui::Ui, page: &Page) -> Vec<Command> {
         let mut out = vec![];
         // A released slider waits for the program's page to show its value (or half a second) before pushed values
@@ -53,13 +64,82 @@ impl PageView {
                 }
             }
         }
-        self.blocks(ui, &page.blocks, &mut out);
+        if let Some(typing) = &mut self.typing {
+            typing.drawn = false;
+        }
+        self.page(ui, &page.blocks, &mut out);
+        // The field somebody was typing in is gone – another tab, a folded section, an entry of a list closed.
+        if self.typing.as_ref().is_some_and(|t| !t.drawn) {
+            out.extend(self.typed());
+        }
+        if let Some((question, action)) = &self.asking
+            && let Some(yes) = ask(ui.ctx(), question)
+        {
+            if yes {
+                out.push(Command::Action { name: action.clone(), confirmed: true });
+            }
+            self.asking = None;
+        }
         out
     }
 
+    /// The page is not shown any more – another one is, or the window closes. Returns what was typed and not sent
+    /// yet: for the program whose page it was, so send it before its connection is closed. Everything else is
+    /// forgotten, the view is ready for the next page.
+    pub fn leave(&mut self) -> Vec<Command> {
+        let typed = self.typed();
+        *self = Self::default();
+        typed.into_iter().collect()
+    }
+
+    /// The whole page: the blocks above the tabs, the tabs, and the one that is shown (15.2) – or just its blocks.
+    fn page(&mut self, ui: &mut egui::Ui, blocks: &[Block], out: &mut Vec<Command>) {
+        let tabs = tabs(blocks);
+        let slot = ui.make_persistent_id("kit.page.tab");
+        let chosen: Option<String> = ui.data(|d| d.get_temp(slot));
+        let mut now = shown_tab(&tabs, chosen.as_deref());
+        if tabs.len() < 2 {
+            if chosen.is_some_and(|c| !tabs.iter().any(|t| t.id == c)) {
+                ui.data_mut(|d| d.remove::<String>(slot));
+            }
+            return self.blocks(ui, blocks, out);
+        }
+        self.some_blocks(ui, blocks.iter().enumerate().filter(|(i, _)| !tabs.iter().any(|t| t.sections.contains(i))), out);
+        let titles: Vec<String> = tabs.iter().map(|t| t.title.to_string()).collect();
+        if let Some(clicked) = tab_bar(ui, &titles, now) {
+            now = clicked;
+        }
+        ui.add_space(6.0);
+        let tab = &tabs[now];
+        // The start tab is remembered like a chosen one: a set-up that is finished must not take the page away from
+        // under the user.
+        ui.data_mut(|d| d.insert_temp(slot, tab.id.to_string()));
+        ui.push_id(("kit.page.tab", tab.id), |ui| {
+            if let Some(Block::Section { blocks: first, .. }) = tab.sections.first().map(|&i| &blocks[i]) {
+                self.blocks(ui, first, out);
+            }
+            self.some_blocks(ui, tab.sections.iter().skip(1).map(|&i| (i, &blocks[i])), out);
+        });
+    }
+
     fn blocks(&mut self, ui: &mut egui::Ui, blocks: &[Block], out: &mut Vec<Command>) {
-        for (i, b) in blocks.iter().enumerate() {
-            self.block(ui, b, i, out);
+        self.some_blocks(ui, blocks.iter().enumerate(), out);
+    }
+
+    /// Blocks with their places among their siblings.
+    fn some_blocks<'a>(&mut self, ui: &mut egui::Ui, blocks: impl Iterator<Item = (usize, &'a Block)>, out: &mut Vec<Command>) {
+        let mut after_control = false;
+        for (i, b) in blocks {
+            match b {
+                // What explains a control stands close under it, with a gap to what comes next.
+                Block::Text { text } if after_control => {
+                    ui.add_space(1.0 - ui.spacing().item_spacing.y);
+                    hint(ui, text);
+                    ui.add_space(4.0);
+                }
+                _ => self.block(ui, b, i, out),
+            }
+            after_control = matches!(b, Block::Switch { .. } | Block::Slider { .. } | Block::Choice { .. } | Block::Entry { .. });
         }
     }
 
@@ -76,11 +156,12 @@ impl PageView {
                 ui.label(RichText::new(text).color(muted(ui)));
             }
             Block::Status { text, state } => {
-                ui.label(RichText::new(format!("● {text}")).color(health_color(ui, *state)));
+                let (shape, tone) = health_mark(*state);
+                status_line(ui, shape, tone, text);
             }
             Block::Switch { label, key, value } => {
                 let mut v = *value;
-                if ui.checkbox(&mut v, label).changed() {
+                if toggle(ui, &mut v, label).changed() {
                     out.push(Command::Set { key: key.clone(), value: v.into() });
                 }
             }
@@ -90,15 +171,11 @@ impl PageView {
                 // In a narrow column (the view Detail of a list) the label goes above the slider – side by side
                 // they would make the page wider than the window.
                 let beside = fits_beside(ui, label, ui.spacing().slider_width + 80.0);
-                if !beside {
-                    ui.label(label);
-                }
+                let above = (!beside).then(|| ui.label(label));
                 ui.horizontal(|ui| {
-                    if beside {
-                        ui.label(label);
-                    }
+                    let name = above.unwrap_or_else(|| ui.label(label));
                     let suffix = if unit.is_empty() { String::new() } else { format!(" {unit}") };
-                    let r = ui.add(egui::Slider::new(&mut v, *min..=*max).step_by(*step).suffix(suffix));
+                    let r = ui.add(egui::Slider::new(&mut v, *min..=*max).step_by(*step).suffix(suffix)).labelled_by(name.id);
                     if r.changed() {
                         out.push(Command::Set { key: key.clone(), value: v.into() });
                     }
@@ -115,42 +192,21 @@ impl PageView {
             Block::Choice { label, key, value, options } if options.iter().any(|o| o.picture.is_some()) => {
                 self.picture_choice(ui, label, key, value, options, out);
             }
-            Block::Choice { label, key, value, options } => {
-                ui.horizontal_wrapped(|ui| {
-                    if !label.is_empty() {
-                        ui.label(label);
-                    }
-                    for o in options {
-                        let r = ui.selectable_label(&o.value == value, &o.label);
-                        // A marked option (15.2): a thin frame in its colour.
-                        if let Some(state @ (Health::Warn | Health::Bad)) = o.state {
-                            let radius = ui.visuals().widgets.inactive.corner_radius;
-                            ui.painter().rect_stroke(r.rect, radius, egui::Stroke::new(1.0, health_color(ui, state)), egui::StrokeKind::Inside);
-                        }
-                        if r.clicked() && &o.value != value {
-                            out.push(Command::Set { key: key.clone(), value: o.value.clone() });
-                        }
-                    }
-                });
-            }
+            Block::Choice { label, key, value, options } => choice(ui, label, key, value, options, i, out),
             Block::Entry { label, key, value, secret } => {
                 let beside = fits_beside(ui, label, 280.0);
-                if !beside {
-                    ui.label(label);
-                }
+                let above = (!beside).then(|| ui.label(label));
                 ui.horizontal(|ui| {
-                    if beside {
-                        ui.label(label);
-                    }
+                    let name = above.unwrap_or_else(|| ui.label(label));
                     let width = 280.0_f32.min(ui.available_width());
-                    self.line(ui, key, value, |t| egui::TextEdit::singleline(t).password(*secret).desired_width(width), out);
+                    self.line(ui, key, value, |t| egui::TextEdit::singleline(t).password(*secret).desired_width(width), out).labelled_by(name.id);
                 });
             }
             Block::Buttons { buttons } => {
                 ui.horizontal_wrapped(|ui| {
-                    for btn in buttons {
-                        if ui.button(&btn.label).clicked() {
-                            out.push(Command::Action { name: btn.action.clone(), confirmed: false });
+                    for b in buttons {
+                        if button(ui, &b.label, rank(b.look)).clicked() {
+                            self.press(b, out);
                         }
                     }
                 });
@@ -163,6 +219,16 @@ impl PageView {
 }
 
 impl PageView {
+    /// A button with a question asks it first; every other one acts at once.
+    fn press(&mut self, button: &ActionButton, out: &mut Vec<Command>) {
+        if button.confirm.is_empty() {
+            out.push(Command::Action { name: button.action.clone(), confirmed: false });
+        } else {
+            let question = Question { title: button.label.clone(), text: button.confirm.clone(), yes: button.label.clone(), danger: button.look == ButtonLook::Danger };
+            self.asking = Some((question, button.action.clone()));
+        }
+    }
+
     /// A text field for the setting `key` (now `value`), drawn as `look` says (its text is replaced). The program
     /// hears of it when the field is left – a click elsewhere, Tab, Enter –, once, and only if the text changed.
     fn line(&mut self, ui: &mut egui::Ui, key: &str, value: &str, look: impl for<'t> FnOnce(&'t mut String) -> egui::TextEdit<'t>, out: &mut Vec<Command>) -> egui::Response {
@@ -171,21 +237,137 @@ impl PageView {
         if self.typing.as_ref().is_some_and(|t| t.key == key && t.left.is_some_and(|at| t.text == value || at.elapsed() > Duration::from_millis(500))) {
             self.typing = None;
         }
-        let mut text = self.typing.as_ref().filter(|t| t.key == key).map(|t| t.text.clone()).unwrap_or_else(|| value.to_string());
-        let r = ui.add(look(&mut text));
-        if r.has_focus() || r.changed() {
-            self.typing = Some(Typing { key: key.to_string(), text: text.clone(), left: None });
+        // A field that only has the focus still follows the page.
+        let typed = self.typing.as_ref().filter(|t| t.key == key && t.text != t.value).map(|t| t.text.clone());
+        let mut text = typed.unwrap_or_else(|| value.to_string());
+        // Known by its setting, so that it keeps the focus when the page gets another block above it.
+        let r = ui.add(look(&mut text).id(ui.make_persistent_id(("kit.page.line", key))));
+        // Not `Response::has_focus`: that is also false while another window is in front, and the field is not left then.
+        let focus = ui.memory(|m| m.has_focus(r.id));
+        if focus || r.changed() {
+            self.typing = Some(Typing { id: r.id, key: key.to_string(), text, value: value.to_string(), drawn: true, left: None });
+        } else if let Some(typing) = self.typing.as_mut().filter(|t| t.id == r.id) {
+            (typing.value, typing.drawn) = (value.to_string(), true);
         }
-        if r.lost_focus() {
-            if text != value {
-                out.push(Command::Set { key: key.to_string(), value: text.clone().into() });
-                self.typing = Some(Typing { key: key.to_string(), text, left: Some(Instant::now()) });
-                ui.ctx().request_repaint_after(Duration::from_millis(550));
-            } else {
-                self.typing = None;
-            }
+        if !focus && self.typing.as_ref().is_some_and(|t| t.id == r.id)
+            && let Some(set) = self.typed()
+        {
+            out.push(set);
+            ui.ctx().request_repaint_after(Duration::from_millis(550));
         }
         r
+    }
+
+    /// The text field is left: the `set` for what was typed in it, if that is new and was not sent yet.
+    fn typed(&mut self) -> Option<Command> {
+        let typing = self.typing.as_mut().filter(|t| t.left.is_none())?;
+        typing.left = Some(Instant::now());
+        (typing.text != typing.value).then(|| Command::Set { key: typing.key.clone(), value: typing.text.clone().into() })
+    }
+}
+
+/// A tab of a page: the sections with its id.
+#[derive(Debug, PartialEq)]
+struct Tab<'a> {
+    id: &'a str,
+    /// The first section's title; its heading is not drawn again.
+    title: &'a str,
+    /// Is the first section open? The page starts with a tab that is.
+    open: bool,
+    /// Their places on the page.
+    sections: Vec<usize>,
+}
+
+/// Which sections of a page form which tab (15.2), in the order they come. Only what lies directly on the page counts.
+/// Fewer than two are none: the page is drawn without tabs.
+fn tabs(blocks: &[Block]) -> Vec<Tab<'_>> {
+    let mut tabs: Vec<Tab> = vec![];
+    for (i, block) in blocks.iter().enumerate() {
+        let Block::Section { title, open, tab: id, .. } = block else { continue };
+        if id.is_empty() {
+            continue;
+        }
+        match tabs.iter_mut().find(|t| t.id == id) {
+            Some(tab) => tab.sections.push(i),
+            None => tabs.push(Tab { id, title, open: *open, sections: vec![i] }),
+        }
+    }
+    tabs
+}
+
+/// The place of the tab to show: the chosen one – if there is none, or it is gone, the first that is open, else the
+/// first.
+fn shown_tab(tabs: &[Tab], chosen: Option<&str>) -> usize {
+    let chosen = chosen.and_then(|id| tabs.iter().position(|t| t.id == id));
+    chosen.or_else(|| tabs.iter().position(|t| t.open)).unwrap_or(0)
+}
+
+/// Choices side by side in one frame if they fit on one line and none is marked, else a button for each, wrapping.
+/// `place`: the block's place among its siblings.
+fn choice(ui: &mut egui::Ui, label: &str, key: &str, value: &Value, options: &[ChoiceOption], place: usize, out: &mut Vec<Command>) {
+    let mark = |o: &ChoiceOption| o.state.filter(|s| matches!(s, Health::Warn | Health::Bad));
+    let (width, height) = segmented_size(ui, options);
+    if options.is_empty() || options.iter().any(|o| mark(o).is_some()) || width > ui.available_width() {
+        ui.horizontal_wrapped(|ui| {
+            if !label.is_empty() {
+                ui.label(label);
+            }
+            for o in options {
+                let r = ui.selectable_label(&o.value == value, &o.label);
+                // A marked option (15.2): a thin frame in its colour.
+                if let Some(state) = mark(o) {
+                    let radius = ui.visuals().widgets.inactive.corner_radius;
+                    ui.painter().rect_stroke(r.rect, radius, egui::Stroke::new(1.0, health_color(ui, state)), egui::StrokeKind::Inside);
+                }
+                if r.clicked() && &o.value != value {
+                    out.push(Command::Set { key: key.to_string(), value: o.value.clone() });
+                }
+            }
+        });
+        return;
+    }
+    let beside = fits_beside(ui, label, width);
+    if !beside {
+        ui.label(label);
+    }
+    // As high as the choices from the start, so that the label stands in their middle.
+    let row = egui::vec2(ui.available_width(), height);
+    ui.allocate_ui_with_layout(row, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        if beside && !label.is_empty() {
+            ui.label(label);
+        }
+        let names: Vec<(String, Option<String>)> = options.iter().map(|o| (o.label.clone(), None)).collect();
+        let now = options.iter().position(|o| &o.value == value).unwrap_or(usize::MAX);
+        if let (Some(clicked), _) = segmented(ui, (key, place), &names, now) {
+            out.push(Command::Set { key: key.to_string(), value: options[clicked].value.clone() });
+        }
+    });
+}
+
+/// How much room `segmented` takes for these options; a test compares the two.
+fn segmented_size(ui: &egui::Ui, options: &[ChoiceOption]) -> (f32, f32) {
+    let font = TextStyle::Button.resolve(ui.style());
+    let height = font.size + 16.0;
+    let name = |o: &ChoiceOption| ui.painter().layout_no_wrap(o.label.clone(), font.clone(), Color32::WHITE).size().x + 24.0;
+    (options.iter().map(name).sum::<f32>() + 4.0, height)
+}
+
+fn rank(look: ButtonLook) -> Rank {
+    match look {
+        ButtonLook::Plain | ButtonLook::Unknown => Rank::Plain,
+        ButtonLook::Primary => Rank::Primary,
+        ButtonLook::Danger => Rank::Danger,
+        ButtonLook::Link => Rank::Link,
+    }
+}
+
+/// How a status of a running program looks.
+pub(crate) fn health_mark(state: Health) -> (Shape, Tone) {
+    match state {
+        Health::Ok => (Shape::Dot, Tone::Good),
+        Health::Warn => (Shape::Diamond, Tone::Warn),
+        Health::Bad => (Shape::Triangle, Tone::Bad),
+        Health::Unknown => (Shape::Dot, Tone::Muted),
     }
 }
 
@@ -207,6 +389,12 @@ fn find_slider(blocks: &[Block], key: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    use egui::{Event, Key, Role};
+    use serde_json::json;
+
+    use super::super::widgets::testing::{Screen, click, key};
+    use super::*;
+
     /// DESIGN.md 7, 13: the symbols our pages use must be there – in egui's fonts or, through eframe's
     /// `system_fonts`, in the Windows fonts.
     #[test]
@@ -223,7 +411,7 @@ mod tests {
     /// commands.
     #[test]
     fn a_page_is_drawn_without_a_window() {
-        use crate::page::{Area, Block, ChoiceOption, Look, Page, Picture, Screen, Tile};
+        use crate::page::{Area, Look, Picture, Screen, Tile};
         let page = Page {
             blocks: vec![Block::Section {
                 open: true,
@@ -248,9 +436,399 @@ mod tests {
         ]);
         let ctx = egui::Context::default();
         crate::ui::theme(&ctx, "light", 1.25);
-        let mut view = super::PageView::default();
+        let mut view = PageView::default();
         let mut commands = vec![];
         ctx.run_ui(Default::default(), |ui| commands = view.show(ui, &page)).textures_delta.clear();
         assert!(commands.is_empty(), "nothing was clicked");
+    }
+
+    // ---------- tabs ----------
+
+    fn page(blocks: Value) -> Page {
+        let page: Page = serde_json::from_value(json!({ "blocks": blocks })).unwrap();
+        assert!(!page.blocks.contains(&Block::Unknown), "the test's page is wrong");
+        page
+    }
+
+    fn text(text: &str) -> Value {
+        json!({ "type": "text", "text": text })
+    }
+
+    fn section(title: &str, tab: &str, open: bool, blocks: Value) -> Value {
+        json!({ "type": "section", "title": title, "tab": tab, "open": open, "blocks": blocks })
+    }
+
+    /// The tab ids of a page and the one it shows.
+    fn shows(page: &Page, chosen: Option<&str>) -> (Vec<String>, String) {
+        let tabs = tabs(&page.blocks);
+        (tabs.iter().map(|t| t.id.to_string()).collect(), tabs[shown_tab(&tabs, chosen)].id.to_string())
+    }
+
+    #[test]
+    fn sections_with_the_same_id_share_a_tab() {
+        let p = page(json!([text("above"), section("Set up", "setup", true, json!([])), section("Plain", "", true, json!([])), section("Fans", "fans", false, json!([])), section("More", "setup", true, json!([]))]));
+        let tabs = tabs(&p.blocks);
+        assert_eq!(tabs, [Tab { id: "setup", title: "Set up", open: true, sections: vec![1, 4] }, Tab { id: "fans", title: "Fans", open: false, sections: vec![3] }]);
+    }
+
+    #[test]
+    fn the_page_starts_with_the_first_open_tab() {
+        let p = |setup: bool, fans: bool| page(json!([section("Set up", "setup", setup, json!([])), section("Fans", "fans", fans, json!([])), section("Info", "info", false, json!([]))]));
+        assert_eq!(shows(&p(true, true), None).1, "setup");
+        assert_eq!(shows(&p(false, true), None).1, "fans", "a finished set-up is folded");
+        assert_eq!(shows(&p(false, false), None).1, "setup", "none is open: the first");
+        // Only the first section of a tab counts.
+        let p2 = page(json!([section("A", "a", false, json!([])), section("A2", "a", true, json!([])), section("B", "b", true, json!([]))]));
+        assert_eq!(shows(&p2, None).1, "b");
+        assert_eq!(shows(&p(true, true), Some("info")).1, "info", "the user's choice counts");
+        assert_eq!(shows(&p(false, true), Some("gone")).1, "fans", "the chosen tab is gone: as at the start");
+    }
+
+    #[test]
+    fn a_nested_tab_is_an_ordinary_section() {
+        let p = page(json!([section("Outside", "", true, json!([section("A", "a", true, json!([])), section("B", "b", true, json!([]))]))]));
+        assert!(tabs(&p.blocks).is_empty());
+        let p = page(json!([section("A", "a", true, json!([section("B", "b", true, json!([]))]))]));
+        assert_eq!(tabs(&p.blocks).len(), 1);
+    }
+
+    /// Draws the page as a window does, under a program's id.
+    fn draw(screen: &mut Screen, view: &mut PageView, page: &Page, events: Vec<Event>) -> Vec<Command> {
+        let mut commands = vec![];
+        screen.draw(events, |ui| commands.extend(ui.push_id("demo", |ui| view.show(ui, page)).inner));
+        commands
+    }
+
+    /// A click on the widget with this name, and what it caused.
+    fn click_on(screen: &mut Screen, view: &mut PageView, page: &Page, name: &str) -> Vec<Command> {
+        let at = screen.place(name).center();
+        click(at).into_iter().flat_map(|events| draw(screen, view, page, events)).collect()
+    }
+
+    fn set(key: &str, value: &str) -> Command {
+        Command::Set { key: key.into(), value: value.into() }
+    }
+
+    fn is_spoken(screen: &Screen, name: &str) -> bool {
+        screen.spoken().iter().any(|s| s == name)
+    }
+
+    #[test]
+    fn tabs_are_drawn_with_the_rest_above_them() {
+        let p = page(json!([
+            section("Fans", "fans", true, json!([text("in fans")])),
+            text("above"),
+            section("Power", "power", true, json!([text("in power")])),
+            section("More fans", "fans", true, json!([text("in more fans")])),
+        ]));
+        let (mut screen, mut view) = (Screen::default(), PageView::default());
+        draw(&mut screen, &mut view, &p, vec![]);
+        assert_eq!(screen.named("Fans").role(), Role::Tab);
+        assert_eq!(screen.spoken().iter().filter(|s| *s == "Fans").count(), 1, "the heading is not drawn again");
+        assert_eq!(screen.named("More fans").role(), Role::DisclosureTriangle, "further sections keep theirs");
+        assert!(screen.place("above").max.y < screen.place("Fans").min.y);
+        assert!(is_spoken(&screen, "in fans") && is_spoken(&screen, "in more fans") && !is_spoken(&screen, "in power"));
+
+        click_on(&mut screen, &mut view, &p, "Power");
+        assert!(is_spoken(&screen, "in power") && !is_spoken(&screen, "in fans"));
+        // Another program's page in between: the choice is still there.
+        assert_eq!(view.leave(), []);
+        draw(&mut screen, &mut view, &p, vec![]);
+        assert!(is_spoken(&screen, "in power"));
+
+        // The chosen tab goes: the start rule again. It comes back: the page stays where it is.
+        let two = page(json!([section("Fans", "fans", false, json!([text("in fans")])), section("Info", "info", true, json!([text("in info")]))]));
+        draw(&mut screen, &mut view, &two, vec![]);
+        assert!(is_spoken(&screen, "in info"));
+        let three = page(json!([section("Power", "power", true, json!([text("in power")])), section("Info", "info", true, json!([text("in info")]))]));
+        draw(&mut screen, &mut view, &three, vec![]);
+        assert!(is_spoken(&screen, "in info"));
+    }
+
+    /// The set-up is finished while the user looks at it: the page does not jump away.
+    #[test]
+    fn the_page_never_switches_by_itself() {
+        let p = |setup: bool| page(json!([section("Set up", "setup", setup, json!([text("in setup")])), section("Fans", "fans", true, json!([text("in fans")]))]));
+        let (mut screen, mut view) = (Screen::default(), PageView::default());
+        draw(&mut screen, &mut view, &p(true), vec![]);
+        draw(&mut screen, &mut view, &p(false), vec![]);
+        assert!(is_spoken(&screen, "in setup"));
+        // Opened when it was finished already, it starts with the content.
+        let mut fresh = Screen::default();
+        draw(&mut fresh, &mut view, &p(false), vec![]);
+        assert!(is_spoken(&fresh, "in fans"));
+    }
+
+    #[test]
+    fn one_id_makes_no_tabs() {
+        let p = page(json!([section("Fans", "fans", true, json!([text("in fans")])), section("More", "fans", true, json!([]))]));
+        let (mut screen, mut view) = (Screen::default(), PageView::default());
+        draw(&mut screen, &mut view, &p, vec![]);
+        assert_eq!(screen.named("Fans").role(), Role::DisclosureTriangle);
+        assert!(is_spoken(&screen, "in fans"));
+    }
+
+    // ---------- typed text ----------
+
+    fn entry(key: &str, value: &str) -> Value {
+        json!({ "type": "entry", "label": "Name", "key": key, "value": value })
+    }
+
+    /// Clicks into the text field and types.
+    fn type_into(screen: &mut Screen, view: &mut PageView, page: &Page, typed: &str) {
+        let field = screen.place_of(Role::TextInput).center();
+        for events in click(field) {
+            assert_eq!(draw(screen, view, page, events), []);
+        }
+        draw(screen, view, page, key(Key::End));
+        assert_eq!(draw(screen, view, page, vec![Event::Text(typed.into())]), [], "not at every key");
+    }
+
+    #[test]
+    fn typed_text_is_sent_when_the_tab_changes() {
+        let p = page(json!([section("A", "a", true, json!([entry("name", "Anna")])), section("B", "b", true, json!([text("in b")]))]));
+        let (mut screen, mut view) = (Screen::default(), PageView::default());
+        draw(&mut screen, &mut view, &p, vec![]);
+        type_into(&mut screen, &mut view, &p, "x");
+        assert_eq!(click_on(&mut screen, &mut view, &p, "B"), [set("name", "Annax")]);
+        assert!(is_spoken(&screen, "in b"));
+
+        // Without a click that takes the focus away: a screen reader presses the tab.
+        click_on(&mut screen, &mut view, &p, "A");
+        draw(&mut screen, &mut view, &p, vec![]);
+        type_into(&mut screen, &mut view, &p, "y");
+        screen.ctx.data_mut(|d| d.clear());
+        let b_first = page(json!([section("B", "b", true, json!([text("in b")])), section("A", "a", true, json!([entry("name", "Anna")]))]));
+        let sent = draw(&mut screen, &mut view, &b_first, vec![]);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(is_spoken(&screen, "in b"));
+        assert_eq!(draw(&mut screen, &mut view, &b_first, vec![]), [], "once");
+        assert_eq!(view.leave(), [], "and not again at the end");
+    }
+
+    #[test]
+    fn typed_text_is_sent_when_the_field_disappears() {
+        let with = page(json!([entry("name", "Anna")]));
+        let (mut screen, mut view) = (Screen::default(), PageView::default());
+        draw(&mut screen, &mut view, &with, vec![]);
+        type_into(&mut screen, &mut view, &with, "x");
+        assert_eq!(draw(&mut screen, &mut view, &page(json!([])), vec![]), [set("name", "Annax")]);
+
+        // Only the focus was in it: there is nothing to send.
+        let mut view = PageView::default();
+        draw(&mut screen, &mut view, &with, vec![]);
+        type_into(&mut screen, &mut view, &with, "");
+        assert_eq!(draw(&mut screen, &mut view, &page(json!([])), vec![]), []);
+    }
+
+    #[test]
+    fn leaving_the_page_gives_the_typed_text_once() {
+        let p = page(json!([entry("name", "Anna")]));
+        let (mut screen, mut view) = (Screen::default(), PageView::default());
+        draw(&mut screen, &mut view, &p, vec![]);
+        assert_eq!(view.leave(), []);
+        type_into(&mut screen, &mut view, &p, "x");
+        assert_eq!(view.leave(), [set("name", "Annax")]);
+        assert_eq!(view.leave(), []);
+    }
+
+    /// A pushed page with another block above the field: the focus and the text stay, and Enter sends it.
+    #[test]
+    fn a_new_block_above_does_not_disturb_typing() {
+        let p = page(json!([entry("name", "Anna")]));
+        let more = page(json!([{ "type": "status", "text": "news", "state": "ok" }, entry("name", "Anna")]));
+        let (mut screen, mut view) = (Screen::default(), PageView::default());
+        draw(&mut screen, &mut view, &p, vec![]);
+        type_into(&mut screen, &mut view, &p, "x");
+        assert_eq!(draw(&mut screen, &mut view, &more, vec![]), []);
+        assert_eq!(draw(&mut screen, &mut view, &more, vec![Event::Text("y".into())]), []);
+        assert_eq!(draw(&mut screen, &mut view, &more, key(Key::Enter)), [set("name", "Annaxy")]);
+        assert_eq!(draw(&mut screen, &mut view, &more, vec![]), []);
+    }
+
+    /// The field has the focus, nothing was typed, and the program changes the value: leaving the field must not
+    /// send the old one back.
+    #[test]
+    fn a_field_with_the_focus_follows_the_page() {
+        let (old, new) = (page(json!([entry("name", "Anna")])), page(json!([entry("name", "Berta")])));
+        let (mut screen, mut view) = (Screen::default(), PageView::default());
+        draw(&mut screen, &mut view, &old, vec![]);
+        type_into(&mut screen, &mut view, &old, "");
+        draw(&mut screen, &mut view, &new, vec![]);
+        assert!(screen.texts().iter().any(|(t, _)| t == "Berta"));
+        assert_eq!(draw(&mut screen, &mut view, &new, key(Key::Enter)), []);
+    }
+
+    // ---------- buttons ----------
+
+    #[test]
+    fn a_button_with_a_question_acts_only_after_yes() {
+        let p = page(json!([{ "type": "buttons", "buttons": [
+            { "label": "Delete", "action": "delete", "look": "danger", "confirm": "Delete all values?" },
+            { "label": "Reset", "action": "reset", "confirm": "Back to the start?" },
+            { "label": "Log", "action": "log", "look": "link" },
+            { "label": "Go", "action": "go", "look": "primary" },
+            { "label": "New", "action": "new", "look": "sparkling" },
+        ] }]));
+        let (mut screen, mut view) = (Screen::default(), PageView::default());
+        draw(&mut screen, &mut view, &p, vec![]);
+        for (name, action) in [("Log", "log"), ("Go", "go"), ("New", "new")] {
+            assert_eq!(click_on(&mut screen, &mut view, &p, name), [Command::Action { name: action.into(), confirmed: false }]);
+        }
+        assert_eq!(screen.named("Log").role(), Role::Link);
+
+        for (name, action, danger) in [("Delete", "delete", true), ("Reset", "reset", false)] {
+            // No: with Esc, and with Cancel, which has the focus.
+            for no in [Key::Escape, Key::Enter] {
+                assert_eq!(click_on(&mut screen, &mut view, &p, name), []);
+                assert_eq!(view.asking.as_ref().map(|(q, _)| (q.title.as_str(), q.danger)), Some((name, danger)));
+                assert_eq!(screen.focused_name(), t!("kit.cancel"));
+                assert_eq!(draw(&mut screen, &mut view, &p, key(no)), []);
+                assert!(view.asking.is_none());
+                draw(&mut screen, &mut view, &p, vec![]);
+            }
+            // Yes: Tab to the button in the dialog, Enter.
+            assert_eq!(click_on(&mut screen, &mut view, &p, name), []);
+            let mut sent = draw(&mut screen, &mut view, &p, key(Key::Tab));
+            sent.extend(draw(&mut screen, &mut view, &p, vec![]));
+            assert_eq!((sent.as_slice(), screen.focused_name().as_str()), (&[][..], name));
+            sent.extend(draw(&mut screen, &mut view, &p, key(Key::Enter)));
+            sent.extend((0..3).flat_map(|_| draw(&mut screen, &mut view, &p, vec![])));
+            assert_eq!(sent, [Command::Action { name: action.into(), confirmed: true }]);
+        }
+    }
+
+    // ---------- controls ----------
+
+    #[test]
+    fn a_choice_is_one_frame_unless_marked_or_too_wide() {
+        let choice = |names: &[&str], state: Option<&str>| {
+            let options: Vec<Value> = names.iter().map(|n| json!({ "value": n, "label": n, "state": state })).collect();
+            page(json!([{ "type": "choice", "label": "Size", "key": "size", "value": names[0], "options": options }]))
+        };
+        let role = |p: &Page| {
+            let mut screen = Screen::default();
+            draw(&mut screen, &mut PageView::default(), p, vec![]);
+            screen.named("Small").role()
+        };
+        let p = choice(&["Small", "Large"], None);
+        assert_eq!(role(&p), Role::RadioButton);
+        assert_ne!(role(&choice(&["Small", "Large"], Some("warn"))), Role::RadioButton, "a mark needs the frame around one button");
+        assert_ne!(role(&choice(&["Small", &"x".repeat(200)], None)), Role::RadioButton, "too wide for one line");
+
+        let (mut screen, mut view) = (Screen::default(), PageView::default());
+        draw(&mut screen, &mut view, &p, vec![]);
+        assert!((screen.place("Size").center().y - screen.place("Small").center().y).abs() < 1.5, "the label stands in the middle");
+        assert_eq!(click_on(&mut screen, &mut view, &p, "Large"), [set("size", "Large")]);
+        assert_eq!(click_on(&mut screen, &mut view, &p, "Small"), [], "it is chosen already");
+    }
+
+    #[test]
+    fn the_room_for_a_choice_is_what_it_takes() {
+        let options: Vec<ChoiceOption> = ["One", "A longer one", "3"].map(|l| ChoiceOption { value: l.into(), label: l.into(), state: None, picture: None, text: String::new() }).into();
+        Screen::default().draw(vec![], |ui| {
+            let names: Vec<_> = options.iter().map(|o| (o.label.clone(), None)).collect();
+            let size = ui.scope(|ui| segmented(ui, "s", &names, 0)).response.rect.size();
+            let (width, height) = segmented_size(ui, &options);
+            assert!((size - egui::vec2(width, height)).length() < 0.5, "{size:?} instead of {width} x {height}");
+        });
+    }
+
+    #[test]
+    fn controls_have_their_label_as_name() {
+        for label in ["Rate".to_string(), "x".repeat(150)] {
+            let p = page(json!([
+                { "type": "slider", "label": label, "key": "rate", "value": 1.0, "min": 0.0, "max": 2.0, "step": 1.0, "unit": "s" },
+                { "type": "entry", "label": label, "key": "name", "value": "" },
+                { "type": "switch", "label": "On", "key": "on", "value": true },
+            ]));
+            let mut screen = Screen::default();
+            draw(&mut screen, &mut PageView::default(), &p, vec![]);
+            for role in [Role::Slider, Role::TextInput] {
+                assert_eq!(screen.node(role).labelled_by().len(), 1, "{role:?}");
+            }
+            assert_eq!(screen.named("On").role(), Role::Switch);
+        }
+    }
+
+    #[test]
+    fn an_explanation_stands_close_under_its_control() {
+        let p = page(json!([{ "type": "switch", "label": "On", "key": "on", "value": true }, text("explains"), text("a paragraph")]));
+        let mut screen = Screen::default();
+        draw(&mut screen, &mut PageView::default(), &p, vec![]);
+        let [switch, explains, paragraph] = ["On", "explains", "a paragraph"].map(|n| screen.place(n));
+        assert!(explains.min.y - switch.max.y < 2.0 && paragraph.min.y - explains.max.y > 6.0);
+        assert!(explains.height() < paragraph.height(), "small");
+    }
+
+    // ---------- a page of a 1.0.x program ----------
+
+    /// Every text painted on a very large screen, after these clicks – each on a text painted before.
+    fn painted(page: &Page, clicks: &[&str]) -> Vec<String> {
+        let ctx = egui::Context::default();
+        crate::ui::theme(&ctx, "dark", 1.0);
+        let mut view = PageView::default();
+        let mut time = 0.0;
+        let mut frame = |events: Vec<Event>| {
+            time += 0.1;
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 5000.0)));
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect, time: Some(time), events, ..Default::default() }, |ui| {
+                view.show(ui, page);
+            });
+            out.textures_delta.clear();
+            let mut texts: Vec<(String, egui::Rect)> = vec![];
+            let mut todo: Vec<egui::Shape> = out.shapes.into_iter().map(|s| s.shape).collect();
+            while let Some(shape) = todo.pop() {
+                match shape {
+                    egui::Shape::Vec(more) => todo.extend(more),
+                    egui::Shape::Text(t) => texts.push((t.galley.text().to_string(), t.visual_bounding_rect())),
+                    _ => {}
+                }
+            }
+            texts
+        };
+        let mut texts = frame(vec![]);
+        for name in clicks {
+            let at = texts.iter().find(|(t, _)| t == name).unwrap_or_else(|| panic!("no {name:?} in {texts:?}")).1.center();
+            for events in click(at) {
+                frame(events);
+            }
+            texts = frame(vec![]);
+        }
+        texts.into_iter().map(|(t, _)| t).collect()
+    }
+
+    /// Every section unfolded.
+    fn unfold(blocks: &mut [Block]) {
+        for b in blocks {
+            if let Block::Section { open, blocks, .. } = b {
+                *open = true;
+                unfold(blocks);
+            }
+        }
+    }
+
+    #[test]
+    fn a_page_of_a_1_0_program_is_drawn_completely() {
+        let golden = |json: &str| {
+            let mut page: Page = serde_json::from_str(json).unwrap();
+            assert!(tabs(&page.blocks).is_empty());
+            unfold(&mut page.blocks);
+            page
+        };
+        let every = golden(include_str!("../../tests/golden/page_every_block.json"));
+        let texts = painted(&every, &["Rayman Legends", "Add…"]);
+        let has = |want: &str| texts.iter().any(|t| t.to_lowercase().contains(&want.to_lowercase()));
+        for want in [
+            "First line", "54 °C", "max. 71 °C", "Open", "all well", "look here", "broken", "Left half", "Citrix", "On", "Folded", "Rate", "Inside", "Off", "Keys", "Values of other types", "half", "two", "yes", "none", "Name",
+            "Anna", "Token", "Open log", "Delete", "Rayman Legends", "60 Hz", "Play", "2 days ago", "before", "Zone", "2560×1440", "Add C", "after", "last",
+        ] {
+            assert!(has(want), "{want:?} is missing in {texts:?}");
+        }
+        assert!(!has("s3cret"), "a secret is not shown");
+        assert!(!has(&t!("kit.page.newer_toolbox")));
+
+        let texts = painted(&golden(include_str!("../../tests/golden/page_only_1_0_0.json")), &[]);
+        assert!(texts.len() > 5 && !texts.iter().any(|t| t.contains(&t!("kit.page.newer_toolbox"))));
     }
 }
