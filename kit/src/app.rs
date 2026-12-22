@@ -926,27 +926,25 @@ mod put_away_tests {
         let rt = runtime(true);
         let saved = Arc::new(AtomicBool::new(false));
         start_worker(&rt, Duration::from_millis(400), &saved);
-        let woken = Arc::new(Mutex::new(0));
+        let (wakes, woken) = channel();
         {
-            let (rt, woken) = (rt.clone(), woken.clone());
+            // Made here: what happens before its thread has started is news, too.
+            let mut news = rt.news();
             std::thread::spawn(move || {
-                let mut news = rt.news();
                 loop {
                     if news.wait(Duration::from_secs(3600)) {
-                        *woken.lock().unwrap() += 1;
+                        let _ = wakes.send(());
                     }
                 }
             });
         }
-        std::thread::sleep(Duration::from_millis(50));
+        let woken = || woken.recv_timeout(Duration::from_secs(10)).is_ok();
         rt.nudge();
-        std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(*woken.lock().unwrap(), 1, "a nudge wakes it");
+        assert!(woken(), "a nudge wakes it");
         let g = put_away(&rt, rt.lock()); // the worker is in its round
         assert!(saved.load(Ordering::SeqCst), "the other thread let Quit cut the save off");
         drop(g);
-        std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(*woken.lock().unwrap(), 2, "Stop wakes it");
+        assert!(woken(), "Stop wakes it");
     }
 
     /// Quit while the worker sleeps between rounds, and while it rests with the workers off: no waiting either.
