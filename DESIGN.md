@@ -8,7 +8,8 @@ Decisions taken:
 
 - **Everything is Rust.** The Toolbox and every program of ours; the last Python code, the Hardware Monitor's
   monitor, was ported in M4 (2026-11-24, section 10). Only its small bridge to LibreHardwareMonitor is C#.
-- The look is the one of the **Last Bastion map editor**: egui (panels, lists, fields).
+- **One compact look** for every window of ours, drawn with egui: the layout of the Last Bastion map editor (panels,
+  lists, fields), sizes and colours of the Hardware Monitor's window (2026-12-22, section 7).
 - **Settings of all programs are shown and changed in the Toolbox window** (like Steam's library) and take effect
   in the running program immediately. The program defines its page; the Toolbox displays it (section 4.4).
 - **The Toolbox's tray icon** holds every program's menu and status; a running program shows icons of its own next to
@@ -126,7 +127,7 @@ Toolbox/                        this repo (GitHub: Windows-Toolbox/Toolbox)
 ├─ demo/                        Kit Demo: the smallest kit program – the kit's tests talk to it (section 13)
 ├─ sign/                        the signing tool behind every release.ps1 (15.6)
 ├─ template/                    copy a folder from here to start a new program (script: there; kit program: section 11)
-└─ dist/                        (ignored) Toolbox.exe + data\ with its settings.json and log.txt
+└─ dist/                        (ignored) Toolbox.exe + data\ with its settings.json, window.json and log.txt
 ```
 
 The programs lie wherever you like. Practical is one folder for all of them – on this PC
@@ -327,7 +328,7 @@ The first message in each direction is `hello`:
 | `status` | `{ "running": true, "state": "ok", "text": "CPU 52 °C · GPU 47 °C" }` – `running`: are the workers switched on (roles, section 5); `text` is what the Toolbox shows under the name |
 | `page` | the program's settings page as data: sections, building blocks, current values (4.4) |
 | `tray` | what the program wants in the tray, as data: a status line, its menu entries, optionally small live displays (section 6) |
-| `toast` | a one-off message for the bottom bar, e.g. why a `set` or an `action` was refused |
+| `toast` | a one-off message for the bottom bar: the result of an `action`, or why a `set` was refused – only that is marked as an error (15.1) |
 | `bye` | the program is about to end on purpose. A pipe that closes without it means: crashed (section 8). |
 
 **Commands** – sent to the program:
@@ -335,9 +336,9 @@ The first message in each direction is `hello`:
 | Command | Effect |
 |---|---|
 | `set` | `{ "key": "icon_interval", "value": 1 }` – change one setting. The program applies it **at once** and saves it. The changed page arrives as a state, like every other change. |
-| `action` | `{ "name": "connect" }` – a button on the page was pressed |
+| `action` | `{ "name": "connect" }` – a button on the page was pressed; if the button asks a question, the user has said yes (15.2) |
 | `start`, `stop` | switch the workers on or off (section 5) |
-| `show` | open the program's own window (the Hardware Monitor's detail window) and bring it to the front |
+| `show` | open the program's own window (the Hardware Monitor's detail window) and bring it to the front; a program without one shows its settings (4.4) |
 | `hello` again | language, theme or zoom were changed in the Toolbox; the program switches and remembers them |
 | `quit` | end cleanly; the caller waits on the process handle. With the workers on, the kit first switches them off and gives the worker up to 3 s to end its work (where a program saves – the Hardware Monitor's logs); a Windows shutdown or log off (`WM_ENDSESSION` to the tray thread's window) ends the same way |
 
@@ -345,18 +346,29 @@ The first message in each direction is `hello`:
 ignores pushed values for that key until the mouse button is released – otherwise the handle would jump. The
 program applies each value at once but writes the file with a short delay (and when it ends), not per step.
 
-The pipe is also the **single-instance lock**: if it already exists, the second start sends `start` and `show`
-and exits.
+The pipe is also the **single-instance lock**: if it already exists, a second start – a double-click on the exe of a
+running program – sends `hello`, `start` and `show` over it and ends. This `hello` wants no states, and it carries the
+language, theme and zoom the program has saved itself, so a double-click changes none of them (2026-12-22; before, it
+sent the kit's defaults, and a German program in a light theme turned English and dark). First it allows other
+processes to come to the front (`AllowSetForegroundWindow`): the click happened here, the window that opens for it
+belongs to another process.
 
 Because a program in its own repo may be built with an older or newer kit than the Toolbox, the first message of a
-connection carries a **protocol version**, and both sides ignore fields they do not know. A building block the
-Toolbox does not know yet is shown as a line "needs a newer Toolbox" instead of breaking the page. The protocol
-only ever grows: existing commands and fields are never given a new meaning, so a new Toolbox understands every
-old program.
+connection carries a **protocol version**. It is still 1, and what is added keeps to the rules at the start of section
+15: a program of 1.0.x runs with a newer Toolbox, and a new program with the Toolbox 1.0.1 (2026-12-22). Both sides
+ignore fields and messages they do not know. That alone is not enough – 1.0.x loses a whole page to one block it cannot
+read –, so what may be added is limited there, and tests with the frozen readers of 1.0.x watch over it (section 13).
+A building block the Toolbox does not know yet, or cannot read, is shown as a line "This part of the page needs a newer
+Toolbox"; the rest of the page stays. Existing commands and fields are never given a new meaning.
 
 `hello` carries the **Toolbox's language and look** (light/dark, zoom). A program remembers them, so the window it
 opens itself – the detail window, its own settings window – looks like the Toolbox. A program that was not running
 while they were changed picks them up the next time the Toolbox connects.
+
+Before any Toolbox has said so, a **new** program – one without a settings file – follows Windows, dark or light (theme
+`system`, 2026-12-22), and so does a new Toolbox. Whoever has a settings file keeps his theme; one that is missing or
+invalid there means `dark`, as before. The program notes the `system` in its settings (`_toolbox`), so that it is still
+there when the first changed setting has written a file.
 
 No program of ours runs with admin rights (section 10), so Toolbox and programs talk as equals: the pipe accepts
 the logged-in user and nobody else. (M0: security descriptor
@@ -390,18 +402,22 @@ How: a page is *described* with building blocks (section, text, choice, switch, 
   my page and save changes" – and it ends when the Toolbox leaves the page. So settings can be changed for a
   stopped program too, and the code that draws up the page is still only in the program. **Start** on that page
   sends `start` to this very process instead of launching a second one (section 5).
-- **Without the Toolbox**: the program's tray menu has "Settings". If a Toolbox is there, it opens it on this page;
-  if none runs, the program starts the Toolbox it last knew (2026-12-09, section 6) on this page. Without any
-  Toolbox the program shows the same page in a small window of its own – the kit function that draws a page in the
-  Toolbox draws it there as well. One description, one renderer, two places. **Built 2026-12-09** as
-  `kit::window`, written once for every program: a program switches on the kit's feature `window` (one line in its
-  `Cargo.toml`) and writes no egui code. The window is a second process of the same exe (`--page-window`), at the
-  bottom right over the tray; it talks to the background over the program's pipe exactly like the Toolbox's window
-  (`hello` wanting page and status, `set` and `action` back, toasts) and closes when the program ends. A second
-  "Settings" brings the open one to the front. The price, accepted by the user: Discord Plus, Screen Zones and
-  Steam Shortcuts grow from ~1.3 to ~8–10 MB; the background process does not load egui. It opens whenever the
-  Toolbox does not run – no Toolbox is started for it (user's decision 2026-12-11). A program without the feature
-  still starts the Toolbox, and without one names its settings file in a message.
+- **Without the Toolbox**: the program's tray menu has "Settings". If a Toolbox runs, it opens on this page; if none
+  runs, none is started for it (user's decision 2026-12-11), and the program shows the same page in a small window of its
+  own – the kit function that draws a page in the Toolbox draws it there as well. One description, one renderer, two
+  places. **Built 2026-12-09** as `kit::window`, written once for every program: a program switches on the kit's feature
+  `window` (one line in its `Cargo.toml`) and writes no egui code. The window is a second process of the same exe
+  (`--page-window`), at first at the bottom right over the tray, later where it was closed (section 7, 2026-12-22); it
+  talks to the background over the program's pipe exactly like the Toolbox's window (`hello` wanting page and status,
+  `set` and `action` back, toasts) and closes when the program ends. A second "Settings" brings the open one to the
+  front. The price, accepted by the user: Discord Plus, Screen Zones and Steam Shortcuts grow from ~1.3 to ~8–10 MB; the
+  background process does not load egui. Only a program without the feature starts the Toolbox it last knew (section 6)
+  on this page, and without one names its settings file in a message.
+- **A double-click on a running program** opens its settings, too (2026-12-22): its page in the running Toolbox, else in
+  the window of its own. That is what `Program::show` does unless a program brings its own – the Hardware Monitor opens
+  its detail window, Cube Game brings the game to the front. Before, it showed nothing. Built without the feature
+  `window` and without a `show` of its own, a program still does nothing. The program only knows that a Toolbox runs, not
+  whether it is on that Toolbox's list: if it is not, the Toolbox comes to the front with some other program.
 - **Scripts** keep `options` in the manifest; the Toolbox turns them into the same page data itself and writes
   the file the script reads.
 
@@ -416,7 +432,7 @@ they build on each other and none has to exist on day one:
 
 | Step | What | Good for | Cost |
 |---|---|---|---|
-| **1. More blocks** | add to the kit as needed: tabs, table, value list, graph, progress bar, image, list editor | almost everything, including most of the Hardware Monitor's detail window (tabs of value tables) | one block = a struct + a draw function, written once, usable by all programs |
+| **1. More blocks** | add to the kit as needed: table, value list, graph, progress bar, image, list editor | almost everything, including most of the Hardware Monitor's detail window (tabs of value tables) | one block = a struct + a draw function, written once, usable by all programs |
 | **2. Canvas block** | the program sends drawing commands (lines, rectangles, text, colours) and receives mouse events for a rectangle on the page | one-off custom widgets without teaching the Toolbox anything: the fan-curve editor, the power chart | written once in the kit; the program then draws freely, but through messages (fine for a chart, not for a game) |
 | **3. Embedded window** | a block that reserves an area; the program's own egui window is placed *inside* the Toolbox window there (a Win32 child window) | anything egui can do, at full speed | fiddly: focus, resizing, DPI. **(verify)** before relying on it |
 
@@ -443,18 +459,41 @@ One crate, modules by task, compiled into every exe. The public functions are li
 
 | Module | What it does |
 |---|---|
-| `app` | `kit::run(App { … })`: decides the role (background/window), single instance, pipe server, logging, panic → log file |
+| `app` | `app::run(program, worker)`: decides the role (background/window), single instance, pipe server, logging, panic → log file |
+| `file` | read and write the user's files so that none is lost: written aside and renamed, an unreadable one put aside |
 | `settings` | `Settings<T>`: load/save a `#[derive(Serialize, Deserialize, Default)]` struct with `#[serde(default)]`; unknown keys are kept; invalid values fall back per field |
 | `page` | describe a page as data: sections and building blocks bound to settings fields; turn `set`/`action` back into changes (4.4) |
-| `ui` | theme (section 7); draws a described page with egui – used by the Toolbox and by a program's own settings window; toast, link bar |
+| `ui` | the look and what windows are built from (section 7), and the renderer that draws a described page with egui – used by the Toolbox and by a program's own settings window. Its files are listed below |
+| `window` | (feature `window`) the program's settings page in a window of its own (4.4) |
+| `icon` | the icon compiled into an exe, read as a picture without running any of its code |
 | `i18n` | texts per language from `assets\i18n.json`; `t!("page.status")`. Release builds compile the file in (`include_str!`); debug builds read it from `assets\` at start, so a text can be changed without compiling |
-| `ipc` | pipe server/client, the standard commands |
+| `ipc`, `proto` | pipe server/client; the messages (15.1) |
 | `tray` | describe status line, menu and live displays; hand them to the Toolbox for its menu, and show them in the program's own icons (section 6); icons drawn from text (temperature numbers, via GDI) |
 | `autostart` | Run key – direct API calls, name derived from `id`; also reads whether Windows has the entry disabled (Task Manager → Startup, section 8) |
 | `process` | start hidden, run a helper elevated through its scheduled task (no prompt), wait for exit, job objects for scripts, efficiency mode (EcoQoS) |
 | `update` | one function for every kind of program and the Toolbox itself: look for a release, download, check its signature, swap files; the same code installs a program from "Get programs" (section 9) |
-| `setup` (still to come) | idempotent steps a program declares: download + SHA-256 + unzip, winget package, copy into the protected folder, task (section 9) |
-| `manifest` | read `program.json` (the Toolbox); build helper that generates it from `Cargo.toml` and embeds it (programs, 4.1) |
+| `http` | GET and POST over `https://`, through WinHTTP |
+| `setup` | idempotent steps a program declares: download + SHA-256 + unzip, winget package, copy into the protected folder, task (section 9) |
+| `manifest` | read `program.json` (the Toolbox); build helper that generates it from `Cargo.toml` and embeds it (`build`, for programs, 4.1) |
+
+**`kit::ui` in files** (2026-12-22). Everything is reached as `kit::ui::…`; which file it lives in is nobody else's
+business (`ui.rs` only passes the names on):
+
+| File in `kit\src\ui\` | What it holds |
+|---|---|
+| `theme.rs` | colours of both themes, text sizes, spacing – and the test of their contrast |
+| `fonts.rs` | Segoe UI from the Windows fonts folder |
+| `text.rs` | kinds of text: page title, explaining line, column heading |
+| `widgets.rs` | switch, buttons by rank, status line, notice, ⋯ menu, folding section, tabs, choices |
+| `ask.rs` | the question before something happens |
+| `focus.rs` | the frame around the focused widget; the page that scrolls along with the focus |
+| `toast.rs` | short messages, the link under the mouse |
+| `icons.rs` | the programs' icons, loaded beside the drawing; a letter where an exe has none |
+| `viewport.rs` | how a window starts out, where it stands, its icon, the message without OpenGL |
+| `page.rs` | the page renderer; `page\list.rs` the block `list`, `page\figures.rs` tiles, screen, pictures |
+
+`kit::ui::frame` (the frame around a program's page, the same in the Toolbox and in a program's own window) is there as
+a name only; it is built in the next part of the rebuild.
 
 ### What a kit program looks like
 
@@ -469,12 +508,14 @@ impl Default for Settings {
     fn default() -> Self { Self { icon_interval: 2.0, close_to_tray: false } }
 }
 
-fn page(p: &mut kit::Page, s: &Settings) {
+fn page(p: &mut kit::page::Builder, s: &Settings) {
     p.section(t!("page.refresh"), |p| {
         p.text(t!("page.refresh.text"));
         p.choice(t!("page.refresh.icons"), "icon_interval", &[(0.5, "0.5 s"), (1.0, "1 s"), (2.0, "2 s")]);
         p.switch(t!("page.close_to_tray"), "close_to_tray");
-        p.buttons(|b| b.button(t!("page.open_log"), "open_log"));
+        p.buttons(|b| {
+            b.button(t!("page.open_log"), "open_log");
+        });
     });
 }
 ```
@@ -504,8 +545,8 @@ One file, several ways it runs – so that the part that runs all day stays tiny
   of the same `.exe`, started by the background role on a click or on `show`; it ends when the window closes and
   gives all its memory back.
 
-Double-clicking a program always means: *make sure it runs, then show its window.* Programs without a background
-part (Cube Game) simply have no background role.
+A double-click starts a program that does not run; on one that runs it means *show yourself*: its own window if it has
+one, else its settings (4.4). Programs without a background part (Cube Game) simply have no background role.
 
 Why two processes instead of one hidden window: a hidden egui window keeps its renderer in memory, and egui's event
 loop is known to be awkward to wake from tray events while its window is hidden. Two roles avoid both by
@@ -616,27 +657,80 @@ through macroquad instead, which redraws every frame – right for a game, wrong
   has no usable OpenGL – install the graphics driver"), and writes it to `log.txt`. No wgpu fallback.
 - **eframe features**: `default-features = false`, then `glow`, `default_fonts`, `system_fonts`, `clipboard`,
   `links`, `accesskit`.
-- **Theme** in `kit::ui::theme(ctx)`, applied by every window – the editor's `style()` carried over: egui's dark
-  visuals, text sizes 12 / 15 / 15 / 19 / 14 (small / body / button / heading / monospace). What is chosen is
-  egui's own blue, as in the editor; headings are blue too (`ACCENT`, a lighter tone of it). Colours for good /
-  bad / warn come along as constants. Light/dark/system and the zoom are settings of the Toolbox; programs
-  receive them in `hello` (4.3) and use them for their own windows.
-- **The editor's building blocks** are in the kit, for the Toolbox and for every program's own window:
-  `heading` (a page's title), `section` (a blue heading that folds shut with a click, its content indented –
-  what a page's `section` block is drawn with), `hint` (small grey text), `bar_button` (the module bar's buttons).
-- **The compact look** for a window full of values (first: the Hardware Monitor's detail window, 2026-11-24,
-  after a design board the user found much cleaner): `theme_with(ctx, theme, zoom, Density::Compact)` – text
-  11 / 13 / 13 / 17 / 12 –, `tab_bar` (tabs as text, the chosen one underlined in the accent, a thin line under the
-  row – instead of a row of buttons), `segmented` (choices in one frame, the chosen one filled; an optional small
-  number after each) and `caption` / `caption_galley` (column headings in small spaced capitals). Another program
-  takes it over by calling these instead of `theme` and its own buttons.
+- **One compact look** (2026-12-22): `kit::ui::theme(ctx, theme, zoom)`, applied by every window of ours. Until then only
+  the Hardware Monitor's window was compact, and the others had the bigger sizes and egui's own colours of the editor's
+  `style()`.
+  - **Sizes**: text 11 / 13 / 13 / 17 / 12 (small / body / button / heading / monospace), 8×4 between two things, 8×3
+    inside a button, corners of 5. `theme_with(…, Density::Normal)` still gives the former 12 / 15 / 15 / 19 / 14 to a
+    window that asks for them; none of ours does.
+  - **Colours**: one palette per theme in `kit\src\ui\theme.rs`, the only place that holds their values (besides
+    the grounds of the letter tiles in `icons.rs`). Code takes a
+    colour by what it says – `accent` (headings, links), `good`, `warn`, `bad`, `muted` (what explains rather than
+    states) – or by the ground it is: `card_fill`, `side_fill`, `chosen_fill`, `notice_bad_fill` … egui's own widgets
+    get the same palette through the style.
+  - **Contrast**: every text colour has at least 4.5:1 on every ground, grey text too; a switch and the focus frame have
+    at least 3:1. A test computes all pairs in both themes (section 13). One exception: the track of a switch that is on
+    has 2.9:1 on a dark card – its white knob carries it. Text is therefore never dimmed further.
+  - The colours of the **live displays** in the taskbar (`kit::tray::health_color`) are others, made for that ground.
+- **Light, dark, like Windows** and the zoom are settings of the Toolbox; programs receive them in `hello` (4.3) and use
+  them for their own windows. New installations follow Windows (4.3).
+- **Font**: Segoe UI, then Segoe UI Symbol, then egui's own fonts (fixed-width text keeps egui's font in front). The two
+  files are read from the fonts folder Windows reports, once per process, and only by a process with a window. egui
+  panics on a font it cannot read, and a panic ends the process, so each file is checked before: without a usable
+  `segoeui.ttf` it is egui's fonts alone, and a line in `log.txt`. Characters none of them has come from Windows' other
+  fonts (eframe's `system_fonts`). Nothing is shipped.
+- **Widgets**, for the Toolbox and for every program's own window. Each tells a screen reader its name, what it is and
+  whether it is on:
+
+  | `kit::ui::…` | What |
+  |---|---|
+  | `toggle` | a switch with its label; a click on the label counts too |
+  | `button` with a `Rank` | `Plain` grey, `Primary` blue (the main thing to do here, at most one per tab), `Danger` red (takes something away), `Link` text only |
+  | `status_line` with a `Shape` and a `Tone` | a status: a shape and the words for it |
+  | `notice` | a coloured box – red, yellow, blue – with a text and what can be done about it |
+  | `more_menu` | the ⋯ button for what is needed less often |
+  | `ask` with a `Question` | a question over the window. Its button names what it does ("Delete", not "Yes"). Cancel has the focus, Esc and a click outside mean no; nothing behind it can be clicked or reached with Tab |
+  | `tab_bar` | tabs as text, the chosen one underlined in the accent |
+  | `segmented` | choices in one frame, the chosen one filled; an optional small number after each |
+  | `program_icon_tile` | the icon in a program's exe, else a tile with the first letter of its name in a colour that belongs to its id |
+  | `heading`, `hint`, `caption` | a page's title; the small line that explains; a column heading in small spaced capitals |
+  | `section`, `bar_button` | from the editor: a blue heading that folds shut with a click; the buttons of the bar at the top |
+
+  `notice`, `more_menu` and `program_icon_tile` are built and tested, but no window shows them yet: they are for the
+  frame around a program's page, the next part of the rebuild.
+- **A status is a shape and a word**, never a colour alone. The shapes are painted, not letters: a screen reader reads
+  the word only. A page's `status` lines, a list's entries and the own settings window use them; the Toolbox's list of
+  programs and its frame still write `●`, `○` and `⚠` until they are rebuilt.
+
+  | Shape | On a page |
+  |---|---|
+  | ● `Dot` | `ok`: green; grey if nothing is known |
+  | ○ `Ring` | an entry of a list with groups that the program calls `unknown`: not active |
+  | ◆ `Diamond` | `warn` |
+  | ▲ `Triangle` | `bad` |
+  | ■ `Square` | an update; not drawn anywhere yet |
+
+- **Use by keyboard**: `focus_frame` draws a frame in the accent, 2 points thick and 2 outside the widget, around whatever
+  Tab or an arrow key has reached; it goes with the next click. `page_scroll`, the scroll area around a page, scrolls to
+  a widget reached that way. Both windows use both, and a list's rows and picture options answer to Enter and Space.
+- **Drawing a page** (4.4, 15.2). A text right after a switch, a slider, a choice or a text field stands small and close
+  under it. Typed text is never lost: a field sends its `set` when it is left, and also when it disappears – another tab,
+  a folded section, another program, the window closes (`PageView::leave`).
+- **Toasts** disappear by themselves: after 4 seconds, up to 12 for a long text, an error after 8 at the earliest. Only an
+  error is red.
+- **A window remembers its place** (2026-12-22): the Toolbox's and a program's own settings window (the Hardware Monitor's
+  detail window keeps its own code). When it closes, the window's process writes size, position and "maximised" in
+  pixels to `data\window.json` – never to `settings.json`, which belongs to the background process. Closed while
+  minimised, it leaves the file as it is. The place counts if its middle is still on a screen and the size fits there,
+  else the window opens at the bottom right of the screen the mouse is on, over the tray. Sizes and places use the scale
+  of the screen the window stands on; on a screen with another scale than the main one eframe cannot be told every
+  place, so the window is moved there before it is shown (`viewport_remembered`, `WindowPlace::settle`).
 - **Layout** of the Toolbox window is what the editor already does: a bar at the top like its module bar
-  (category tabs, on the right "Settings"), `SidePanel` (programs of the tab), `CentralPanel` (the page), and a
+  (category tabs, on the right "Settings"), a panel on the left (programs of the tab), the page in the middle, and a
   status line at the bottom (left: link target on hover, toasts; right: how many programs run, size, version).
 - Built in: scrolling by redrawing (nothing to smear), zoom (`Ctrl` + wheel), DPI scaling, tooltips.
-- **Symbols**: egui 0.37's own fonts lack `●`, `✓` and `▸` (its emoji fonts are an extra feature and still lack
-  them). eframe's `system_fonts` takes missing characters from the Windows fonts (Segoe UI Symbol) – everything
-  used is there, nothing to ship. A kit test checks the list (section 13).
+- **Symbols** written as letters: egui 0.37's own fonts lack `●`, `✓` and `▸`; Segoe UI Symbol has all that are used, and
+  without it eframe's `system_fonts` finds them in Windows. Two kit tests check the list (section 13).
 
 ---
 
@@ -1101,13 +1195,36 @@ parts that matter are data:
 - **Settings**: load a file with missing, unknown and invalid fields; check what comes out.
 - **Texts**: every id used in the code exists in `i18n.json` in every language (one test in the kit, run for
   every program).
-- **Symbols**: every symbol the pages use (`●○⚠⚒⚙✓▸°·…`) is found in egui's fonts or the Windows fonts – an egui
-  context without a window, with the system font provider, asked per character.
+- **Symbols**: every symbol the pages use (`●○⚠⚒⚙✓▸°·…`) is found – an egui context without a window, asked per
+  character: once in our two fonts (section 7), once in egui's fonts with the system font provider.
+- **Formats** (2026-12-22): programs and Toolboxes of 1.0.x are in use, so their readers are part of the tests. The types
+  of v1.0.0 and v1.0.1 are frozen as test code (`kit\tests\old\`, for the Toolbox's own files in `toolbox\src\compat.rs`)
+  – not a dependency on the old kit, which `[patch]` on this PC would turn into today's. `kit\tests\formats.rs` checks:
+  - **Golden files** (`kit\tests\golden\`, `toolbox\tests\golden\`), recorded once from v1.0.1: today's code writes them
+    byte for byte and reads the same values; v1.0.1 does too; v1.0.0 finds everything it knows. There is no switch that
+    writes them again, on purpose: when such a test fails, the format broke, and the code is repaired, not the file.
+  - What came later (tabs, looks and questions of buttons, `confirmed`, errors in toasts, `window`): both old readers read
+    it and find what they know. It is not in golden files, because v1.0.1 could not write it.
+  - A new variant of a block, state or command does not compile there until it is named, and then needs a golden file of
+    its own.
+  - The `programs.json` in this repo can be read by both old versions, entry for entry.
+- **Contrast** (`everything_can_be_read` in `kit\src\ui\theme.rs`): the ratio of every text colour on every ground, as the
+  functions and egui's style hand them out, in both themes (section 7). A new colour or ground is added to its lists.
+- **Widgets**: the kit draws them without a window and looks at what came out – painted shapes, texts with their colours,
+  and what a screen reader gets: name, role, chosen or not (`testing::Screen` in `kit\src\ui\widgets.rs`). Clicks and
+  keys are events of egui's input, time as well.
+- **A window's place** is arithmetic over a list of screens, tested for 100 %, 150 % and two screens with different
+  scales. Whether Windows does the same on two real screens stays a hand test.
 - **A sandbox for everything that starts a process**: the internal environment variable `TOOLBOX_SANDBOX` gives
   every name Windows knows (pipes, jobs) a suffix, shows no tray icon and no message box, and puts a window off
   the screen; `TOOLBOX_DATA_DIR_<ID>` gives one program another data folder. So a test never meets the Toolbox or
   the programs that are really in use. A test that waits for an answer has a time limit – a wrong expectation
   must fail, not hang.
+- **The trap of the second start** (2026-12-22): since a double-click opens the settings (4.4), a test that starts a
+  program a second time would open a real window – with no Toolbox in the sandbox the program starts its own
+  `--page-window`. Such a test first binds a pretend Toolbox (`ipc::Server::bind(ipc::TOOLBOX)`, `PretendToolbox` in
+  `demo\tests\chain.rs`) and waits for its `show`; `started` arrives there as well, on a connection of its own, before
+  or after.
 - **Off-screen when a window is needed** (measurements, a screenshot): in the sandbox, or with the internal
   environment variable `TOOLBOX_OFFSCREEN`, the window lies at −20000/−20000, without taskbar entry and never
   activated; `PrintWindow` captures it. Scaling is not trustworthy there (no monitor) – a drawing check at real
@@ -1117,10 +1234,11 @@ parts that matter are data:
   program, the gear, the empty library, dark and light – is drawn that way in one test; it catches a crash in
   drawing code and checks what the window chooses by itself (page, tab). Whether it *looks* right stays a hand
   test. (Mouse messages posted to an off-screen window do not arrive as clicks – M1 tried.)
-- **Pictures and clicks** (`egui_kittest`, 2026-12-22): the Toolbox's window is drawn into pictures – program pages,
-  gear, empty list, dark and light – and compared with those in `toolbox\tests\snapshots\`; clicks go through the
-  names a screen reader sees. After a wanted change `UPDATE_SNAPSHOTS=1` writes the pictures anew, and the changed
-  ones are looked at before they are committed. They hold for this PC's Windows fonts.
+- **Pictures and clicks** (`egui_kittest`, 2026-12-22): the Toolbox's window is drawn into pictures – program pages, a
+  page with every block, one with tabs, an open question, gear, empty list, dark and light – and compared with those
+  in `toolbox\tests\snapshots\`; clicks go through the names a screen reader sees. After a wanted change
+  `UPDATE_SNAPSHOTS=1` writes the pictures anew, and the changed ones are looked at before they are committed. They
+  hold for this PC's Windows fonts.
 - **The preview** (`build.ps1 -Next`): a second Toolbox in `dist-next\`, called "Windows Toolbox (next)", that runs next
   to the one in daily use – its pipe (`toolbox_next`), autostart entry, shortcut and settings are its own. It follows
   the same programs and never starts one a second time. Clean up and Uninstall all are refused there. Both tell a
@@ -1193,7 +1311,7 @@ What that means for tabs, looks and questions (15.2), errors (15.1) and `window`
 | | Toolbox 1.0.1 | newer Toolbox |
 |---|---|---|
 | **program of 1.0.x** | as before | as before: sections, plain buttons, the program's own questions; no `window` in its manifest |
-| **newer program** | tabs are sections one below the other, all buttons plain, a button with a question is pressed twice, an error looks like any toast, `window` has no effect | reads all of it |
+| **newer program** | tabs are sections one below the other, all buttons plain, a button with a question is pressed twice, an error looks like any toast, `window` has no effect | tabs, looks, questions and errors as they are meant; `window` is read, nothing uses it yet |
 
 ### 15.1 Pipe messages
 
@@ -1212,12 +1330,13 @@ program, `\\.\pipe\windows-toolbox.toolbox` for the agent. Both sides use `min(o
 The first message on a connection must be `hello`; a program closes a connection that starts with anything else.
 A later `hello` replaces language, look and `want` of that connection.
 
-**`kit.update`** is an action the kit carries out itself (2026-12-22): the background process looks for a newer version
-of its program, as "Check for updates" in the program's own tray menu does – it asks before it installs, and says what
-came of it in a message box. The program never hears of it, and it needs no `confirm`. A background process with an
-older kit does not know it and passes it on to the program, which ignores an action it does not know. So it is only
-offered where it is certain that the background process has this kit or a newer one. Only the pipe knows this action: in
-the `menu` or as the `click` of a live display, the program's own tray icons would hand it to the program.
+**`kit.update`** is an action the kit carries out itself (2026-12-22): the background process looks for a newer
+version of its program, as "Check for updates" in the program's own tray menu does – it asks before it installs, and
+says what came of it in a message box. The program never hears of it, and it needs no `confirm`. A background process
+with an older kit does not know it and passes it on to the program, which ignores an action it does not know. So it
+may only be offered where it is certain that the background process has this kit or a newer one; so far no window
+offers it. Only the pipe knows this action: in the `menu` or as the `click` of a live display, the program's own tray
+icons would hand it to the program.
 
 **From a program**:
 
@@ -1226,23 +1345,24 @@ the `menu` or as the `click` of a live display, the program's own tray icons wou
 | `hello` | `protocol`, `id`, `version` (string), `pid` (number), `own_icons` (bool, missing = false: the program draws its tray icons itself, so the Toolbox draws none of its live displays – section 6; added 2026-12-09) | first, as the answer to the caller's `hello` |
 | `status` | `running` (bool: workers on), `state` (`"ok"`, `"warn"`, `"bad"`), `text` (string, may be empty) | after `hello` if wanted, then on every change |
 | `page` | `blocks` (list, 15.2) | after `hello` if wanted, then on every change |
-| `tray` | `line` (string), `menu` (list of `{"label","action"}`), `live` (list of `{"text","state"}`, at most 3, text at most 3 characters) | after `hello` if wanted, then on every change |
+| `tray` | `line` (string), `menu` (list of `{"label","action"}`), `live` (list of `{"text","state"}`, optionally `"stripe"`, `"logo"`, `"click"`; at most 3, text at most 3 characters; see below) | after `hello` if wanted, then on every change |
 | `toast` | `text`, `error` (bool, missing = false; added 2026-12-22) | once, only to the connection whose command caused it: a refused `set` (`error` is true, and only then), the result of an `action`, "Press again to confirm." (15.2) |
 | `bye` | – | to every connection, right before the program ends on purpose |
 
 **Live displays** (`live` in `tray`): each entry becomes one tray icon of the program itself (uids 2, 3, 4 – section
-6; of the Toolbox only for a program of an older kit), shown only while the program's switch for it is on. The icon is the text drawn large in the colour of its
-`state` (`ok` green, `warn` yellow, `bad` red) on a transparent ground – the CPU/GPU icons of the Hardware
-Monitor, e.g. `[{"text":"52","state":"ok"},{"text":"81","state":"warn"}]`. With `"logo":true` the program's icon
-stands small (7/10) in the top left corner and one character large beside it, with a pixel of gap where they meet –
-Multiclaude: the Claude logo with the active account's number (2026-12-20); the exe's icon should hold that
-size (14 px for 20). `"click":"<action>"` runs that action on a left click instead of `show`. Both only in the
-program's own icons. The limits come from the size of a tray
-icon (16×16 pixels at 100 % Windows scaling, 32×32 at 200 %): two digits are well readable, a third one (`100`)
+6; of the Toolbox only for a program of an older kit), shown only while the program's switch for it is on. The icon is
+the text drawn large in the colour of its `state` (`ok` green, `warn` yellow, `bad` red) on a transparent ground – the
+CPU/GPU icons of the Hardware Monitor, e.g. `[{"text":"52","state":"ok"},{"text":"81","state":"warn"}]`. `"stripe"` (a
+number, `0xRRGGBB`) puts a coloured stripe under it, which tells two displays apart (2026-11-24). With `"logo":true`
+the program's icon stands small (17/20) in the top left corner and one character (7/10 of the height) in the bottom
+right one, with a gap of a pixel or two where it covers the logo – Multiclaude: the Claude logo with the active
+account's number (2026-12-20); the exe's icon should hold that size (17 px for 20). `"click":"<action>"` runs that
+action on a left click instead of `show`. Both only in the program's own icons. The limits come from the size of a
+tray icon (16×16 pixels at 100 % Windows scaling, 32×32 at 200 %): two digits are well readable, a third one (`100`)
 only just; more characters are cut off. The icon is drawn in exactly that size, in Bahnschrift SemiBold, the digits
 about 4/5 of its height, the stripe 2 pixels (2026-11-27, the user's choice from five variants: drawn at 32 px and
-shrunk by Windows, bold Segoe UI filled the whole icon and went soft). At most three icons per program, so one program cannot fill the taskbar;
-what the icons show and where the colour changes is decided by the program.
+shrunk by Windows, bold Segoe UI filled the whole icon and went soft). At most three icons per program, so one program
+cannot fill the taskbar; what the icons show and where the colour changes is decided by the program.
 
 A refused `set` is answered with a `toast` and the unchanged `page`, so a control that already moved snaps back.
 A slider's `set` carries a float; an integer field accepts it when it is whole.
@@ -1276,14 +1396,14 @@ refused like an unknown key.
 | `type` | Fields | Drawn as |
 |---|---|---|
 | `section` | `title`, `blocks` (list), `open` (bool, missing = true), `tab` (string, missing = none; see below) | blue heading that folds shut with a click, then its blocks, indented |
-| `text` | `text` | a paragraph |
-| `status` | `text`, `state` (`ok`/`warn`/`bad`) | a line with a coloured `●` |
-| `switch` | `label`, `key`, `value` (bool) | a checkbox; sends `set` with true/false |
+| `text` | `text` | a grey paragraph; right after a control small and close under it |
+| `status` | `text`, `state` (`ok`/`warn`/`bad`) | a line with the shape and colour of its state (section 7) |
+| `switch` | `label`, `key`, `value` (bool) | a switch; sends `set` with true/false |
 | `slider` | `label`, `key`, `value`, `min`, `max`, `step` (numbers), `unit` (string) | a slider with its value; the slider rule of 4.3. JSON knows no NaN and no infinity, and a `null` in their place would make the block unreadable: `Builder::slider` turns such a value or `max` into `min`, such a `min` or `step` into 0 |
-| `choice` | `label`, `key`, `value`, `options` (list of `{"value","label"}`, optionally `"state"`: `warn`/`bad`, `"picture"` and `"text"`) | one button per option, the current one selected; an option with a `state` gets a thin frame in that colour (added 2026-11-17 – an older Toolbox shows a plain button). When the options have a `picture` (`{"frame":[w,h],"rect":[x,y,w,h]}`: a part of a whole, in the same units), they are picture buttons of one width – the picture with its part filled in, the label, `text` in grey under it (Screen Zones: the zones, 2026-11-27) |
-| `entry` | `label`, `key`, `value` (string), `secret` (bool, default false) | a one-line text field, dots if `secret`; sends `set` once when the field is left (click elsewhere, Tab, Enter) and only if the text changed – not per keystroke. While typing, pushed pages do not overwrite the field. |
-| `buttons` | `buttons` (list of `{"label","action"}`, optionally `"look"` and `"confirm"`; see below) | a row of buttons; each sends `action` |
-| `list` | `key` (string, tells lists apart), `items`, `groups` (list of `{"id","label","open"}`, in their order), `sorts` (list of `{"id","label"}`), `add` (`{"label","blocks"}`, optional), `empty` (text while there is no item). An item: `id` (stable), `title`, `subtitle`, `state` (`ok`/`warn`/`bad`/`unknown`) and `text` (the dot and what it means), `group`, `tags` (list of short texts), `button` (`{"label","action"}`, optional), `order` (`{"sort id": number}`, smaller first, missing last), `picture` (as in `choice`, optional: a small picture before the tags), `note` (a short grey text at the right end of the row), `rename` (`{"key","hint"}`, optional: the title is that setting – with Detail the title itself is the text field, without Detail a button "Rename" in the open entry shows the field with `hint` over it), `blocks` | many entries; two switches the user combines: Groups (a folding heading per group, else one list with chips per group) and Detail (the chosen entry beside the list, under it when narrow; else it opens under its row, one at a time); filter field (Ctrl+F), sort menu ("Active first" by the order of `groups`, the program's `sorts`, A–Z) – all worked out in the renderer, nothing is sent; rows do not reorder while the mouse is over them; an entry that is new or changed its group is marked for a moment (added 2026-11-18, section 11) |
+| `choice` | `label`, `key`, `value`, `options` (list of `{"value","label"}`, optionally `"state"`: `warn`/`bad`, `"picture"` and `"text"`) | the options side by side in one frame, the current one filled – or, if they do not fit on one line or one of them has a `state`, a button for each, wrapping; an option with a `state` gets a thin frame in that colour (added 2026-11-17 – an older Toolbox shows a plain button). When the options have a `picture` (`{"frame":[w,h],"rect":[x,y,w,h]}`: a part of a whole, in the same units), they are picture buttons of one width – the picture with its part filled in, the label, `text` in grey under it (Screen Zones: the zones, 2026-11-27) |
+| `entry` | `label`, `key`, `value` (string), `secret` (bool, default false) | a one-line text field, dots if `secret`; sends `set` once when the field is left (click elsewhere, Tab, Enter – or it disappears: another tab, another program, the window closes) and only if the text changed – not per keystroke. While typing, pushed pages do not overwrite the field. |
+| `buttons` | `buttons` (list of `{"label","action"}`, optionally `"look"` and `"confirm"`; see below) | a row of buttons, coloured by their `look`; each sends `action`, one with a `confirm` after its question |
+| `list` | `key` (string, tells lists apart), `items`, `groups` (list of `{"id","label","open"}`, in their order), `sorts` (list of `{"id","label"}`), `add` (`{"label","blocks"}`, optional), `empty` (text while there is no item). An item: `id` (stable), `title`, `subtitle`, `state` (`ok`/`warn`/`bad`/`unknown`) and `text` (the shape in front of the entry and what it means), `group`, `tags` (list of short texts), `button` (`{"label","action"}`, optional), `order` (`{"sort id": number}`, smaller first, missing last), `picture` (as in `choice`, optional: a small picture before the tags), `note` (a short grey text at the right end of the row), `rename` (`{"key","hint"}`, optional: the title is that setting – with Detail the title itself is the text field, without Detail a button "Rename" in the open entry shows the field with `hint` over it), `blocks` | many entries; two switches the user combines: Groups (a folding heading per group, else one list with chips per group) and Detail (the chosen entry beside the list, under it when narrow; else it opens under its row, one at a time); filter field (Ctrl+F), sort menu ("Active first" by the order of `groups`, the program's `sorts`, A–Z) – all worked out in the renderer, nothing is sent; rows do not reorder while the mouse is over them; an entry that is new or changed its group is marked for a moment (added 2026-11-18, section 11) |
 | `tiles` | `tiles` (list of `{"caption","value","text","hint"}`) | figures side by side, each in a tile – a small caption, a big value, a grey line, `hint` while the mouse is over it; as many in a row as fit, the rows as even as possible (added 2026-11-27, the Hardware Monitor's tiles for every page) |
 | `screen` | `caption`, `size` (`[w,h]` pixels), `taskbar` (its height at the bottom, 0 = none), `areas` (list of `{"rect":[x,y,w,h],"label","text","look","item"}`, `look`: `plain` / `active` / `chosen`), `list` (the `key` of a list on the page), `hint` | a screen to scale; `plain` areas quiet with their label in the corner, then the taskbar, `active` ones framed in the accent colour with label and text in the middle, `chosen` ones dashed with their label in a box. An area with an `item` is drawn only while that entry of `list` is under the mouse, chosen (Detail) or open – so the picture follows the list without a round trip. It only shows; nothing on it is clicked (added 2026-11-27, Screen Zones) |
 
@@ -1324,7 +1444,8 @@ button in the row of a list's entry (`button`) has neither.
 {"label":"Delete","action":"delete","look":"danger","confirm":"Delete all measured values?"}
 ```
 
-A Toolbox that has asked sends the `action` with `"confirmed":true`. One that does not know the question – 1.0.1 – must
+Whoever draws the page – the Toolbox, the program's own settings window – asks (`ui::ask`) and after a yes sends the
+`action` with `"confirmed":true`; after a no it sends nothing. A Toolbox that does not know the question – 1.0.1 – must
 not run it at a single click either, so the program's kit sees to it (`kit\src\app\serve.rs`), when the command arrives:
 
 - If the connection wants `page`, the page **as it is now** has a button with this action and a question – in a section,
@@ -1336,11 +1457,6 @@ not run it at a single click either, so the program's kit sees to it (`kit\src\a
   own tray icons.
 
 A program that already asks by itself in `action` (a message box) sends no `confirm` before it drops its own question.
-
-*State of 2026-12-22: the formats and the rule above are built. The page renderer still draws tabs as sections and every
-button plain, and it sends every `action` without `confirmed` – so in this Toolbox, too, a button with a question is
-pressed twice, and a toast with `error` looks like any other. The next step of the rebuild draws them; then this
-paragraph goes.*
 
 ### 15.3 `program.json`
 
@@ -1357,7 +1473,7 @@ paragraph goes.*
 | `button` | text | all | label of the start button (default "Start"; Rayman and Last Bastion: "Play") |
 | `protocol` | number | kit program | newest protocol it speaks |
 | `background` | bool | kit program | has a background role (tray, "quit all") |
-| `window` | bool, missing = false | kit program | `show` opens or brings forward a window of the program's own while it runs (the Hardware Monitor's details, a game) – not the kit's settings window. Left out when false (added 2026-12-22) |
+| `window` | bool, missing = false | kit program | `show` opens or brings forward a window of the program's own while it runs (the Hardware Monitor's details, a game) – not the kit's settings window, and not the kit's feature `window`. Left out when false (added 2026-12-22; nothing uses it yet) |
 | `repository` | `"owner/name"` | all, optional | updates (section 9) |
 | `update_key` | base64, 32 bytes | all with `repository` | Ed25519 public key (15.6) |
 
@@ -1458,27 +1574,27 @@ Entries whose id is no `[a-z0-9_]+` and the Toolbox itself are left out, too.
 
 ### 15.7 Kit modules – public functions
 
-Every module below exists in `kit\src\` in this form, except those marked *still to come* – they are fixed when
-they are built and written back here.
+Every module below exists in `kit\src\` in this form.
 
 | Module | Public functions |
 |---|---|
 | `lib` | `PROTOCOL` · `UPDATE_KEY` (15.6) · `Meta { id, version, dist, manifest }` · `meta!()` – the program's facts from its `Cargo.toml`, through its build script |
-| `app` | `trait Program { type Settings; const META; fn page(&self, &mut page::Builder, &Settings); fn status(&self, running: bool) -> Status; fn tray(&self) -> Tray; fn applied(&mut self, &Settings); fn action(&mut self, &str, &mut Settings) -> Option<String> – may change settings, which are then applied and saved like after a `set`; fn arranged(&mut self, order: &[usize], &mut Settings) – the live displays were dragged, `order` left to right, may change settings the same way; fn show(&mut self); fn shutdown(&mut self) }` · `run(program, worker)` – role, single instance, pipe, settings, delayed saving, the program's **own tray icons** while its workers run, with and without a Toolbox (section 6: the line, its live displays, its menu, Settings – starting the Toolbox if needed –, Start with Windows, Check for updates, Quit), `autostart::repair` and `update::clean_up` at start, `AFTER` (`--after <pid>`: wait for the old version first) · `Runtime::{changed, running, wait_running, with, update, look}` · `Runtime::page_shown()` – is the page shown somewhere; if not, say a result with `tell` · `Runtime::stop()` – the worker ends its work itself (a game whose window was closed): workers off, and the program ends once nobody looks at its page · `Runtime::sleep(time)` – a worker's pause that a `set`, an action, Start or Stop end at once · `open_in_toolbox(id)` · `init(&meta)` – first thing in every exe: application id, data folder, panic → log, and the two classic mistakes (`wrong_place(folder, data)`: zip preview, no write access – a message and exit) · `data_dir()` · `program_dir()` · `log(msg)` · `message_box(title, text, error)` · `tell(title, text, error)` – the same on a thread of its own · `confirm(title, text) -> bool` (Yes/No) · `Look { language, theme, zoom }` · `WORKERS_OFF` · `data_dir_variable(id)` for tests |
+| `app` | `trait Program { type Settings; const META; fn page(&self, &mut page::Builder, &Settings); fn status(&self, running: bool) -> Status; fn tray(&self) -> Tray; fn applied(&mut self, &Settings); fn action(&mut self, &str, &mut Settings) -> Option<String> – may change settings, which are then applied and saved like after a `set`; fn arranged(&mut self, order: &[usize], &mut Settings) – the live displays were dragged, `order` left to right, may change settings the same way; fn show(&mut self) – a second start, a click on a live display; without one of its own the settings: `open_in_toolbox`, else the own window (4.4); called with the runtime locked, so it must neither use the `Runtime` nor wait for the user; fn shutdown(&mut self) }` · `run(program, worker)` – role, single instance, pipe, settings, delayed saving, the program's **own tray icons** while its workers run, with and without a Toolbox (section 6: the line, its live displays, its menu, Settings – starting the Toolbox if needed –, Start with Windows, Check for updates, Quit), `autostart::repair` and `update::clean_up` at start, `AFTER` (`--after <pid>`: wait for the old version first) · `Runtime::{changed, running, wait_running, with, update, look}` · `Runtime::page_shown()` – is the page shown somewhere; if not, say a result with `tell` · `Runtime::stop()` – the worker ends its work itself (a game whose window was closed): workers off, and the program ends once nobody looks at its page · `Runtime::sleep(time)` – a worker's pause that a `set`, an action, Start or Stop end at once · `Runtime::nudge()` ends it from another thread · `Runtime::news() -> News`, `News::wait(time)` – the same news for a thread that is not the worker · `open_in_toolbox(id) -> bool` – whether a Toolbox was told, not whether it knows the program · `init(&meta)` – first thing in every exe: application id, data folder, panic → log, and the two classic mistakes (`wrong_place(folder, data)`: zip preview, no write access – a message and exit) · `data_dir()` · `program_dir()` · `log(msg)` · `message_box(title, text, error)` · `tell(title, text, error)` – the same on a thread of its own · `confirm(title, text) -> bool` (Yes/No) · `Look { language, theme, zoom }` · `WORKERS_OFF`, `PAGE_WINDOW` · `data_dir_variable(id)` for tests |
 | `file` | `read(path)` – tries a locked file again for up to 2 s · `write(path, bytes)` – written aside, on the disk, then renamed · `put_aside(path, why)` – an unreadable file becomes `<name>.broken-<time>.json` |
 | `settings` | `Settings::<T>::load(path)` – missing fields default, invalid ones fall back one by one, unknown ones kept; a file that cannot be read gives the defaults and is put aside by the next `.save()`, never overwritten · `.value` · `.existed` · `.save()` (`file::write`) · `extra(key)` / `set_extra(key, value)` – a value next to the struct's fields |
 | `page` | `Page { blocks }` · `Block` (15.2) · `ActionButton`, `ButtonLook` – the buttons of the block `buttons`, `Button` – that of an entry's row · `Builder::{section, section_closed, tab, text, status, switch, slider, choice, choice_marked, choice_pictures, entry, secret, buttons, tiles, screen, list, finish}` · `ListBuilder::{group, sort, empty, add, item, item_renamed}` · `ButtonRow::{button, primary, danger, link, ask}` – `danger` and `ask` with a question · `apply_set(&settings, key, value) -> Result<T, String>` · `lookup(&value, key)` – a key may be a path (`games.0.zone`, 15.2) · `check_keys::<Settings>(page)` for the test, `check_keys_with(&settings, page)` for a page whose keys point into a list |
 | `proto` | `Command`, `State`, `Status`, `Health`, `Tray`, `MenuEntry`, `Live`, `ToolboxHello`, `Want`, `AgentCommand`, `PROTOCOL`, `KIT_UPDATE` (`kit.update`, 15.1) – the messages of 15.1 as serde types |
 | `ipc` | `pipe_name(id)` · `Server::bind(id)` (`AlreadyExists` = runs already) · `Server::accept()` · `connect(id)` · `connect_wait(id, timeout)` · `exists(id)` · `Conn::{send, send_line, read, read_line, close}` · `TOOLBOX` · `sandbox()` |
-| `ui` | `theme(ctx, theme, zoom)` · `theme_with(ctx, theme, zoom, Density)` · `tab_bar(ui, labels, chosen)` · `segmented(ui, salt, choices, chosen)` · `caption(ui, text)` / `caption_galley` – the compact look (7) · `THEMES` · `PageView::show(ui, &Page) -> Vec<Command>` · `Toast::{show, ui}` · `link_target(&response, target)` / `hovered_target(ctx)` – the bottom bar · `viewport(title)` – how every window starts out · `viewport_in_corner(title, size)` / `bottom_right(size)` – at the bottom right of the screen the mouse is on · `system_scale()` · `work_area(x, y)` · `use_program_icon()` · `no_window(title, error)` – the message when OpenGL is missing · `heading(ui, text)` · `section(ui, title, salt, add)` · `hint(ui, text)` · `bar_button(ui, text, chosen)` – the editor's building blocks · `ACCENT`, `GOOD`, `WARN`, `BAD`, `accent()`, `good()`, `warn()`, `bad()`, `muted()`, `health_color()` |
-| `tray` | `create(handler) -> Waker` · `run_loop()` · `Tray::{set_icon(uid, Icon, tip), remove_icon, quit}` – setting what an icon shows already costs nothing · `Tray::left(uid)` – where an icon stands in the taskbar (`None` in the overflow) · `Icon::{Program, Text(text, color, stripe), Logo(text, color)}` · `program_icon(size)` · `text_icon(text, color, stripe)` · `logo_icon(text, color)` – the program's icon small with one character beside it · `health_color(Health)` – the colour of a live display · `Event::{LeftClick(uid), Menu, Chosen, Wake, EndSession}` (Windows ends the session – save now), `Item` · `forget(uid)` – removes an icon at once from any thread, for a process about to end (otherwise it stays until the mouse passes over it) |
-| `process` | `Job::{create, open, spawn, active_processes, terminate}` · `job_name(id)` · `spawn(exe, args)` – without a console window · `open(target)` – a file, a folder, an address · `copy_text(text)` – the clipboard, for a page's "Copy" button · `wait_exit(pid, timeout)` · `running(exe) -> pids` · `quote(arg)` · `run_task(name)` – a scheduled task, through `schtasks /run` (M4) · `efficiency_mode(on)` – Windows 11's efficiency mode and idle priority for this process (M4) |
+| `ui` | **Look**: `theme(ctx, theme, zoom)` · `theme_with(ctx, theme, zoom, Density)` · `THEMES` · `ACCENT`, `GOOD`, `WARN`, `BAD`, for a light ground `ACCENT_ON_LIGHT`, `GOOD_ON_LIGHT`, `WARN_ON_LIGHT`, `BAD_ON_LIGHT` · `accent(ui)`, `good`, `warn`, `bad`, `muted`, `health_color(ui, Health)` · the grounds `card_fill(ui)`, `side_fill`, `chosen_fill`, `notice_bad_fill`, `notice_info_fill`, `notice_warn_fill`, `primary_fill`, `primary_hover_fill`, `danger_fill`, `danger_hover_fill`, `danger_border`, `switch_off_fill`, `switch_on_fill` · **Widgets** (section 7): `toggle(ui, &mut on, label)` · `button(ui, label, Rank)` · `status_line(ui, Shape, Tone, text)` · `notice(ui, Tone, text, add)` · `more_menu(ui, add)` · `ask(ctx, &Question) -> Option<bool>` – call it in every frame until it answers · `tab_bar(ui, labels, chosen)` · `segmented(ui, salt, choices, chosen)` · `section(ui, title, salt, add)` / `section_folded(…, open, add)` · `bar_button(ui, text, chosen)` · `heading(ui, text)`, `hint(ui, text)`, `caption(ui, text)` / `caption_galley` · `program_icon_tile(ui, id, name, exe, stamp, side)` – reads the icon on a thread of its own; `load_icons_directly(ctx)` for tests · **Keyboard**: `focus_frame(ctx)` · `page_scroll(ui, add)` · **Page**: `PageView::show(ui, &Page) -> Vec<Command>` – inside `push_id(<the program's id>)` · `PageView::leave() -> Vec<Command>` – before another page is shown or the window closes: what was typed and not sent yet · **Messages**: `Toast::{show, ui}` · `link_target(&response, target)` / `hovered_target(ctx)` – the bottom bar · **Window**: `viewport(title)` – how every window starts out · `viewport_remembered(title, size, file) -> (ViewportBuilder, WindowPlace)` – where it was closed, else in the corner · `WindowPlace::settle(ctx)` once it exists, `::note(ctx)` in every `App::logic`, `::write()` in `App::on_exit` · `viewport_in_corner(title, size)` / `bottom_right(size)` – at the bottom right of the screen the mouse is on · `system_scale()` · `work_area(x, y)` · `use_program_icon()` · `no_window(title, error)` – the message when OpenGL is missing |
+| `icon` | `exe_icon(path, px) -> Option<Vec<u8>>` – the icon in an exe as `px`×`px` RGBA, `None` if it has none; the exe is only mapped as data, a damaged file does no harm. Reads the file, so not for the thread that draws |
+| `tray` | `create(handler) -> Waker` · `run_loop()` · `Tray::{set_icon(uid, Icon, tip), remove_icon, quit}` – setting what an icon shows already costs nothing · `Tray::left(uid)` – where an icon stands in the taskbar (`None` in the overflow) · `Icon::{Program, Text(text, color, stripe), Logo(text, color)}` · `program_icon(size)` · `text_icon(text, color, stripe)` · `logo_icon(text, color)` – the program's icon small with one character beside it · `health_color(Health)` – the colour of a live display (not that of `ui`) · `Event::{LeftClick(uid), Menu, Chosen, Wake, EndSession}` (Windows ends the session – save now), `Item` · `forget(uid)` – removes an icon at once from any thread, for a process about to end (otherwise it stays until the mouse passes over it) |
+| `process` | `Job::{create, open, spawn, active_processes, terminate}` · `job_name(id)` · `spawn(exe, args)` – without a console window · `open(target)` – a file, a folder, an address · `copy_text(text)` – the clipboard, for a page's "Copy" button · `wait_exit(pid, timeout)` · `running(exe) -> pids` · `runs_from(pid, exe) -> Option<bool>` – does it run from this file, or from one that was renamed aside (section 5) · `quote(arg)` · `run_task(name)` – a scheduled task, through `schtasks /run` (M4) · `efficiency_mode(on)` – Windows 11's efficiency mode and idle priority for this process (M4) |
 | `i18n` | `t!("id")`, `t!("id", name = value)` · `texts!()` – loads the program's `assets\i18n.json` · `LANGUAGES` · `set_language(lang)` · `language()` · `system_language()` · `check_ids(crate_dir)` for the test |
-| `manifest` | `Manifest::read(folder)` (`dist\program.json`, else `program.json`) · `Manifest::find(folder)` – the folder or one level below it · `Manifest::kind() -> Script/Kit/Exe` (a manifest without `run` and `exe` is refused) · `Text::{get(lang), key()}` · `ScriptOption` |
+| `manifest` | `Manifest::parse(json)` · `Manifest::read(folder)` (`dist\program.json`, else `program.json`) · `Manifest::find(folder)` – the folder or one level below it · `Manifest::kind() -> Script/Kit/Exe` (a manifest without `run` and `exe` is refused) · `Text::{get(lang), key()}` · `ScriptOption` |
 | `build` | `build::manifest()` for `build.rs` (15.4): `program.json`, the facts for `meta!()`, and the resource with icon, name and version – written by hand as a `.res` file, so no resource compiler has to be installed |
 | `autostart` | `read(id) -> Entry { state, target }` · `state(id) -> Off/On/DisabledByWindows` – also reads Windows' "switched off" note · `set(id, Some(exe) / None)` – `Some` switches a disabled entry back on · `repair(id, exe)` – re-points an entry whose exe no longer exists (moved folder), leaves one whose exe exists alone · `all()` – the ids of every `WindowsToolbox.<id>` entry (Clean up) · `ARGUMENT` (`--autostart`: started by Windows, no window) · direct registry calls in HKCU, no PowerShell |
 | `http` | `get(url, headers, limit)` · `post_form(url, fields, limit)` · `Response::{status, body, ok(), text()}` · `encode(s)` – through WinHTTP (part of Windows: no crate, the PC's proxy and certificates); `https://` only, fixed user agent `windows-toolbox`, nothing about the user or the PC sent along |
-| `window` | (feature `window`) `run(id, name, &Look)` – the program's settings page in a window of its own, a second process started with `app::PAGE_WINDOW` (4.4) |
+| `window` | (feature `window`) `run(id, name, &Look)` – the program's settings page in a window of its own, a second process started with `app::PAGE_WINDOW` (4.4); it remembers its place in `data\window.json` (section 7) |
 | `update` | `latest(repository, id) -> Option<Release { version, zip: Option, signature: Option }>` – a release without our two files still tells its version · `download(release, key)` – checks the signature before anything else · `install(zip, folder, id, newer_than) -> Manifest` – the manifest inside the signed zip must name `id` and a newer version; names outside the folder or in `data\` refused; unpacked aside first, files in use put aside, a failed swap undone · `clean_up(folder)` – what an update put aside · `developer_copy(home)` – own builds are not updated · `verify`, `compare_versions`, `base64_encode/decode`, `zip::{write, read}` (stored + deflate, `miniz_oxide`) · `KEY` |
 | `setup` | `Step::{Winget { id, name, service }, Download { name, version, url, sha256, into }, Copy { file, into }, Task { run }}` · `Step::name()` · `done(id, &step) -> Done::{Yes, No, Outdated}` · `pending(id, &steps)` · `present(id)` – task or protected folder there · `run(id, &steps, description)` – downloads, then one admin prompt · `remove(id, &steps, with_winget)` · `remove_all(&ids)` – Clean up / Uninstall all · `installed() -> ids` · `protected_root()`, `protected_dir(id)`, `task_name(id)` · `service_exists(name)` · `HELPER` (`--kit-setup`) · `ROOT_VARIABLE` for tests (section 9) |
 
@@ -1489,7 +1605,8 @@ dialog of **Add program…**; only the Toolbox uses it. Added ahead of M3 (looke
 3.0.0 (signatures; the kit checks, `sign` signs), `miniz_oxide` 0.9.1 (deflate in release zips), `getrandom` 0.4.3
 (only `sign`, for the key). No HTTPS crate: `kit::http` uses WinHTTP. Added in M6 (2026-11-22): `windows` 0.62.2 in
 the Toolbox only, for the Start menu shortcut (COM) – eframe already depended on it, so nothing new is compiled
-but its COM parts.
+but its COM parts. `sha2` 0.11.1 (2026-11-24) for `setup`: the SHA-256 of what it downloads. Only for tests
+(2026-12-22): `egui_kittest` 0.37.0 in the Toolbox (pictures and clicks, section 13).
 
 ### 15.8 Exported settings
 
