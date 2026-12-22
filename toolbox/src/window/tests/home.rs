@@ -85,6 +85,18 @@ fn broken_folders_stand_above_the_welcome() {
     assert_eq!((agent.read::<Ask>(), h.state().place.clone()), (Some(Ask::Catalog), Place::Get));
 }
 
+/// A script on an old list: said in a sentence, with the ✕ every such folder has.
+#[test]
+fn a_script_stands_there_with_its_reason() {
+    let rayman = kit::manifest::Text::PerLanguage([("de".to_string(), "Rayman (Skript)".to_string()), ("en".to_string(), "Rayman (script)".to_string())].into());
+    let script = Missing { stored: "..\\Rayman".into(), folder: "C:\\Rayman".into(), problem: Problem::Script(rayman) };
+    let (mut h, agent) = open("home_script", SIZE, Library { missing: vec![script], ..library(collection()) }, None);
+    let sentence = "C:\\Rayman – the Toolbox can no longer start the script “Rayman (script)”; its folder stays as it is";
+    assert!(says(&h, HEADING) && says(&h, sentence));
+    click(&mut h, Role::Button, "C:\\Rayman: Remove from the list");
+    assert_eq!(agent.read::<Ask>(), Some(Ask::Remove { stored: "..\\Rayman".into() }));
+}
+
 #[test]
 fn programs_in_trouble_lead_to_their_page() {
     let mut programs = collection();
@@ -92,7 +104,7 @@ fn programs_in_trouble_lead_to_their_page() {
     programs[0].run.text = "no signal".into();
     programs[2] = without_file(programs[2].clone());
     let (mut h, _agent) = open("home_trouble", SIZE, library(programs), None);
-    let places: Vec<f32> = ["Broken crashed.", "Rayman: C:\\Nowhere\\Rayman\\r.ps1 is missing.", "Game: no signal"].iter().map(|t| h.get_by_label(t).rect().min.y).collect();
+    let places: Vec<f32> = ["Broken crashed.", "Rayman: C:\\Nowhere\\Rayman\\r.exe is missing.", "Game: no signal"].iter().map(|t| h.get_by_label(t).rect().min.y).collect();
     assert!(places.is_sorted(), "the most urgent first: {places:?}");
     // The first of the two: the notice, not the card.
     h.get_all_by_role_and_label(Role::Link, "Broken: Page ›").next().unwrap().click();
@@ -163,7 +175,7 @@ fn the_card_has_the_button_of_the_page() {
         entry
     };
     let mut all = collection();
-    let (script, crashed, exe) = (all.remove(2), all.remove(1), all.remove(0));
+    let (named_button, crashed, exe) = (all.remove(2), all.remove(1), all.remove(0));
     let mut stopped = demo("demo");
     stopped.run.running = Some(false);
     let mut gave_up = crashed.clone();
@@ -172,13 +184,13 @@ fn the_card_has_the_button_of_the_page() {
         ("kit", demo("demo"), Some(("Stop", Ask::Stop { id: "kit".into() }))),
         ("new", stopped.clone(), Some(("Start", Ask::Start { id: "new".into() }))),
         ("hardware_monitor", hardware_monitor(), Some(("Open", Ask::Open { id: "hardware_monitor".into() }))),
-        ("script", script.clone(), Some(("Play", Ask::Start { id: "script".into() }))),
+        ("play", named_button.clone(), Some(("Play", Ask::Start { id: "play".into() }))),
         ("crashed", crashed, Some(("Restart", Ask::Start { id: "crashed".into() }))),
         ("gave_up", gave_up, Some(("Restart", Ask::Start { id: "gave_up".into() }))),
         ("exe", exe, None),
         ("lost", without_file(stopped), None),
         ("lost_runs", without_file(demo("demo")), Some(("Stop", Ask::Stop { id: "lost_runs".into() }))),
-        ("lost_script", without_file(script), None),
+        ("lost_play", without_file(named_button), None),
         ("update", demo("demo"), None),
     ];
     let programs = cases.iter().map(|(id, entry, _)| named(id, entry.clone())).collect();

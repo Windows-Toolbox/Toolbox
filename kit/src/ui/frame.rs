@@ -28,7 +28,6 @@ pub enum Kind {
     /// Built with the kit: it has a pipe.
     #[default]
     Kit,
-    Script,
     /// Any other exe: it can be started, nothing else.
     Exe,
 }
@@ -98,7 +97,7 @@ pub struct Facts<'a> {
     pub own_window: bool,
     /// It keeps running without a window, so it can start with Windows.
     pub background: bool,
-    /// The start file (exe or script), if it is not there.
+    /// The start file, if it is not there.
     pub missing: Option<&'a Path>,
     /// There is a folder, a log, a settings file, a README to open.
     pub folder: bool,
@@ -660,7 +659,7 @@ mod tests {
     use super::*;
 
     const HOSTS: [Host; 2] = [Host::Toolbox, Host::Alone];
-    const KINDS: [Kind; 3] = [Kind::Kit, Kind::Script, Kind::Exe];
+    const KINDS: [Kind; 2] = [Kind::Kit, Kind::Exe];
     const RUNS: [Run; 4] = [Run::Stopped, Run::Running, Run::Crashed, Run::GaveUp];
 
     /// A program with everything there is to open.
@@ -702,11 +701,9 @@ mod tests {
         let stop = Some(("kit.frame.stop", Stop));
         let open = Some(("kit.frame.open", Open));
         // Kind, own window; the button while it runs; the menu then: in the Toolbox, alone.
-        let while_running: [(Kind, bool, Option<(&str, Event)>, &[Event], &[Event]); 6] = [
+        let while_running: [(Kind, bool, Option<(&str, Event)>, &[Event], &[Event]); 4] = [
             (Kind::Kit, false, stop, &[Restart], &[]),
             (Kind::Kit, true, open, &[Stop, Restart], &[Stop]),
-            (Kind::Script, false, stop, &[Restart], &[]),
-            (Kind::Script, true, open, &[Stop, Restart], &[Stop]),
             (Kind::Exe, false, None, &[], &[]),
             (Kind::Exe, true, open, &[], &[]),
         ];
@@ -857,7 +854,7 @@ mod tests {
         let log = Some((t!("kit.frame.log"), Event::Log));
         for host in HOSTS {
             assert_eq!(notices(demo(), host), []);
-            for (kind, file) in [(Kind::Kit, "C:\\Demo\\demo.exe"), (Kind::Exe, "C:\\Game\\Game.exe"), (Kind::Script, "C:\\Rayman\\start.ps1")] {
+            for (kind, file) in [(Kind::Kit, "C:\\Demo\\demo.exe"), (Kind::Exe, "C:\\Game\\Game.exe")] {
                 let f = Facts { kind, missing: Some(Path::new(file)), ..demo() };
                 let text = t!("kit.frame.missing", file = file);
                 assert!(text.contains(file));
@@ -897,7 +894,7 @@ mod tests {
             assert_eq!(switches(&f, Host::Alone), [autostart(on)]);
             assert_eq!(switches(&f, Host::Toolbox), [autostart(on), crash(false)]);
             assert_eq!(switches(&Facts { restart_after_crash: true, ..f.clone() }, Host::Toolbox), [autostart(on), crash(true)]);
-            for (kind, background) in [(Kind::Kit, false), (Kind::Script, true), (Kind::Exe, true)] {
+            for (kind, background) in [(Kind::Kit, false), (Kind::Exe, true)] {
                 assert_eq!(HOSTS.map(|h| switches(&Facts { kind, background, ..f.clone() }, h).len()), [0, 0], "{kind:?}");
             }
         }
@@ -1085,11 +1082,11 @@ mod tests {
         over(&mut app, &demo(), &t!("kit.frame.update"));
         assert!(app.sees(&t!("kit.frame.update.hint")));
 
-        let script = Facts { kind: Kind::Script, start_label: "Play", start_link: Some("steam://run/1"), ..demo() };
+        let named = Facts { kind: Kind::Exe, start_label: "Play", start_link: Some("steam://run/1"), ..demo() };
         let mut app = App::new(Host::Toolbox, WIDE);
-        app.draw(&script, vec![]);
+        app.draw(&named, vec![]);
         assert_eq!(super::super::hovered_target(&app.screen.ctx), None);
-        over(&mut app, &script, "Play");
+        over(&mut app, &named, "Play");
         assert_eq!(super::super::hovered_target(&app.screen.ctx).as_deref(), Some("steam://run/1"));
     }
 

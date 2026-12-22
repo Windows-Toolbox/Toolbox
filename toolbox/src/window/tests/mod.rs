@@ -40,8 +40,7 @@ fn the_tests_are_in_a_sandbox() {
 pub(super) fn entry(folder: &str, json: &str, run: Run) -> Entry {
     let manifest = Manifest::parse(json).unwrap();
     let kind = manifest.kind();
-    let options = manifest.options.iter().map(|(name, option)| (name.clone(), option.default.clone())).collect();
-    Entry { stored: folder.into(), folder: folder.into(), home: folder.into(), manifest, kind, options, run, autostart: None, files: Default::default() }
+    Entry { stored: folder.into(), folder: folder.into(), home: folder.into(), manifest, kind, run, autostart: None, files: Default::default() }
 }
 
 /// A library with these programs. Every path in it is made up, so the pictures are the same in every run.
@@ -163,7 +162,7 @@ fn collection() -> Vec<Entry> {
     vec![
         entry("C:\\Nowhere\\Game", r#"{"id":"game","name":"Game","version":"1.2","description":"A plain exe","exe":"G.exe"}"#, Run { running: Some(true), ..Default::default() }),
         entry("C:\\Nowhere\\Broken", r#"{"id":"broken","name":"Broken","exe":"B.exe"}"#, Run { crashed: true, ..stopped.clone() }),
-        entry("C:\\Nowhere\\Rayman", r#"{"id":"rayman","name":"Rayman","category":"Games","run":"r.ps1","hint":"Set the game to windowed mode first.","button":{"de":"Spielen","en":"Play"},"options":{"Pos":{"values":["Left","Center"],"default":"Center"}}}"#, stopped),
+        entry("C:\\Nowhere\\Rayman", r#"{"id":"rayman","name":"Rayman","category":"Games","exe":"r.exe","button":{"de":"Spielen","en":"Play"}}"#, stopped),
     ]
 }
 
@@ -259,6 +258,26 @@ fn a_conflict_is_asked_about_on_the_overview() {
     h.run_steps(4);
     assert_eq!(h.state().place, Place::Overview);
     assert!(says(&h, "Use D:\\Copy\\Game instead?"));
+}
+
+/// Scripts cannot be started any more. Whatever else "Add program…" did is said in the same message.
+#[test]
+fn what_adding_a_script_says() {
+    let (mut h, _agent) = open("added_script", SIZE, library(collection()), None);
+    go(&mut h, "Settings");
+    let scripts = || vec!["Rayman (script)".into(), "Other".into()];
+    let sentence = "The Toolbox can no longer start scripts: Rayman (script), Other";
+    for (added, text) in [
+        (Added { scripts: scripts(), ..Default::default() }, sentence.to_string()),
+        (Added { added: vec!["Game".into()], scripts: scripts(), ..Default::default() }, format!("Added: Game · {sentence}")),
+        (Added { known: 1, scripts: scripts(), ..Default::default() }, format!("Already on the list. · {sentence}")),
+        (Added::default(), "There is no program in this folder or one level below it (no program.json).".into()),
+    ] {
+        lock(&h.state().shared).added = Some(added);
+        h.run_steps(2);
+        assert!(h.query_by_label(&text).is_some(), "{text}");
+    }
+    assert_eq!(h.state().place, Place::Settings);
 }
 
 fn conflict() -> Conflict {
@@ -506,7 +525,7 @@ fn the_footer_shows_the_target_or_the_last_message() {
     assert!(says(&h, "Saved"));
     h.get_by_role_and_label(Role::Button, "Play").hover();
     h.run_steps(3);
-    assert!(says(&h, "C:\\Nowhere\\Rayman\\r.ps1") && !says(&h, "Saved"));
+    assert!(says(&h, "C:\\Nowhere\\Rayman\\r.exe") && !says(&h, "Saved"));
     assert_eq!(h.get_by_role_and_label(Role::Tab, "Settings").rect(), settings);
 }
 

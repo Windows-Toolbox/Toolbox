@@ -1,5 +1,5 @@
 //! `program.json` – what a program tells the Toolbox about itself (DESIGN.md 4.1, 15.3). Written by hand only
-//! for scripts and external exes; a kit program's is generated from its `Cargo.toml` (`kit::build`).
+//! for external exes; a kit program's is generated from its `Cargo.toml` (`kit::build`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -49,54 +49,15 @@ impl Text {
     }
 }
 
-/// A choice on a script's page (`options` in the manifest).
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
-#[serde(default, from = "RawOption")]
-pub struct ScriptOption {
-    pub values: Vec<Value>,
-    /// Without it the first value.
-    pub default: Value,
-    pub label: Option<Text>,
-    /// Label per value, keyed by the value as text.
-    pub value_labels: BTreeMap<String, Text>,
-}
-
-/// An option as it stands in the file: without `default` the first value is the default.
-#[derive(Deserialize)]
-struct RawOption {
-    values: Vec<Value>,
-    #[serde(default)]
-    default: Value,
-    #[serde(default)]
-    label: Option<Text>,
-    #[serde(default)]
-    value_labels: BTreeMap<String, Text>,
-}
-
-impl From<RawOption> for ScriptOption {
-    fn from(RawOption { values, default, label, value_labels }: RawOption) -> Self {
-        let default = if default.is_null() { values.first().cloned().unwrap_or(Value::Null) } else { default };
-        ScriptOption { values, default, label, value_labels }
-    }
-}
-
-/// A value as the text it is shown and keyed with: a string without its quotes, anything else as JSON.
-pub fn value_text(value: &Value) -> String {
-    match value {
-        Value::String(s) => s.clone(),
-        other => other.to_string(),
-    }
-}
-
-/// The three kinds of programs (DESIGN.md 4.2).
+/// The two kinds of programs (DESIGN.md 4.2).
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
-    /// `run`: a script, started without a window by the agent.
-    Script,
     /// `exe` + `protocol`: serves its pipe – page, status, tray.
     Kit,
-    /// `exe` alone: start it, see whether it runs.
+    /// `exe` alone: start it, see whether it runs. An agent of 1.0.x may still send `script`, a kind there was until
+    /// 2026-12-22: one unknown word, and the new window could not read the whole list.
+    #[serde(alias = "script")]
     Exe,
 }
 
@@ -111,17 +72,6 @@ pub struct Manifest {
     /// What Start runs – an `.exe` relative to the manifest.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exe: Option<String>,
-    /// A `.ps1` relative to the manifest, started without a window by the agent.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub run: Option<String>,
-    /// An address or a path that is opened after `run` was started.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub launch: Option<String>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub options: BTreeMap<String, ScriptOption>,
-    /// Explanation above a script's options.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hint: Option<Text>,
     /// Label of the start button; without it "Start".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub button: Option<Text>,
@@ -139,7 +89,7 @@ pub struct Manifest {
     pub repository: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_key: Option<String>,
-    /// Fields this kit does not know: those of a newer Toolbox.
+    /// Fields this kit does not know: those of a newer Toolbox – or of a script (`is_script`).
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -152,13 +102,16 @@ pub struct Found {
 }
 
 impl Manifest {
+    /// Of a program; for a script (`is_script`) it says nothing – ask that first.
     pub fn kind(&self) -> Kind {
-        // `parse` makes sure that one of `run` and `exe` is there.
-        match (&self.run, self.protocol) {
-            (Some(_), _) => Kind::Script,
-            (None, Some(_)) => Kind::Kit,
-            (None, None) => Kind::Exe,
-        }
+        if self.protocol.is_some() { Kind::Kit } else { Kind::Exe }
+    }
+
+    /// Until 2026-12-22 the Toolbox could also start scripts (`run`, with `launch`, `options` and `hint`). It no longer
+    /// can, but a list may still hold one: it is told apart from a program – also if it names an exe too – and what
+    /// stands in its manifest is kept (`other`).
+    pub fn is_script(&self) -> bool {
+        self.other.get("run").is_some_and(|run| !run.is_null())
     }
 
     pub fn parse(json: &str) -> Result<Manifest, String> {
@@ -169,14 +122,14 @@ impl Manifest {
         if m.name.is_empty() {
             return Err("the name is missing".into());
         }
-        if m.run.is_none() && m.exe.is_none() {
-            return Err("neither \"run\" nor \"exe\" says what to start".into());
+        if m.exe.is_none() && !m.is_script() {
+            return Err("\"exe\" does not say what to start".into());
         }
         Ok(m)
     }
 
     /// The program in this folder: `dist\program.json` if there is one (a built program), otherwise
-    /// `program.json` in the folder itself (a script, or a program unpacked from its release zip).
+    /// `program.json` in the folder itself (a program unpacked from its release zip).
     /// `Ok(None)` if the folder holds no manifest.
     pub fn read(folder: &Path) -> Result<Option<Found>, String> {
         for home in [folder.join("dist"), folder.to_path_buf()] {
@@ -237,15 +190,20 @@ mod tests {
     }"#;
 
     #[test]
-    fn the_script_example_of_the_design() {
+    fn a_script_is_still_read() {
         let m = Manifest::parse(RAYMAN).unwrap();
-        assert_eq!(m.kind(), Kind::Script);
+        assert!(m.is_script());
         assert_eq!((m.name.get("de"), m.category.get("de"), m.category.key()), ("Rayman Legends", "Spiele", "Games"));
         assert_eq!(m.category.get("fr"), "Games", "a missing language falls back to English");
-        let pos = &m.options["Pos"];
-        assert_eq!((pos.values.len(), &pos.default), (3, &Value::from("Center")));
-        assert_eq!(pos.value_labels["Left"].get("de"), "Links");
         assert_eq!(m.button.as_ref().map(|b| b.get("en")), Some("Play"));
+        // What only a script had is kept as it stands.
+        assert_eq!(m.other.keys().collect::<Vec<_>>(), ["launch", "options", "run"]);
+        assert_eq!(m.other["options"]["Pos"]["value_labels"]["Left"]["de"], "Links");
+
+        let is_script = |json: &str| Manifest::parse(json).unwrap().is_script();
+        assert!(is_script(r#"{"id":"x","name":"X","run":"x.ps1","exe":"X.exe"}"#), "`run` wins, as ever");
+        assert!(!is_script(r#"{"id":"x","name":"X","run":null,"exe":"X.exe"}"#));
+        assert!(!is_script(r#"{"id":"x","name":"X","exe":"X.exe"}"#));
     }
 
     #[test]
@@ -258,8 +216,9 @@ mod tests {
         let window = Manifest::parse(r#"{"id":"cube_game","name":"Cube Game","exe":"CubeGame.exe","protocol":1,"window":true}"#).unwrap();
         assert!(window.window && window.other.is_empty() && serde_json::to_string(&window).unwrap().contains(r#""window":true"#));
         assert_eq!(Manifest::parse(r#"{"id":"last_bastion","name":"Last Bastion","exe":"LastBastion.exe"}"#).unwrap().kind(), Kind::Exe);
-        let first = Manifest::parse(r#"{"id":"x","name":"X","run":"x.ps1","options":{"Pos":{"values":["Left","Right"]}}}"#).unwrap();
-        assert_eq!(first.options["Pos"].default, "Left", "without a default the first value");
+        // The word an agent of 1.0.x sends for a script; it is never written again.
+        assert_eq!(serde_json::from_str::<Kind>(r#""script""#).unwrap(), Kind::Exe);
+        assert_eq!([Kind::Kit, Kind::Exe].map(|k| serde_json::to_string(&k).unwrap()), [r#""kit""#, r#""exe""#]);
     }
 
     #[test]
@@ -267,6 +226,7 @@ mod tests {
         assert!(Manifest::parse(r#"{"id":"Has Space","name":"X","exe":"X.exe"}"#).is_err());
         assert!(Manifest::parse(r#"{"id":"x","exe":"X.exe"}"#).is_err());
         assert!(Manifest::parse(r#"{"id":"x","name":"X"}"#).is_err(), "nothing to start");
+        assert!(Manifest::parse(r#"{"id":"x","name":"X","run":null}"#).is_err(), "nor here");
         assert!(Manifest::parse("not json").is_err());
     }
 

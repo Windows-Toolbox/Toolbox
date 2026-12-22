@@ -46,6 +46,11 @@ struct Toolbox {
 
 impl Toolbox {
     fn start(name: &str) -> Toolbox {
+        Toolbox::start_with(name, |_| {})
+    }
+
+    /// `prepare` gets the folder of the test, before the agent starts: what an earlier Toolbox left behind.
+    fn start_with(name: &str, prepare: impl FnOnce(&Path)) -> Toolbox {
         assert!(!ipc::exists(ipc::TOOLBOX), "the agent of an earlier test is still running");
         forget_entries();
         let root = std::env::temp_dir().join(format!("toolbox-agent-{}-{name}", std::process::id()));
@@ -54,6 +59,7 @@ impl Toolbox {
         let data = root.join("Toolbox").join("data");
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join("settings.json"), r#"{"language": "en"}"#).unwrap();
+        prepare(&root);
         let agent = Process::new(env!("CARGO_BIN_EXE_toolbox")).arg("--background").env(kit::app::data_dir_variable(ipc::TOOLBOX), &data).spawn().unwrap();
         let toolbox = Toolbox { child: Arc::new(Mutex::new(agent)), root, done: Arc::default() };
         // A test waits for the agent's answers without a time limit of its own. Should an answer never come, this
@@ -138,39 +144,58 @@ fn library(conn: &Conn, fits: impl Fn(&Value) -> bool) -> Value {
     until(conn, |told| (told["type"] == "library" && fits(told)).then(|| told.clone()))
 }
 
-/// A script on the list: added through its parent folder, its option saved where it reads it, started in its
-/// job, seen running, stopped as a whole, taken off the list again. And the Toolbox's own settings.
+/// Everything in this folder: the path below it, and what is in it.
+fn everything_in(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(folder: &Path, below: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for item in std::fs::read_dir(folder).unwrap().map(|e| e.unwrap()) {
+            let below = below.join(item.file_name());
+            if item.path().is_dir() { walk(&item.path(), &below, out) } else { out.push((below, std::fs::read(item.path()).unwrap())) }
+        }
+    }
+    let mut out = vec![];
+    walk(folder, Path::new(""), &mut out);
+    out.sort();
+    out
+}
+
+/// A plain exe on the list: added through the folder above it, not started while its exe is missing, seen while it runs
+/// and when it has ended, taken off the list again. The Toolbox cannot stop one, so there is no Stop. And the Toolbox's
+/// own settings.
 #[test]
-fn a_script_from_add_to_remove() {
+fn a_plain_exe_from_add_to_remove() {
     let _turn = turn();
-    let mut toolbox = Toolbox::start("script");
-    toolbox.write("Programs/Sleeper/program.json", r#"{"id":"sleeper","name":"Sleeper","category":"Games","run":"sleep.ps1","options":{"Pos":{"values":["Left","Right"]}}}"#);
-    toolbox.write("Programs/Sleeper/sleep.ps1", "Start-Sleep 120");
-    toolbox.write("Programs/Notes/readme.txt", "not a program");
+    let mut toolbox = Toolbox::start("plain");
+    toolbox.write("Fake/program.json", r#"{"id":"plain","name":"Plain","category":"Games","exe":"Fake.exe"}"#);
+    toolbox.write("Notes/readme.txt", "not a program");
     let (window, first) = toolbox.window();
     assert_eq!(first["programs"], json!([]), "a fresh Toolbox lists nothing");
     assert_eq!(first["settings"]["theme"], "dark");
 
     // "Add program…" on the folder above: the one program below it is found.
-    window.send(&json!({"type": "add", "folder": toolbox.root.join("Programs")})).unwrap();
+    window.send(&json!({"type": "add", "folder": toolbox.root})).unwrap();
     let added = until(&window, |told| (told["type"] == "added").then(|| told.clone()));
-    assert_eq!((&added["added"], &added["known"]), (&json!(["Sleeper"]), &json!(0)));
-    let listed = library(&window, |l| l["programs"][0]["manifest"]["id"] == "sleeper");
+    assert_eq!((&added["added"], &added["known"]), (&json!(["Plain"]), &json!(0)));
+    let listed = library(&window, |l| l["programs"][0]["manifest"]["id"] == "plain");
     let program = &listed["programs"][0];
-    assert_eq!((&program["kind"], &program["run"]["running"], &program["options"]["Pos"]), (&json!("script"), &json!(false), &json!("Left")));
-    assert_eq!(toolbox.settings()["programs"], json!([r"..\Programs\Sleeper"]), "remembered relative to the Toolbox's folder");
+    assert_eq!((&program["kind"], &program["run"]["running"]), (&json!("exe"), &json!(false)));
+    assert_eq!(toolbox.settings()["programs"], json!([r"..\Fake"]), "remembered relative to the Toolbox's folder");
 
-    // An option: saved in the file the script reads; a value it does not have is refused.
-    window.send(&json!({"type": "set_option", "id": "sleeper", "name": "Pos", "value": "Right"})).unwrap();
-    library(&window, |l| l["programs"][0]["options"]["Pos"] == "Right");
-    assert_eq!(read_json(&toolbox.root.join("Programs/Sleeper/data/settings.json")), json!({"Pos": "Right"}));
-    window.send(&json!({"type": "set_option", "id": "sleeper", "name": "Pos", "value": "Up"})).unwrap();
-    assert_eq!(until(&window, |told| (told["type"] == "toast").then(|| told["error"].clone())), true);
+    // Its exe is not there: Windows says why.
+    window.send(&json!({"type": "start", "id": "plain"})).unwrap();
+    let told = until(&window, |told| (told["type"] == "toast").then(|| told.clone()));
+    assert_eq!(told["error"], true);
+    assert!(told["text"].as_str().unwrap().starts_with("Plain could not be started: "), "{told}");
 
-    // Start and stop.
-    window.send(&json!({"type": "start", "id": "sleeper"})).unwrap();
+    // It runs, whoever started it – here this test, which also ends that very process.
+    let (_, child) = fake_exe(&toolbox, true);
+    let mut child = child.unwrap();
     library(&window, |l| l["programs"][0]["run"]["running"] == true);
-    window.send(&json!({"type": "stop", "id": "sleeper"})).unwrap();
+    // Stop does nothing for one.
+    window.send(&json!({"type": "stop", "id": "plain"})).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(child.try_wait().unwrap().is_none(), "nobody has ended it");
+    child.kill().unwrap();
+    child.wait().unwrap();
     library(&window, |l| l["programs"][0]["run"]["running"] == false);
 
     // Language and look: saved, and back in the library.
@@ -182,15 +207,76 @@ fn a_script_from_add_to_remove() {
     window.send(&json!({"type": "look", "language": "xx", "theme": "pink", "zoom": 99.0})).unwrap();
 
     // Off the list: the folder stays.
-    window.send(&json!({"type": "remove", "stored": r"..\Programs\Sleeper"})).unwrap();
+    window.send(&json!({"type": "remove", "stored": r"..\Fake"})).unwrap();
     library(&window, |l| l["programs"] == json!([]));
-    assert!(toolbox.root.join("Programs/Sleeper/sleep.ps1").exists());
+    assert!(toolbox.root.join("Fake/Fake.exe").exists());
     let saved = toolbox.settings();
     assert_eq!((&saved["programs"], &saved["theme"]), (&json!([]), &json!("light")));
 
     // `quit` – a public message, sent by anybody: the window is told, the agent ends.
     ipc::connect(ipc::TOOLBOX).unwrap().send(&json!({"type": "quit"})).unwrap();
     until(&window, |told| (told["type"] == "bye").then_some(()));
+    toolbox.wait_exit();
+}
+
+/// A Toolbox that was used with 1.0.x and has a script on its list: the program beside it is there as ever, the script is a
+/// folder with a reason. Its line stays in the settings until the user takes it away, and its folder is never touched.
+#[test]
+fn a_script_on_an_old_list() {
+    let _turn = turn();
+    const SCRIPT: &str = r#"{"id":"rayman","name":{"de":"Rayman (Skript)","en":"Rayman (script)"},"run":"r.ps1","launch":"uplay://launch/410/0","options":{"Pos":{"values":["Left","Right"]}},"hint":"Words"}"#;
+    let mut toolbox = Toolbox::start_with("old_list", |root| {
+        let write = |path: &str, text: &str| {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), text).unwrap();
+        };
+        write("Script/program.json", SCRIPT);
+        write("Script/r.ps1", "'started' > started.txt");
+        write("Script/data/settings.json", r#"{"Pos": "Right"}"#);
+        write("Game/program.json", r#"{"id":"game","name":"Game","exe":"G.exe"}"#);
+        write("Toolbox/data/settings.json", r#"{"language": "en", "theme": "dark", "zoom": 1.0, "programs": ["..\\Script", "..\\Game"], "restart_after_crash": []}"#);
+    });
+    let folder = toolbox.root.join("Script");
+    let before = everything_in(&folder);
+    assert_eq!(before.len(), 3);
+    let (window, first) = toolbox.window();
+    let missing = json!([{"stored": r"..\Script", "folder": folder, "problem": {"problem": "script", "detail": {"de": "Rayman (Skript)", "en": "Rayman (script)"}}}]);
+    let as_expected = |l: &Value| {
+        assert_eq!((l["programs"].as_array().unwrap().len(), &l["programs"][0]["manifest"]["id"]), (1, &json!("game")), "{l}");
+        assert_eq!(l["missing"], missing);
+    };
+    as_expected(&first);
+
+    // The settings are written again: the line stays.
+    window.send(&json!({"type": "look", "language": "en", "theme": "light", "zoom": 1.0})).unwrap();
+    as_expected(&library(&window, |l| l["settings"]["theme"] == "light"));
+    let lines = json!([r"..\Script", r"..\Game"]);
+    assert_eq!((&toolbox.settings()["programs"], &toolbox.settings()["theme"]), (&lines, &json!("light")));
+
+    // Added again it is only named, and it takes nobody's place.
+    window.send(&json!({"type": "add", "folder": folder})).unwrap();
+    let added = until(&window, |told| (told["type"] == "added").then(|| told.clone()));
+    assert_eq!((&added["scripts"], &added["added"], &added["known"]), (&json!([{"de": "Rayman (Skript)", "en": "Rayman (script)"}]), &json!([]), &json!(0)));
+    window.send(&json!({"type": "replace", "folder": folder})).unwrap();
+    let told = until(&window, |told| (told["type"] == "toast").then(|| told.clone()));
+    assert!(told["error"] == true && told["text"].as_str().unwrap().ends_with("The Toolbox can no longer start scripts: Rayman (script)"), "{told}");
+    // Neither do a window of 1.0.x and the messages it sends for one: nothing starts, nothing is written.
+    for ask in [json!({"type": "set_option", "id": "rayman", "name": "Pos", "value": "Left"}), json!({"type": "start", "id": "rayman"}), json!({"type": "restart", "id": "rayman"})] {
+        window.send(&ask).unwrap();
+    }
+    window.send(&json!({"type": "look", "language": "en", "theme": "dark", "zoom": 1.0})).unwrap();
+    as_expected(&library(&window, |l| l["settings"]["theme"] == "dark"));
+    assert_eq!(toolbox.settings()["programs"], lines);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(everything_in(&folder), before, "not a byte of it has changed");
+
+    // The ✕: only its line goes.
+    window.send(&json!({"type": "remove", "stored": r"..\Script"})).unwrap();
+    let after = library(&window, |l| l["missing"] == json!([]));
+    assert_eq!(after["programs"][0]["manifest"]["id"], "game");
+    assert_eq!(toolbox.settings()["programs"], json!([r"..\Game"]));
+    assert_eq!(everything_in(&folder), before);
+    window.send(&json!({"type": "quit"})).unwrap();
     toolbox.wait_exit();
 }
 
@@ -271,7 +357,7 @@ fn a_kit_program_is_followed() {
     toolbox.wait_exit();
 }
 
-/// The program's exe for the two tests below: a copy of `PING.EXE` – it starts without a window and ends at once
+/// The program's exe for the tests that need one: a copy of `PING.EXE` – it starts without a window and ends at once
 /// (without arguments it only prints how to use it). `running` also starts one that keeps running for a minute:
 /// a process that really runs from the program's exe.
 fn fake_exe(toolbox: &Toolbox, running: bool) -> (PathBuf, Option<Child>) {
@@ -607,42 +693,41 @@ fn the_toolbox_in_windows() {
 fn settings_export_and_import() {
     let _turn = turn();
     let mut toolbox = Toolbox::start("backup");
-    toolbox.write("Script/program.json", r#"{"id":"fake_script","name":"Script","run":"s.ps1","options":{"Pos":{"values":["Left","Right"],"default":"Right"}}}"#);
-    toolbox.write("Script/s.ps1", "");
+    toolbox.write("Game/program.json", r#"{"id":"fake_game","name":"Game","exe":"Game.exe"}"#);
+    toolbox.write("Game/data/settings.json", r#"{"Pos": "Left"}"#);
     let (window, _) = toolbox.window();
-    window.send(&json!({"type": "add", "folder": toolbox.root.join("Script")})).unwrap();
+    window.send(&json!({"type": "add", "folder": toolbox.root.join("Game")})).unwrap();
     library(&window, |l| l["programs"].as_array().is_some_and(|p| p.len() == 1));
-    window.send(&json!({"type": "set_option", "id": "fake_script", "name": "Pos", "value": "Left"})).unwrap();
     window.send(&json!({"type": "look", "language": "en", "theme": "light", "zoom": 1.5})).unwrap();
-    library(&window, |l| l["settings"]["theme"] == "light" && l["programs"][0]["options"]["Pos"] == "Left");
+    library(&window, |l| l["settings"]["theme"] == "light");
 
     // More than the settings: a program's other files in data\ go along (a log does not).
-    toolbox.write("Script/data/backup/list.txt", "before");
-    toolbox.write("Script/data/log.txt", "log");
+    toolbox.write("Game/data/backup/list.txt", "before");
+    toolbox.write("Game/data/log.txt", "log");
     let zip = toolbox.root.join("Backup.zip");
     window.send(&json!({"type": "export", "file": zip})).unwrap();
     let text = until(&window, |told| (told["type"] == "toast").then(|| told["text"].as_str().unwrap_or_default().to_string()));
     assert!(text.starts_with("Settings saved:") && text.ends_with("(the Toolbox + 1 programs)"), "{text}");
 
     // Everything changed afterwards …
-    window.send(&json!({"type": "set_option", "id": "fake_script", "name": "Pos", "value": "Right"})).unwrap();
+    toolbox.write("Game/data/settings.json", r#"{"Pos": "Right"}"#);
     window.send(&json!({"type": "look", "language": "en", "theme": "dark", "zoom": 1.0})).unwrap();
-    library(&window, |l| l["settings"]["theme"] == "dark" && l["programs"][0]["options"]["Pos"] == "Right");
-    toolbox.write("Script/data/backup/list.txt", "after");
+    library(&window, |l| l["settings"]["theme"] == "dark");
+    toolbox.write("Game/data/backup/list.txt", "after");
 
     // … the plan first: nothing is changed by it.
     window.send(&json!({"type": "import_check", "file": zip})).unwrap();
     let plan = until(&window, |told| (told["type"] == "plan").then(|| told.clone()));
     assert_eq!(plan["Ok"]["toolbox"], true, "{plan}");
-    assert_eq!(plan["Ok"]["programs"], json!(["Script"]));
+    assert_eq!(plan["Ok"]["programs"], json!(["Game"]));
     assert_eq!(toolbox.settings()["theme"], "dark");
     // … then the import puts it back.
     window.send(&json!({"type": "import", "file": zip})).unwrap();
     until(&window, |told| (told["type"] == "imported").then_some(()));
     let saved = toolbox.settings();
     assert_eq!((&saved["theme"], &saved["zoom"]), (&json!("light"), &json!(1.5)));
-    assert_eq!(read_json(&toolbox.root.join("Script/data/settings.json"))["Pos"], "Left");
-    assert_eq!(std::fs::read_to_string(toolbox.root.join("Script/data/backup/list.txt")).unwrap(), "before");
+    assert_eq!(read_json(&toolbox.root.join("Game/data/settings.json"))["Pos"], "Left");
+    assert_eq!(std::fs::read_to_string(toolbox.root.join("Game/data/backup/list.txt")).unwrap(), "before");
 
     // Not ours: said so, nothing changed.
     std::fs::write(toolbox.root.join("Other.zip"), b"not a zip").unwrap();
@@ -651,13 +736,13 @@ fn settings_export_and_import() {
     assert!(plan["Err"].is_string(), "{plan}");
 
     // Off the list, the program is left out of an import.
-    window.send(&json!({"type": "remove", "stored": r"..\Script"})).unwrap();
+    window.send(&json!({"type": "remove", "stored": r"..\Game"})).unwrap();
     library(&window, |l| l["programs"] == json!([]));
     std::fs::write(toolbox.root.join("Toolbox/data/settings.json"), r#"{"language": "en"}"#).unwrap();
     window.send(&json!({"type": "import_check", "file": zip})).unwrap();
     let plan = until(&window, |told| (told["type"] == "plan").then(|| told.clone()));
-    // The Toolbox's list in the file names the script's folder, which exists: it comes back with the import.
-    assert_eq!(plan["Ok"]["programs"], json!(["Script"]), "{plan}");
+    // The Toolbox's list in the file names the program's folder, which exists: it comes back with the import.
+    assert_eq!(plan["Ok"]["programs"], json!(["Game"]), "{plan}");
 
     window.send(&json!({"type": "quit"})).unwrap();
     toolbox.wait_exit();

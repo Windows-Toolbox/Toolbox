@@ -184,29 +184,21 @@ impl App {
     /// being typed on the page before goes to the program it was typed for. Its connection is still there,
     /// `keep_page` closes it after this.
     pub(super) fn turn_to(&mut self, entry: Option<&Entry>) {
-        if self.program.viewed.as_ref().map(|(id, _)| id.as_str()) == entry.map(|e| e.id()) {
+        if self.program.viewed.as_deref() == entry.map(|e| e.id()) {
             return;
         }
         let typed = self.program.view.leave();
-        if let Some((id, kind)) = std::mem::replace(&mut self.program.viewed, entry.map(|e| (e.id().to_string(), e.kind))) {
-            self.send_from_page(&id, kind, typed);
+        if let Some(id) = std::mem::replace(&mut self.program.viewed, entry.map(|e| e.id().to_string())) {
+            self.send_from_page(&id, typed);
         }
     }
 
-    /// Hands on what the user did on the page of `id`: to the program itself – or, for a script, to the agent, which
-    /// saves its options.
-    pub(super) fn send_from_page(&self, id: &str, kind: Kind, commands: Vec<Command>) {
+    /// Hands on what the user did on the page of `id` to the program itself, as long as the connection is still its own.
+    pub(super) fn send_from_page(&self, id: &str, commands: Vec<Command>) {
+        let s = lock(&self.shared);
+        let Some(conn) = s.page.conn.as_ref().filter(|_| s.page.id == id) else { return };
         for command in commands {
-            match (kind, command) {
-                (Kind::Kit, command) => {
-                    let s = lock(&self.shared);
-                    if let Some(conn) = s.page.conn.as_ref().filter(|_| s.page.id == id) {
-                        let _ = conn.send(&command);
-                    }
-                }
-                (Kind::Script, Command::Set { key, value }) => self.ask(Ask::SetOption { id: id.into(), name: key, value }),
-                _ => {}
-            }
+            let _ = conn.send(&command);
         }
     }
 

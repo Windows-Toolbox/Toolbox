@@ -6,13 +6,10 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use kit::autostart;
-use kit::i18n;
-use kit::manifest::{Kind, Manifest, Text, value_text};
-use kit::page::{Block, ChoiceOption, Page};
-use kit::process::quote;
+use kit::manifest::{Kind, Manifest, Text};
 use kit::proto::Health;
+use kit::{i18n, t};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::known;
 
@@ -139,8 +136,6 @@ pub struct Entry {
     pub home: PathBuf,
     pub manifest: Manifest,
     pub kind: Kind,
-    /// A script's options with their current values.
-    pub options: BTreeMap<String, Value>,
     pub run: Run,
     /// What Windows has noted for "Start with Windows" – only for background kit programs, `None` for the others.
     #[serde(default)]
@@ -156,15 +151,6 @@ impl Entry {
 
     pub fn exe(&self) -> Option<PathBuf> {
         self.manifest.exe.as_ref().map(|e| self.home.join(e))
-    }
-
-    pub fn script(&self) -> Option<PathBuf> {
-        self.manifest.run.as_ref().map(|r| self.home.join(r))
-    }
-
-    /// The file a script reads its options from: `data\settings.json` next to it.
-    pub fn options_file(&self) -> PathBuf {
-        self.home.join("data").join("settings.json")
     }
 
     /// "Restart after a crash" is switched on for it.
@@ -203,14 +189,6 @@ impl Entry {
         self.home.join("data").join("log.txt")
     }
 
-    /// What Start would run, if it is there – for the hint "… is missing".
-    pub fn start_target(&self) -> Option<PathBuf> {
-        match self.kind {
-            Kind::Script => self.script(),
-            Kind::Kit | Kind::Exe => self.exe(),
-        }
-    }
-
     /// Looks at its files (`Files`). Slow if the drive is: never call it under the agent's lock.
     pub fn look(&self) -> Files {
         let reachable = || self.home.is_dir();
@@ -223,8 +201,7 @@ impl Entry {
         let files = Files {
             looked: true,
             exe: self.exe().and_then(|exe| stamp(&exe)),
-            // Only the exe or the script: what `launch` names is an address or belongs to somebody else.
-            start_missing: self.start_target().is_some_and(gone),
+            start_missing: self.exe().is_some_and(gone),
             readme: self.readme(),
             log: self.log().is_file(),
             settings: crate::backup::settings_file(self).is_file(),
@@ -248,31 +225,6 @@ impl Entry {
             other => Group::of(&other.into()),
         }
     }
-
-    fn read_options(&mut self) {
-        let saved: BTreeMap<String, Value> = std::fs::read_to_string(self.options_file()).ok().and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok()).unwrap_or_default();
-        self.options = self.manifest.options.iter().map(|(name, option)| {
-            let value = saved.get(name).filter(|v| option.values.contains(v)).cloned().unwrap_or_else(|| option.default.clone());
-            (name.clone(), value)
-        }).collect();
-    }
-
-    /// Changes one option and writes the file the script reads. Whatever else stands in the file is kept.
-    pub fn set_option(&mut self, name: &str, value: Value) -> Result<(), String> {
-        let option = self.manifest.options.get(name).ok_or(format!("unknown option '{name}'"))?;
-        if !option.values.contains(&value) {
-            return Err(format!("'{name}' cannot be {}", value_text(&value)));
-        }
-        let file = self.options_file();
-        let mut all: serde_json::Map<String, Value> = std::fs::read_to_string(&file).ok().and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok()).unwrap_or_default();
-        all.insert(name.to_string(), value.clone());
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        std::fs::write(&file, serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {e}", file.display()))?;
-        self.options.insert(name.to_string(), value);
-        Ok(())
-    }
 }
 
 /// A file's time of change (milliseconds since 1970) and length.
@@ -280,43 +232,6 @@ fn stamp(file: &Path) -> Option<(u64, u64)> {
     let m = std::fs::metadata(file).ok().filter(|m| m.is_file())?;
     let time = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     Some((time.as_millis() as u64, m.len()))
-}
-
-/// A script's page (DESIGN.md 4.4): its hint and its options as the same building blocks a kit program sends, so
-/// one renderer draws both. A `set` from this page is an option to save (`Entry::set_option`).
-pub fn script_page(entry: &Entry, language: &str) -> Page {
-    let mut blocks = vec![];
-    if let Some(hint) = entry.manifest.hint.as_ref().map(|h| h.get(language)).filter(|h| !h.is_empty()) {
-        blocks.push(Block::Text { text: hint.to_string() });
-    }
-    for (name, option) in &entry.manifest.options {
-        let label = option.label.as_ref().map(|l| l.get(language)).filter(|l| !l.is_empty()).unwrap_or(name).to_string();
-        let options = option
-            .values
-            .iter()
-            .map(|value| {
-                let text = value_text(value);
-                let label = option.value_labels.get(&text).map(|l| l.get(language).to_string()).filter(|l| !l.is_empty()).unwrap_or(text);
-                ChoiceOption { value: value.clone(), label, state: None, picture: None, text: String::new() }
-            })
-            .collect();
-        let value = entry.options.get(name).cloned().unwrap_or_else(|| option.default.clone());
-        blocks.push(Block::Choice { label, key: name.clone(), value, options });
-    }
-    Page { blocks }
-}
-
-/// The command line that runs a script without a window (DESIGN.md 15.3).
-pub fn script_command(entry: &Entry) -> Result<String, String> {
-    let script = entry.script().ok_or("the manifest names no script")?;
-    if !script.extension().is_some_and(|e| e.eq_ignore_ascii_case("ps1")) {
-        return Err(format!("{}: only .ps1 scripts can be started", script.display()));
-    }
-    if !script.exists() {
-        return Err(format!("{} is missing", script.display()));
-    }
-    // The script reads its options from its `data\settings.json`.
-    Ok(format!("powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File {}", quote(&script.to_string_lossy())))
 }
 
 /// Why a folder on the list shows no program.
@@ -329,6 +244,8 @@ pub enum Problem {
     Broken(String),
     /// Another folder on the list holds a program with the same id: that program's name.
     SameId(String),
+    /// It holds a script (`Manifest::is_script`): its name. Until 2026-12-22 the Toolbox could start those.
+    Script(Text),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -381,7 +298,7 @@ pub enum Updating {
 /// Whether a program can be updated from here.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Updatable {
-    /// Its manifest names no repository or no key: it cannot be updated (a script copied by hand, Last Bastion).
+    /// Its manifest names no repository or no key: it cannot be updated (Last Bastion).
     No,
     /// It is built on this PC (a `dist\` below its sources): the hint "run build.ps1" instead of the button.
     Built,
@@ -494,6 +411,8 @@ pub fn load(settings: &Settings, base: &Path, old: &[Entry]) -> (Vec<Entry>, Vec
         let folder = resolve(base, stored);
         let lost = |problem| Missing { stored: stored.clone(), folder: folder.clone(), problem };
         match Manifest::read(&folder) {
+            // It takes no id: a program with the same one can be on the list. Nothing is written into its folder.
+            Ok(Some(found)) if found.manifest.is_script() => missing.push(lost(Problem::Script(found.manifest.name))),
             Ok(Some(found)) => {
                 if let Some(first) = programs.iter().find(|e| e.id() == found.manifest.id) {
                     missing.push(lost(Problem::SameId(first.manifest.name.get(i18n::FALLBACK).to_string())));
@@ -503,8 +422,7 @@ pub fn load(settings: &Settings, base: &Path, old: &[Entry]) -> (Vec<Entry>, Vec
                 let before = old.iter().find(|e| e.id() == found.manifest.id);
                 let run = before.map(|e| e.run.clone()).unwrap_or_default();
                 let files = before.filter(|e| e.home == found.home).map(|e| e.files.clone()).unwrap_or_default();
-                let mut entry = Entry { stored: stored.clone(), folder: folder.clone(), home: found.home, manifest: found.manifest, kind, options: BTreeMap::new(), run, autostart: None, files };
-                entry.read_options();
+                let mut entry = Entry { stored: stored.clone(), folder: folder.clone(), home: found.home, manifest: found.manifest, kind, run, autostart: None, files };
                 entry.read_autostart();
                 programs.push(entry);
             }
@@ -528,11 +446,20 @@ pub struct Conflict {
 pub struct Added {
     /// Names of the programs that are new on the list.
     pub added: Vec<Text>,
-    /// Programs that were on the list already (the same folder).
+    /// Folders that were on the list already.
     pub known: usize,
     pub conflicts: Vec<Conflict>,
     /// Manifests that could not be read.
     pub broken: Vec<String>,
+    /// Names of the scripts found: they never come onto the list.
+    #[serde(default)]
+    pub scripts: Vec<Text>,
+}
+
+/// Is this folder on the list? Goes by the stored lines, not by the programs: a folder that could not be read when the
+/// list was loaded is there all the same.
+fn is_stored(settings: &Settings, base: &Path, folder: &Path) -> bool {
+    settings.programs.iter().any(|stored| same_folder(&resolve(base, stored), folder))
 }
 
 /// Adds the program in `folder` – or, if the folder holds none itself, every program one level below it.
@@ -545,8 +472,15 @@ pub fn add(settings: &mut Settings, programs: &[Entry], base: &Path, folder: &Pa
         if found.manifest.id == OWN_ID {
             continue;
         }
+        if found.manifest.is_script() {
+            result.scripts.push(found.manifest.name);
+            continue;
+        }
+        if is_stored(settings, base, &folder) {
+            result.known += 1;
+            continue;
+        }
         match listed.iter().find(|(id, _)| id == &found.manifest.id) {
-            Some((_, there)) if same_folder(there, &folder) => result.known += 1,
             Some((_, there)) => result.conflicts.push(Conflict { name: found.manifest.name, listed: there.clone(), new: folder }),
             None => {
                 settings.programs.push(store_path(base, &folder));
@@ -558,13 +492,18 @@ pub fn add(settings: &mut Settings, programs: &[Entry], base: &Path, folder: &Pa
     result
 }
 
-/// The answer to a conflict: this folder takes the place of the one that holds the same program.
+/// The answer to a conflict: this folder takes the place of the one that holds the same program. A script is refused.
 pub fn replace(settings: &mut Settings, programs: &[Entry], base: &Path, folder: &Path) -> Result<(), String> {
     let found = Manifest::read(folder)?.ok_or("no program.json")?;
-    if let Some(listed) = programs.iter().find(|e| e.id() == found.manifest.id) {
+    if found.manifest.is_script() {
+        return Err(t!("toast.script", names = found.manifest.name.get(&i18n::language())));
+    }
+    if let Some(listed) = programs.iter().find(|e| e.id() == found.manifest.id && !same_folder(&e.folder, folder)) {
         settings.programs.retain(|s| s != &listed.stored);
     }
-    settings.programs.push(store_path(base, folder));
+    if !is_stored(settings, base, folder) {
+        settings.programs.push(store_path(base, folder));
+    }
     Ok(())
 }
 
@@ -620,7 +559,7 @@ mod tests {
         let dir = temp("autostart");
         write(dir.join("P.exe"), "");
         let manifest = Manifest::parse(r#"{"id":"plus","name":"Plus","exe":"P.exe","protocol":1,"background":true}"#).unwrap();
-        let mut e = Entry { stored: String::new(), folder: dir.clone(), home: dir.clone(), kind: manifest.kind(), manifest, options: BTreeMap::new(), run: Run::default(), autostart: None, files: Files::default() };
+        let mut e = Entry { stored: String::new(), folder: dir.clone(), home: dir.clone(), kind: manifest.kind(), manifest, run: Run::default(), autostart: None, files: Files::default() };
         assert!(e.has_autostart());
         let noted = |state, target: PathBuf| Some(autostart::Entry { state, target: Some(target) });
         assert!(!e.autostart_is_mine(), "nothing noted");
@@ -634,11 +573,11 @@ mod tests {
         e.autostart = noted(Autostart::On, std::env::current_exe().unwrap());
         assert!(!e.autostart_is_mine(), "another copy's entry");
         // Only background kit programs have the switch.
-        let script = Manifest::parse(r#"{"id":"s","name":"S","run":"s.ps1"}"#).unwrap();
-        let mut s = Entry { kind: script.kind(), manifest: script, autostart: None, ..e.clone() };
-        assert!(!s.has_autostart());
-        s.read_autostart();
-        assert_eq!(s.autostart, None);
+        let plain = Manifest::parse(r#"{"id":"s","name":"S","exe":"S.exe","background":true}"#).unwrap();
+        let mut plain = Entry { kind: plain.kind(), manifest: plain, autostart: None, ..e.clone() };
+        assert!(!plain.has_autostart());
+        plain.read_autostart();
+        assert_eq!(plain.autostart, None);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -676,9 +615,9 @@ mod tests {
     fn a_look_at_the_files() {
         let root = temp("files");
         write(root.join("P/program.json"), r#"{"id":"p","name":"P","exe":"P.exe","protocol":1}"#);
-        write(root.join("S/program.json"), r#"{"id":"s","name":"S","run":"s.ps1","launch":"uplay://launch/410/0"}"#);
+        write(root.join("S/program.json"), r#"{"id":"s","name":"S","exe":"bin/S.exe"}"#);
         write(root.join("P/P.exe"), "12345");
-        write(root.join("S/s.ps1"), "");
+        write(root.join("S/bin/S.exe"), "");
         let settings = Settings { programs: vec!["P".into(), "S".into()], ..Default::default() };
         let (mut programs, _) = load(&settings, &root, &[]);
         assert!(programs.iter().all(|e| e.files == Files::default()), "loading looks at nothing");
@@ -687,13 +626,15 @@ mod tests {
         let (time, length) = seen.exe.unwrap();
         assert!(time > 1_700_000_000_000 && length == 5, "{time} {length}");
         assert_eq!(seen, Files { looked: true, exe: seen.exe, ..Default::default() });
-        // The script is there; its link is nothing that could be missing.
-        assert_eq!(programs[1].look(), Files { looked: true, ..Default::default() });
+        // A plain exe, one folder further down.
+        let plain = programs[1].look();
+        assert!(plain.exe.is_some_and(|(_, length)| length == 0));
+        assert_eq!(plain, Files { looked: true, exe: plain.exe, ..Default::default() });
 
         write(root.join("P/README.md"), "");
         write(root.join("P/data/log.txt"), "");
         write(root.join("P/data/settings.json"), "{}");
-        std::fs::remove_file(root.join("S/s.ps1")).unwrap();
+        std::fs::remove_file(root.join("S/bin/S.exe")).unwrap();
         assert_eq!(programs[0].look(), Files { looked: true, exe: seen.exe, start_missing: false, readme: Some(root.join("P/README.md")), log: true, settings: true, ..Default::default() });
         assert!(programs[1].look().start_missing);
         std::fs::remove_file(root.join("P/P.exe")).unwrap();
@@ -761,7 +702,8 @@ mod tests {
     fn add_remove_and_the_same_program_twice() {
         let root = temp("add");
         let base = root.join("Toolbox").join("dist");
-        write(root.join("Script/program.json"), r#"{"id":"script","name":"Script","run":"a.ps1","options":{"Pos":{"values":["Left","Right"],"default":"Right"}}}"#);
+        write(root.join("Tool/program.json"), r#"{"id":"tool","name":"Tool","exe":"T.exe"}"#);
+        write(root.join("Script/program.json"), r#"{"id":"script","name":"Script","run":"a.ps1"}"#);
         write(root.join("Game/dist/program.json"), r#"{"id":"game","name":{"de":"Spiel","en":"Game"},"exe":"Game.exe"}"#);
         write(root.join("Toolbox/dist/program.json"), r#"{"id":"toolbox","name":"Windows Toolbox","exe":"Toolbox.exe"}"#);
         write(root.join("Copy/program.json"), r#"{"id":"game","name":"Game (copy)","exe":"Game.exe"}"#);
@@ -771,11 +713,12 @@ mod tests {
         let mut settings = Settings::default();
         let added = add(&mut settings, &[], &base, &root);
         // "Copy" and "Game" hold the same id: the first one found is added, the other one is a conflict to ask about.
-        assert_eq!(settings.programs, [r"..\..\Copy", r"..\..\Script"]);
+        assert_eq!(settings.programs, [r"..\..\Copy", r"..\..\Tool"]);
         assert_eq!((added.added.len(), added.conflicts.len(), added.broken.len()), (2, 1, 1));
+        assert_eq!(added.scripts, ["Script".into()], "said, but not on the list");
         assert!(same_folder(&added.conflicts[0].listed, &root.join("Copy")));
         let (programs, missing) = load(&settings, &base, &[]);
-        assert_eq!(programs.iter().map(Entry::id).collect::<Vec<_>>(), ["game", "script"]);
+        assert_eq!(programs.iter().map(Entry::id).collect::<Vec<_>>(), ["game", "tool"]);
         assert!(missing.is_empty());
 
         // Should both ever stand in the file, the second one shows as a problem instead of a second entry.
@@ -802,49 +745,80 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    /// A script on an old list: a folder with a reason, which takes no id. It never comes onto the list again.
     #[test]
-    fn a_script_s_options() {
-        let root = temp("options");
-        write(root.join("Script/program.json"), r#"{"id":"script","name":"Script","run":"a.ps1","options":{"Pos":{"values":["Left","Right"],"default":"Right"}}}"#);
-        write(root.join("Script/data/settings.json"), r#"{"Pos": "Nowhere", "other": 1}"#);
-        let settings = Settings { programs: vec![root.join("Script").to_string_lossy().into_owned()], ..Default::default() };
-        let (mut programs, _) = load(&settings, &root, &[]);
-        let script = &mut programs[0];
-        assert_eq!(script.options["Pos"], "Right", "an invalid saved value falls back to the default");
-        assert!(script.set_option("Pos", "Up".into()).is_err());
-        assert!(script.set_option("Size", "Left".into()).is_err());
-        script.set_option("Pos", "Left".into()).unwrap();
-        let saved: Value = serde_json::from_str(&std::fs::read_to_string(root.join("Script/data/settings.json")).unwrap()).unwrap();
-        assert_eq!(saved, serde_json::json!({"Pos": "Left", "other": 1}));
+    fn a_script_is_no_program() {
+        i18n::load(include_str!("../assets/i18n.json"));
+        let root = temp("script");
+        const RAYMAN: &str = r#"{"id":"rayman","name":{"de":"Rayman (Skript)","en":"Rayman (script)"},"exe":"R.exe","run":"r.ps1","options":{"Pos":{"values":["Left"]}}}"#;
+        write(root.join("Script/program.json"), RAYMAN);
+        write(root.join("Rayman/program.json"), r#"{"id":"rayman","name":"Rayman","exe":"R.exe"}"#);
+        let mut settings = Settings { programs: vec!["Script".into()], ..Default::default() };
+        let before = settings.clone();
+        let (programs, missing) = load(&settings, &root, &[]);
+        assert!(programs.is_empty());
+        let [Missing { stored, folder, problem: Problem::Script(name) }] = &missing[..] else { panic!("{missing:?}") };
+        assert_eq!((stored.as_str(), folder, name.get("de"), name.get("en")), ("Script", &root.join("Script"), "Rayman (Skript)", "Rayman (script)"));
+        let sent = serde_json::to_value(&missing[0]).unwrap();
+        assert_eq!(sent["problem"]["problem"], "script");
+        assert_eq!(serde_json::from_value::<Missing>(sent).unwrap(), missing[0]);
+
+        // Added again, on the list or not: its name is noted, nothing else.
+        for mut list in [settings.clone(), Settings::default()] {
+            let as_it_was = list.clone();
+            let added = add(&mut list, &programs, &root, &root.join("Script"));
+            assert_eq!(added, Added { scripts: vec![name.clone()], ..Default::default() });
+            assert_eq!(list, as_it_was);
+            let refused = replace(&mut list, &programs, &root, &root.join("Script")).unwrap_err();
+            assert!(refused.contains("Rayman (") && refused != "toast.script", "{refused}");
+            assert_eq!(list, as_it_was);
+        }
+
+        // The program with the same id: no conflict with the script.
+        let added = add(&mut settings, &programs, &root, &root);
+        assert_eq!((added.added.len(), added.conflicts.len(), added.known, added.scripts.len()), (1, 0, 0, 1));
+        assert_eq!(settings.programs, [&before.programs[..], &["Rayman".into()]].concat());
+        let (programs, missing) = load(&settings, &root, &[]);
+        assert_eq!((programs.len(), missing.len()), (1, 1));
         std::fs::remove_dir_all(&root).ok();
     }
 
-    /// A script's page as data, and how the script is started.
+    /// A folder that could not be read when the list was loaded stands on it all the same: it is not stored twice.
     #[test]
-    fn a_script_s_page_and_command() {
-        let root = temp("script");
-        let manifest = r#"{"id":"rayman","name":"Rayman","run":"r.ps1","hint":{"de":"Erst im Spiel einstellen","en":"Set it in the game first"},
-            "options":{"Pos":{"values":["Left","Center"],"default":"Center","label":{"de":"Position","en":"Position"},"value_labels":{"Left":{"de":"Links","en":"Left"}}}}}"#;
-        write(root.join("New Layout/program.json"), manifest);
-        write(root.join("New Layout/r.ps1"), "");
+    fn an_unreadable_folder_is_stored_only_once() {
+        let root = temp("twice");
+        const GAME: &str = r#"{"id":"game","name":"Game","exe":"G.exe"}"#;
+        write(root.join("Game/program.json"), "{");
+        let settings = Settings { programs: vec!["Game".into()], ..Default::default() };
+        let (programs, missing) = load(&settings, &root, &[]);
+        assert!(programs.is_empty() && matches!(missing[0].problem, Problem::Broken(_)));
 
-        let new = Settings { programs: vec![root.join("New Layout").to_string_lossy().into_owned()], ..Default::default() };
-        let (programs, _) = load(&new, &root, &[]);
-        let page = serde_json::to_value(script_page(&programs[0], "de")).unwrap();
-        assert_eq!(page["blocks"][0], serde_json::json!({"type": "text", "text": "Erst im Spiel einstellen"}));
-        assert_eq!(page["blocks"][1]["label"], "Position");
-        assert_eq!(page["blocks"][1]["value"], "Center");
-        assert_eq!(page["blocks"][1]["options"], serde_json::json!([{"value": "Left", "label": "Links"}, {"value": "Center", "label": "Center"}]));
-        let command = script_command(&programs[0]).unwrap();
-        assert!(command.starts_with("powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \""), "{command}");
-        assert!(command.ends_with("New Layout\\r.ps1\""), "the script reads its options from its file: {command}");
+        let mut now = settings.clone();
+        let added = add(&mut now, &programs, &root, &root.join("Game"));
+        assert_eq!((added.broken.len(), added.known, &now), (1, 0, &settings), "still broken");
+        // Repaired meanwhile, and nobody has read the list again.
+        write(root.join("Game/program.json"), GAME);
+        // Written another way it is still the same folder.
+        for folder in [root.join("Game"), root.join("GAME"), root.clone()] {
+            let added = add(&mut now, &programs, &root, &folder);
+            assert_eq!((added.added.len(), added.known, &now), (0, 1, &settings), "{folder:?}");
+        }
+        replace(&mut now, &programs, &root, &root.join("Game")).unwrap();
+        assert_eq!(now, settings);
 
-        // What cannot be started says why.
-        let mut gone = programs[0].clone();
-        gone.manifest.run = Some("nothing.ps1".into());
-        assert!(script_command(&gone).unwrap_err().contains("missing"));
-        gone.manifest.run = Some("r.cmd".into());
-        assert!(script_command(&gone).unwrap_err().contains(".ps1"));
+        // Two folders with the same program on the list, the second one a problem: its folder takes the place of the first
+        // without being stored again.
+        write(root.join("Copy/program.json"), GAME);
+        let mut both = Settings { programs: vec!["Game".into(), "Copy".into()], ..Default::default() };
+        let (programs, missing) = load(&both, &root, &[]);
+        assert!(matches!(missing[0].problem, Problem::SameId(_)));
+        assert_eq!(add(&mut both, &programs, &root, &root.join("Copy")).known, 1);
+        replace(&mut both, &programs, &root, &root.join("Copy")).unwrap();
+        assert_eq!(both.programs, ["Copy"]);
+        // The one that is listed takes its own place.
+        let (programs, _) = load(&both, &root, &[]);
+        replace(&mut both, &programs, &root, &root.join("Copy")).unwrap();
+        assert_eq!(both.programs, ["Copy"]);
         std::fs::remove_dir_all(&root).ok();
     }
 }

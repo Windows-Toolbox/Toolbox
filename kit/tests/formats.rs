@@ -12,7 +12,7 @@ mod old;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use kit::manifest::{Kind, Manifest, ScriptOption, Text};
+use kit::manifest::{Kind, Manifest, Text};
 use kit::page::*;
 use kit::proto::*;
 use old::*;
@@ -311,24 +311,6 @@ fn manifests() -> Vec<(&'static str, Manifest)> {
         update_key: Some("03P/g6dXQTOEWT4LCAhPitblYen9X+e3RW/UTLgHheM=".into()),
         ..Manifest::default()
     };
-    let position = ScriptOption {
-        values: vec![json!("Left"), json!("Center")],
-        default: json!("Center"),
-        label: Some(two("Position", "Position")),
-        value_labels: BTreeMap::from([("Left".into(), two("Links", "Left")), ("Center".into(), "Mitte".into())]),
-    };
-    let script = Manifest {
-        id: "rayman_legends".into(),
-        name: "Rayman Legends".into(),
-        version: "1.1".into(),
-        category: two("Spiele", "Games"),
-        description: "Starts Rayman Legends borderless …".into(),
-        run: Some("rayman_borderless.ps1".into()),
-        launch: Some("uplay://launch/410/0".into()),
-        options: BTreeMap::from([("Pos".into(), position), ("Hz".into(), ScriptOption { values: vec![json!(60), json!(120)], default: json!(60), ..ScriptOption::default() })]),
-        hint: Some(two("Gilt ab dem nächsten Start.", "Counts from the next start on.")),
-        ..Manifest::default()
-    };
     let exe = Manifest {
         id: "last_bastion".into(),
         name: "Last Bastion".into(),
@@ -338,7 +320,7 @@ fn manifests() -> Vec<(&'static str, Manifest)> {
         other: BTreeMap::from([("later".into(), json!({"x": [1, 2.5, "three"]}))]),
         ..Manifest::default()
     };
-    vec![("manifest_kit", kit_program), ("manifest_script", script), ("manifest_exe", exe)]
+    vec![("manifest_kit", kit_program), ("manifest_exe", exe)]
 }
 
 // ---- The files ----
@@ -359,10 +341,15 @@ fn golden(kind: &str) -> BTreeMap<String, String> {
 
 const BROKE: &str = "the format broke – repair the code, never the golden file";
 
+/// The file nobody writes any more: until 2026-12-22 a manifest could also be that of a script. Old lists still hold
+/// some, so it is still read (`the_golden_manifest_of_a_script_loses_nothing`) – but today's `Manifest` has no fields of
+/// its own for what only a script had, and writes it in another order.
+const NOT_WRITTEN: &str = "manifest_script";
+
 /// Today's types write exactly the files, and there is no file nobody writes. They read them too: to the same values.
 fn write_and_read<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(kind: &str, today: Vec<(&'static str, T)>) {
     let files = golden(kind);
-    let names: BTreeSet<&str> = files.keys().map(String::as_str).collect();
+    let names: BTreeSet<&str> = files.keys().map(String::as_str).filter(|name| *name != NOT_WRITTEN).collect();
     assert_eq!(names, today.iter().map(|(name, _)| *name).collect(), "the files {kind}*");
     for (name, value) in today {
         let line = &files[name];
@@ -452,9 +439,29 @@ fn a_hello_without_fields_is_the_default() {
 }
 
 #[test]
-fn the_golden_manifests_are_of_the_three_kinds() {
-    let kinds: Vec<Kind> = golden("manifest_").values().map(|line| Manifest::parse(line).unwrap().kind()).collect();
-    assert_eq!(kinds, [Kind::Exe, Kind::Kit, Kind::Script], "exe, kit, script");
+fn the_golden_manifests_are_of_the_two_kinds() {
+    let kind = |line: &String| Manifest::parse(line).map(|m| (!m.is_script()).then(|| m.kind())).unwrap();
+    let kinds: Vec<Option<Kind>> = golden("manifest_").values().map(kind).collect();
+    assert_eq!(kinds, [Some(Kind::Exe), Some(Kind::Kit), None], "exe, kit, and the script is neither");
+}
+
+/// `NOT_WRITTEN`: a script's manifest is told apart, and written again no field is lost.
+#[test]
+fn the_golden_manifest_of_a_script_loses_nothing() {
+    let line = &golden(NOT_WRITTEN)[NOT_WRITTEN];
+    let script = Manifest::parse(line).unwrap();
+    assert!(script.is_script());
+    assert_eq!((script.id.as_str(), script.name.get("de"), &script.button), ("rayman_legends", "Rayman Legends", &None));
+    assert_eq!(script.other.keys().collect::<Vec<_>>(), ["hint", "launch", "options", "run"]);
+    let before: Value = serde_json::from_str(line).unwrap();
+    assert_eq!(serde_json::to_value(&script).unwrap(), before);
+
+    // This one has no `button`; with one it is read as ever.
+    let mut named = before;
+    named["button"] = json!({"de": "Spielen", "en": "Play"});
+    let script = Manifest::parse(&named.to_string()).unwrap();
+    assert_eq!(script.button.as_ref().map(|b| b.get("de")), Some("Spielen"));
+    assert_eq!(serde_json::to_value(&script).unwrap(), named);
 }
 
 /// The files hold every variant v1.0.1 has. Without `_` in the lists: a new variant does not compile until it is named

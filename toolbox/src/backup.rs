@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use kit::manifest::{Kind, Text};
+use kit::manifest::Text;
 use kit::update::zip;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -52,13 +52,10 @@ pub struct Named {
     pub name: Text,
 }
 
-/// The file a program keeps its settings in: a kit program's (and any exe's) `data\` next to its exe, a script's
-/// `data\` next to its manifest.
+/// The file a program keeps its settings in: `data\` next to its exe.
 pub fn settings_file(entry: &Entry) -> PathBuf {
-    match (entry.kind, entry.exe()) {
-        (Kind::Kit | Kind::Exe, Some(exe)) => exe.parent().unwrap_or(&entry.home).join("data").join("settings.json"),
-        _ => entry.options_file(),
-    }
+    let exe = entry.exe();
+    exe.as_deref().and_then(Path::parent).unwrap_or(&entry.home).join("data").join("settings.json")
 }
 
 /// The program's `data\` – what is exported of it.
@@ -192,7 +189,7 @@ mod tests {
 
     fn entry(home: &Path, json: &str) -> Entry {
         let manifest = Manifest::parse(json).unwrap();
-        Entry { stored: String::new(), folder: home.into(), home: home.into(), kind: manifest.kind(), manifest, options: Default::default(), run: Default::default(), autostart: None, files: Default::default() }
+        Entry { stored: String::new(), folder: home.into(), home: home.into(), kind: manifest.kind(), manifest, run: Default::default(), autostart: None, files: Default::default() }
     }
 
     #[test]
@@ -209,16 +206,17 @@ mod tests {
         for log in ["log.txt", "log.old.txt", "monitor.log", "x.tmp"] {
             write_file(&data_dir(&zones).join(log), b"log").unwrap();
         }
-        let script = entry(&dir.join("Script"), r#"{"id":"script","name":"Script","run":"s.ps1"}"#);
-        write_file(&script.options_file(), br#"{"Pos":"Left"}"#).unwrap();
+        // A plain exe in a folder below its manifest: `data\` lies beside the exe.
+        let plain = entry(&dir.join("Plain"), r#"{"id":"plain","name":"Plain","exe":"bin/P.exe"}"#);
+        write_file(&dir.join("Plain/bin/data/settings.json"), br#"{"Pos":"Left"}"#).unwrap();
         // Never started: nothing in data\, nothing to take along.
         let fresh = entry(&dir.join("Fresh"), r#"{"id":"fresh","name":"Fresh","exe":"F.exe","protocol":1}"#);
 
-        let (bytes, count) = export(&toolbox, &[zones.clone(), script, fresh], "2.1.1").unwrap();
+        let (bytes, count) = export(&toolbox, &[zones.clone(), plain, fresh], "2.1.1").unwrap();
         assert_eq!(count, 2);
         let contents = read(&bytes).unwrap();
         assert_eq!(contents.toolbox.unwrap()["language"], "de");
-        assert_eq!(contents.programs.keys().collect::<Vec<_>>(), ["script", "zones"]);
+        assert_eq!(contents.programs.keys().collect::<Vec<_>>(), ["plain", "zones"]);
         let names: Vec<&str> = contents.programs["zones"].1.iter().map(|(rel, _)| rel.as_str()).collect();
         assert_eq!(names, ["backup/a b.url", "login.json", "settings.json"]);
 

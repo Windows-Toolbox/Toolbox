@@ -26,15 +26,15 @@ pub(super) struct Known<'a> {
 impl<'a> Known<'a> {
     /// `older_agent`: it does not know "Open" (`Ask::Open`), so the main button stays "Stop".
     pub fn of(entry: &'a Entry, library: &Library, older_agent: bool) -> Self {
-        let target = entry.start_target();
+        let exe = entry.exe();
         Self {
             entry,
             language: i18n::language(),
             step: library.updating.get(entry.id()).map(step_text),
             steps: OnceCell::new(),
-            start_link: entry.manifest.launch.clone().or_else(|| target.as_ref().map(|t| t.to_string_lossy().into_owned())),
-            exe: entry.exe(),
-            missing: target.filter(|_| entry.files.start_missing),
+            start_link: exe.as_ref().map(|exe| exe.to_string_lossy().into_owned()),
+            missing: exe.clone().filter(|_| entry.files.start_missing),
+            exe,
             log: entry.log(),
             settings_file: crate::backup::settings_file(entry),
             own_window: entry.own_window() && !older_agent,
@@ -55,7 +55,6 @@ impl<'a> Known<'a> {
             stamp: entry.files.exe,
             kind: match entry.kind {
                 Kind::Kit => frame::Kind::Kit,
-                Kind::Script => frame::Kind::Script,
                 Kind::Exe => frame::Kind::Exe,
             },
             run: match run.running {
@@ -228,9 +227,10 @@ mod tests {
         assert_eq!(Known::of(&e, &library(vec![]), false).facts().missing, None);
         e.files = Files { looked: true, start_missing: true, ..Default::default() };
         assert_eq!(Known::of(&e, &library(vec![]), false).facts().missing, Some(exe.as_path()));
-        let mut script = entry("C:\\Nowhere\\S", r#"{"id":"s","name":"S","run":"s.ps1"}"#, Run::default());
-        script.files = e.files.clone();
-        assert_eq!(Known::of(&script, &library(vec![]), false).facts().missing, Some(Path::new("C:\\Nowhere\\S\\s.ps1")));
+        let mut plain = entry("C:\\Nowhere\\S", r#"{"id":"s","name":"S","exe":"s.exe"}"#, Run::default());
+        plain.files = e.files.clone();
+        let known = Known::of(&plain, &library(vec![]), false);
+        assert_eq!((known.facts().missing, known.facts().start_link), (Some(Path::new("C:\\Nowhere\\S\\s.exe")), Some("C:\\Nowhere\\S\\s.exe")));
     }
 
     #[test]

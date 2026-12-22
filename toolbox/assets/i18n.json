@@ -160,6 +160,10 @@
     "de": "dasselbe Programm wie „{name}“, das schon auf der Liste steht",
     "en": "the same program as “{name}”, which is on the list already"
   },
+  "gear.problem.script": {
+    "de": "das Skript „{name}“ kann die Toolbox nicht mehr starten; der Ordner bleibt, wie er ist",
+    "en": "the Toolbox can no longer start the script “{name}”; its folder stays as it is"
+  },
   "gear.tray": {
     "de": "Symbol in der Taskleiste",
     "en": "Icon in the taskbar"
@@ -212,6 +216,10 @@
   "toast.broken": {
     "de": "Nicht lesbar: {why}",
     "en": "Cannot be read: {why}"
+  },
+  "toast.script": {
+    "de": "Skripte kann die Toolbox nicht mehr starten: {names}",
+    "en": "The Toolbox can no longer start scripts: {names}"
   },
   "toast.did_not_start": {
     "de": "{name} konnte nicht gestartet werden: {why}",
