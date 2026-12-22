@@ -1,4 +1,5 @@
-//! The Overview: what needs attention, then every program with its main button – or the welcome while there is none.
+//! The Overview: what needs attention, then every program with its main button (or the welcome while there is none), then
+//! what the Toolbox had to say lately. At the first start the welcome's cards stand here too.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -10,6 +11,7 @@ use kit::ui::{Rank, Tone};
 
 use super::*;
 use crate::library::Missing;
+use crate::recent::Message;
 
 /// How long a program has to warn without a break before the Overview speaks of it. The Hardware Monitor's state follows
 /// the temperature: a short peak would make the whole page jump.
@@ -41,6 +43,8 @@ impl State {
 /// What is wrong with a program.
 #[derive(Clone, Debug, PartialEq)]
 enum Trouble {
+    /// It did not end when it was asked to. Its page has the button that ends it by force.
+    Stuck,
     Crashed,
     GaveUp,
     /// The file that Start would run. A program that still runs can go on without it.
@@ -54,11 +58,12 @@ impl Trouble {
     /// The lower number is the more urgent one.
     fn rank(&self) -> u8 {
         match self {
-            Trouble::Crashed => 0,
-            Trouble::GaveUp => 1,
-            Trouble::Missing { .. } => 2,
-            Trouble::Bad(_) => 3,
-            Trouble::Warning(_) => 4,
+            Trouble::Stuck => 0,
+            Trouble::Crashed => 1,
+            Trouble::GaveUp => 2,
+            Trouble::Missing { .. } => 3,
+            Trouble::Bad(_) => 4,
+            Trouble::Warning(_) => 5,
         }
     }
 
@@ -71,6 +76,7 @@ impl Trouble {
 
     fn text(&self, name: &str) -> String {
         match self {
+            Trouble::Stuck => t!("toast.did_not_stop", name = name),
             Trouble::Crashed => t!("home.crashed", name = name),
             Trouble::GaveUp => t!("toast.crash.gave_up", name = name),
             Trouble::Missing { file, .. } => format!("{name}: {}", t!("kit.frame.missing", file = file.display())),
@@ -90,6 +96,23 @@ enum Attention<'a> {
     Program(&'a Entry, Trouble),
 }
 
+impl Attention<'_> {
+    /// What the line says.
+    fn text(&self, language: &str) -> String {
+        match self {
+            Attention::Conflict(c) => t!("gear.conflict", name = c.name.get(language), listed = c.listed.display(), new = c.new.display()),
+            Attention::Folder(lost) => developer::problem(lost),
+            Attention::Program(entry, trouble) => trouble.text(entry.manifest.name.get(language)),
+        }
+    }
+}
+
+/// What the Toolbox had to say lately, without what stands under "Needs attention" right now (`lines`): a crash, a
+/// program that did not stop – both places say it in the same words. Such a row is there once the line above is gone.
+fn recent<'a>(library: &'a Library, lines: &[String]) -> Vec<&'a Message> {
+    library.recent.iter().filter(|m| !lines.contains(&m.text)).collect()
+}
+
 /// What needs attention, in the order it is shown – and after how long a warning that is still too young will have lasted
 /// (`None`: there is none). A program is there once, with what is most urgent. That Windows does not start it is no
 /// reason: the user may have wanted that.
@@ -102,6 +125,9 @@ fn attention<'a>(state: &'a State, library: &'a Library, now: Instant) -> (Vec<A
         let facts = known.facts();
         let says = || describe(&facts, Host::Toolbox).status.text;
         let trouble = match (facts.run, facts.missing) {
+            // Whatever it says about its workers: a process that hangs may only be serving its page, and is shown as "Not
+            // running". The same condition as on its page, which has the button.
+            _ if library.stuck.contains(entry.id()) => Trouble::Stuck,
             (Run::Crashed, _) => Trouble::Crashed,
             (Run::GaveUp, _) => Trouble::GaveUp,
             (run, Some(file)) => Trouble::Missing { file: file.into(), running: run == Run::Running },
@@ -174,9 +200,11 @@ impl App {
             muted_label(ui, t!("bar.running", running = running, all = library.programs.len()));
         }
         ui.add_space(6.0);
-        self.attention(ui, library);
+        let lines = self.attention(ui, library);
+        // The parts below have ids of their own: the focus stays where it is when something comes or goes above it.
+        let page = ui.scope_id();
         if library.programs.is_empty() {
-            return self.welcome(ui, library);
+            ui.scope_builder(UiBuilder::new().scope_id(page.with("welcome")), |ui| self.welcome(ui, library));
         }
         let language = i18n::language();
         for group in groups::programs(library) {
@@ -185,25 +213,30 @@ impl App {
             ui.label(heading);
             self.cards(ui, &group.items, library);
         }
+        if library.welcome {
+            ui.scope_builder(UiBuilder::new().scope_id(page.with("first")), |ui| self.first_start(ui, library));
+        }
+        ui.scope_builder(UiBuilder::new().scope_id(page.with("recent")), |ui| self.recent(ui, &recent(library, &lines)));
     }
 
-    /// What needs attention, the most urgent first; nothing at all if nothing does.
-    fn attention(&mut self, ui: &mut egui::Ui, library: &Library) {
+    /// What needs attention, the most urgent first; nothing at all if nothing does. Returns what the lines say.
+    fn attention(&mut self, ui: &mut egui::Ui, library: &Library) -> Vec<String> {
         let (items, wait) = attention(&self.home, library, Instant::now());
         if let Some(wait) = wait {
             // Nothing else may happen until then, and the warning has to come up all the same.
             ui.ctx().request_repaint_after(wait);
         }
         if items.is_empty() {
-            return;
+            return vec![];
         }
         let heading = ui::caption(ui, &t!("home.attention"));
         ui.label(heading);
 
         let language = i18n::language();
+        let lines: Vec<String> = items.iter().map(|item| item.text(&language)).collect();
         let (mut answered, mut place) = (None, None);
         let page = ui.scope_id();
-        for (i, item) in items.iter().enumerate() {
+        for (i, (item, text)) in items.iter().zip(&lines).enumerate() {
             // An id of its own for each: a click and the focus stay with it when something comes or goes above it.
             let id = match item {
                 Attention::Conflict(conflict) => page.with(("conflict", &conflict.new)),
@@ -212,10 +245,9 @@ impl App {
             };
             ui.scope_builder(UiBuilder::new().scope_id(id), |ui| match item {
                 Attention::Conflict(conflict) => {
-                    let text = t!("gear.conflict", name = conflict.name.get(&language), listed = conflict.listed.display(), new = conflict.new.display());
                     // There may be several of them, even about the same program: a screen reader hears which one is meant.
                     let which = format!("{} ({})", conflict.name.get(&language), conflict.new.display());
-                    ui::notice(ui, Tone::Warn, &text, |ui| {
+                    ui::notice(ui, Tone::Warn, text, |ui| {
                         for (label, replace) in [(t!("gear.conflict.keep"), false), (t!("gear.conflict.replace"), true)] {
                             let button = ui.button(&label);
                             named(ui, &button, Role::Button, &format!("{which}: {label}"));
@@ -227,14 +259,14 @@ impl App {
                     });
                 }
                 // Not on the list as a program, so nothing is lost: at once.
-                Attention::Folder(lost) => ui::notice(ui, Tone::Warn, &developer::problem(lost), |ui| {
+                Attention::Folder(lost) => ui::notice(ui, Tone::Warn, text, |ui| {
                     if remove_button(ui, &lost.folder.to_string_lossy()).clicked() {
                         self.ask(Ask::Remove { stored: lost.stored.clone() });
                     }
                 }),
                 Attention::Program(entry, trouble) => {
                     let name = entry.manifest.name.get(&language);
-                    ui::notice(ui, trouble.tone(), &trouble.text(name), |ui| {
+                    ui::notice(ui, trouble.tone(), text, |ui| {
                         if page_link(ui, name) {
                             place = Some(Place::Program(entry.id().to_string()));
                         }
@@ -252,6 +284,7 @@ impl App {
         if let Some(place) = place {
             self.place = place;
         }
+        lines
     }
 
     /// The programs of one group, side by side as far as there is room.
@@ -336,20 +369,98 @@ impl App {
         }
     }
 
-    /// Nothing on the list yet.
+    /// Nothing on the list yet. At the very first start it says what the Toolbox is, and where to begin.
     fn welcome(&mut self, ui: &mut egui::Ui, library: &Library) {
         let ctx = ui.ctx().clone();
+        let (title, text, get) = match library.welcome {
+            true => (t!("welcome.first.title"), t!("welcome.first.text"), Rank::Primary),
+            false => (t!("welcome.title"), t!("welcome.text"), Rank::Plain),
+        };
         ui.add_space(20.0);
-        ui::heading(ui, t!("welcome.title"));
+        ui::heading(ui, title);
         ui.add_space(4.0);
-        muted_label(ui, t!("welcome.text"));
+        muted_label(ui, text);
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
-            if ui.button(t!("get.open")).on_hover_text(t!("get.open.hint")).clicked() {
+            if ui::button(ui, &t!("get.open"), get).on_hover_text(t!("get.open.hint")).clicked() {
                 self.open_catalog();
             }
             self.add_button(ui, &ctx, library);
         });
+    }
+
+    /// What is good to know at the start, until "Got it" – also when there are programs already.
+    fn first_start(&self, ui: &mut egui::Ui, library: &Library) {
+        ui.add_space(12.0);
+        advice(ui, &t!("welcome.clock.title"), &t!("welcome.clock.text"), |ui| {
+            ui.add_space(LINES);
+            open_button(ui, t!("gear.tray.open"), "ms-settings:taskbar");
+        });
+        advice(ui, &t!("welcome.close.title"), &t!("welcome.close.text"), |_| {});
+        if library.awkward_place {
+            advice(ui, &t!("welcome.place.title"), &t!("welcome.place.text", folder = library.folder.display()), |_| {});
+        }
+        if ui.button(t!("welcome.done")).clicked() {
+            self.ask(Ask::Welcomed);
+        }
+    }
+
+    /// What the Toolbox had to say lately, the newest first; nothing at all without a row.
+    fn recent(&self, ui: &mut egui::Ui, rows: &[&Message]) {
+        if rows.is_empty() {
+            return;
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let heading = ui::caption(ui, &t!("home.recent"));
+            ui.label(heading);
+            let clear = ui.small_button(t!("home.recent.clear"));
+            named(ui, &clear, Role::Button, &format!("{}: {}", t!("home.recent"), t!("home.recent.clear")));
+            if clear.clicked() {
+                self.ask(Ask::ClearRecent);
+            }
+        });
+        for message in rows {
+            message_row(ui, message);
+        }
+    }
+}
+
+/// One of the welcome's cards, as wide as the page and as high as its text; `add`: what can be done about it.
+fn advice(ui: &mut egui::Ui, title: &str, text: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let edge = ui.visuals().widgets.noninteractive.bg_stroke;
+    // The edge has a room of its own here; around a program's card it lies inside.
+    let pad = PAD - egui::Vec2::splat(edge.width);
+    let card = egui::Frame::new().fill(ui::card_fill(ui)).stroke(edge).corner_radius(8.0);
+    card.inner_margin(egui::Margin::symmetric(pad.x as i8, pad.y as i8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new(title).strong());
+        muted_label(ui, text);
+        add(ui);
+    });
+    ui.add_space(GAP - ui.spacing().item_spacing.y);
+}
+
+/// One line under "Recently": whether something went wrong, when, and all of the text – beside the time, or below it where
+/// that leaves too little room.
+fn message_row(ui: &mut egui::Ui, message: &Message) {
+    const NARROWEST: f32 = 160.0;
+    let text = |ui: &mut egui::Ui| ui.add(Label::new(&message.text).wrap());
+    let beside = ui.horizontal_top(|ui| {
+        let (shape, tone) = if message.error { (ui::Shape::Triangle, Tone::Bad) } else { (ui::Shape::Ring, Tone::Muted) };
+        let mark = ui::status_line(ui, shape, tone, "");
+        // A screen reader would stop at it and have nothing to read.
+        ui.ctx().accesskit_node_builder(mark.id, |node| node.set_hidden());
+        let color = ui::muted(ui);
+        ui.add(Label::new(RichText::new(&message.at).color(color)).wrap());
+        let beside = ui.available_width() >= NARROWEST;
+        if beside {
+            text(ui);
+        }
+        beside
+    });
+    if !beside.inner {
+        text(ui);
     }
 }
 
@@ -399,6 +510,7 @@ mod tests {
         let off = kit::autostart::Entry { state: Autostart::DisabledByWindows, target: Some("C:\\Nowhere\\P\\P.exe".into()) };
         let library = Library {
             missing: vec![lost("Gone"), lost("Away")],
+            stuck: ["hung".to_string(), "deaf".to_string()].into(),
             ..library(vec![
                 program("well", running(Health::Ok, "all fine")),
                 program("warm", running(Health::Warn, "82 °C")),
@@ -411,6 +523,9 @@ mod tests {
                 Entry { autostart: Some(off), ..program("off", Runs::default()) },
                 program("mute", running(Health::Bad, " Running ")),
                 program("tired", gave_up),
+                program("hung", running(Health::Ok, "")),
+                // It hangs while it only serves its page, and its file is gone too.
+                without_file(program("deaf", Runs { running: Some(false), ..Default::default() })),
             ])
         };
         let mut state = State { conflicts: vec![conflict("D:\\A"), conflict("D:\\B")], ..Default::default() };
@@ -422,6 +537,8 @@ mod tests {
             "conflict D:\\B",
             "folder Gone",
             "folder Away",
+            "hung Stuck",
+            "deaf Stuck",
             "fell Crashed",
             "again GaveUp",
             "tired GaveUp",
@@ -441,6 +558,45 @@ mod tests {
         for library in [library(vec![]), library(vec![program("well", running(Health::Ok, "")), program("new", Runs::default())])] {
             assert_eq!(attention(&state, &library, Instant::now()), (vec![], None));
         }
+    }
+
+    /// Whatever else is known about it – and only as long as the agent says so.
+    #[test]
+    fn stuck_counts_in_every_state() {
+        let stopped = Runs { running: Some(false), ..Default::default() };
+        let states = [
+            Runs::default(),
+            stopped.clone(),
+            running(Health::Ok, ""),
+            running(Health::Warn, "82 °C"),
+            running(Health::Bad, ""),
+            Runs { crashed: true, ..stopped.clone() },
+            Runs { crashed: true, gave_up: true, ..stopped },
+        ];
+        for run in states {
+            let mut library = Library { stuck: ["p".to_string()].into(), ..library(vec![program("p", run.clone()), program("other", Runs::default())]) };
+            let state = State::default();
+            let (items, wait) = attention(&state, &library, Instant::now());
+            assert_eq!((short(&items), wait), (vec!["p Stuck".into()], None), "{run:?}");
+            let Attention::Program(_, trouble) = &items[0] else { unreachable!() };
+            assert_eq!(trouble.tone(), Tone::Bad);
+            library.stuck = ["gone".to_string()].into();
+            assert!(!short(&attention(&state, &library, Instant::now()).0).contains(&"p Stuck".into()), "{run:?}");
+        }
+    }
+
+    /// Only what stands there word for word is left out, and the rest keeps its order.
+    #[test]
+    fn a_row_that_stands_above_is_left_out() {
+        let message = |text: &str| Message { text: text.into(), ..Default::default() };
+        let library = Library { recent: ["Game crashed.", "a", "Game crashed", "b"].map(message).into(), ..library(vec![]) };
+        let rows = |lines: &[&str]| {
+            let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+            recent(&library, &lines).iter().map(|m| m.text.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(rows(&[]), ["Game crashed.", "a", "Game crashed", "b"]);
+        assert_eq!(rows(&["Game crashed.", "ab"]), ["a", "Game crashed", "b"]);
+        assert_eq!(rows(&["b", "Game crashed", "a", "Game crashed."]), Vec::<String>::new());
     }
 
     #[test]
