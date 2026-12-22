@@ -18,7 +18,6 @@ planned next stands in [DESIGN.md](DESIGN.md); this file describes what exists t
 | **Cube Game** | [Cube-Game](https://github.com/Windows-Toolbox/Cube-Game) | Arena shooter: the game window keeps shrinking, shots against its edges push them back out (WASD + mouse) | kit program |
 | **Multiclaude** | [Multiclaude](https://github.com/Windows-Toolbox/Multiclaude) | Switches with one click which Claude subscription the next `claude` in any terminal starts with; the tray shows the Claude logo with the active account's number, a click goes to the next account | kit program |
 | **Last Bastion** | [Last-Bastion](https://github.com/Windows-Toolbox/Last-Bastion) | Real-time strategy game; only its `program.json` ties it to the Toolbox | external exe |
-| *Script example* | `template\script\` here | The former Rayman Legends script (replaced by Screen Zones), kept as the example of a small script program | script |
 
 Each program's README describes how to set it up, use it and how it works.
 
@@ -28,7 +27,9 @@ Each program's README describes how to set it up, use it and how it works.
 [releases](https://github.com/Windows-Toolbox/Toolbox/releases), unpack it into a folder of its own (not inside
 *Program Files*) and double-click `Toolbox.exe`. The exe is not signed (that costs money), so Windows SmartScreen
 may warn once at the first start: *More info → Run anyway*. Programs then come with one click under **Get
-programs**; updates with **Update** – both checked against the release key.
+programs**; updates with **Update** – both checked against the release key. The first start shows a short welcome; it
+goes with **Got it**. Choose a folder that stays, for example `C:\Tools`: if the Toolbox lies in Downloads, Documents, on
+the desktop or in OneDrive, the welcome says so.
 
 **From source** (needs [Rust](https://rustup.rs)):
 
@@ -57,14 +58,18 @@ Extras (each with its icon and what it is doing), and at the bottom **Get progra
 stands beside it. The window opens on the Overview.
 
 **The Overview** first shows what needs attention, if anything does – a program that crashed, one that is not well, a folder
-that is gone – and then a card for every program with its status, its main button and "Page ›".
+that is gone, one that could not be stopped – and then a card for every program with its status, its main button and "Page ›".
+Below, **Recently** lists the last messages, so none is missed while the window is closed; **Clear** empties it.
 
 **A program's page** has the same frame around it for all programs:
 
 - its status (running, not running, crashed – a program whose connection broke off without saying goodbye) with the
   program's own words,
 - one **main button**: **Start** (or the program's own word, "Play") – while it runs **Stop**, or **Open** if the program has a
-  window of its own; after a crash **Restart**,
+  window of its own; after a crash **Restart**. If a program does not start or does not stop, a message says so,
+- **End by force** if a program does not react to being stopped – what it has not saved is lost,
+- **Download again** if its exe is gone, for example because a virus scanner took it; its settings stay,
+- **Last crash** with date and time, for 14 days,
 - the **⋯ menu** with the rest: Stop, Restart, **Open folder**, **Open log**, **Open settings file**, **README**, Update, and
   **Remove from the list …**, which asks first (the folder stays untouched, and a running program keeps running),
 - **Start with Windows** for programs that keep running in the background – off until switched on. If Windows has
@@ -78,7 +83,7 @@ that is gone – and then a card for every program with its status, its main but
 
 A kit program's page shows its settings; a change takes effect in the running program at once. A stopped program
 can be configured as well: the Toolbox starts it without its work, only to show the page, and it ends again when
-the page is left. A script's page shows its hint and its options. A long page may have tabs, and a red button that
+the page is left. A long page may have tabs, and a red button that
 deletes something asks first. Everything can be reached with Tab; a frame shows where you are.
 
 **A double-click on a program that already runs** opens its settings – in the Toolbox if it runs, else in a small window
@@ -92,8 +97,9 @@ with its status and its own entries (Start, Stop, Restart, Settings, whatever th
 shows icons of its own, with and without the Toolbox – its live displays (the temperatures) or its symbol. Windows 11 hides new icons in the
 overflow (`^`) – the settings explain how to show it and have a button for the Windows settings page.
 
-**Get programs**: the signed list in this repo, `programs.json`, loaded from GitHub when you open the page. "Get" installs a
-program into `programs\<id>\` next to `Toolbox.exe`; **Update all** brings every program up to date, one after the other.
+**Get programs**: the signed list in this repo, `programs.json`, loaded from GitHub when you open the page. It says what a program
+needs before you get it (Steam, Discord, admin rights once …). "Get" installs a program into `programs\<id>\` next to
+`Toolbox.exe`; **Update all** brings every program up to date, one after the other.
 
 **Settings**: colours (dark, light, like Windows – a new installation starts like Windows), language (German, English), size
 (also Ctrl + mouse wheel); for the Toolbox itself **Start the Toolbox with Windows** (only the tray icon), **Show in the Start
@@ -111,10 +117,14 @@ the same size. Also there:
   which folders you can now simply delete and opens the Toolbox's. What a program set up with admin rights itself (the Hardware Monitor's task, PawnIO) stays.
 
 **Two copies of one program**: a program is known by its `id`, and only one copy of it can be on the list. Adding a
-second one (your own build next to a release) asks which of the two to keep.
+second one (your own build next to a release) asks which of the two to keep. If a copy from another folder runs, the
+Toolbox leaves it alone.
+
+**Two copies of the Toolbox**: only one can run. If you start one from another folder, a message says which one is running,
+and then that one's window opens.
 
 **Your data**: `dist\data\settings.json` (look, language, the list of program folders), `dist\data\window.json` (where
-the window stood) and `dist\data\log.txt`. The folders are remembered relative to the Toolbox where possible, so
+the window stood), `dist\data\recent.json` (the last messages and crashes) and `dist\data\log.txt`. The folders are remembered relative to the Toolbox where possible, so
 moving everything together keeps the list valid. Every program keeps its own settings in its own `dist\data\`;
 Settings → Back up settings takes all of them along in one zip.
 
@@ -125,8 +135,14 @@ Everything the Toolbox can do today, to go through by hand after a rebuild:
 - [ ] Double-click opens the window; a second double-click brings the same window to the front
 - [ ] The bar at the left: every program in its group with icon and status; Overview, Get programs, Settings
 - [ ] The Overview: a card per program, its button works, "Page ›" leads to the page; a crashed program stands on top
+- [ ] The first start (an empty `data\`): the welcome, its button for the Windows settings, "Got it" – it does not come back
+- [ ] Recently: a message that came while the window was closed stands there; Clear empties it
 - [ ] The window opens where it was closed, in the same size, also maximised
 - [ ] Start, Stop, Restart (in ⋯) – for a kit program and a game; Open for the Hardware Monitor and a running Cube Game
+- [ ] A program from a release whose exe was renamed: "… is missing", and "Download again" brings it back
+- [ ] A program that hangs: "could not be stopped" on the Overview and its page, End by force ends it
+- [ ] End a program in Task Manager: "Crashed", then "Last crash" on its page
+- [ ] Shut Windows down and start it again: no program is said to have crashed
 - [ ] A setting on a program's page takes effect at once; a stopped program shows its page too
 - [ ] Text typed into a field is kept when another program, place or tab is clicked, or the window is closed
 - [ ] A second double-click on a running program (Kit Demo) opens its settings, with and without the Toolbox
@@ -134,59 +150,21 @@ Everything the Toolbox can do today, to go through by hand after a rebuild:
 - [ ] Start with Windows and Restart after a crash, on and off
 - [ ] ⋯: Open folder, README, Remove from the list (asks first) and add it again (Settings → For developers)
 - [ ] Colours, language and size – also with Ctrl + mouse wheel; running programs follow
-- [ ] Get programs shows the list in its groups; Update (in ⋯) says "built here" or finds a release
+- [ ] Get programs shows the list in its groups and what a program needs; Update (in ⋯) says "built here" or finds a release
 - [ ] Export, then Import shows its plan before anything changes
 - [ ] Clean up lists first; Uninstall all lists first (cancel it)
 - [ ] The tray icon: tooltip with status lines, menu with every program, Quit and Restart the Toolbox
 - [ ] Closing the window ends nothing
+- [ ] A Toolbox.exe from another folder says that one is running already, then opens that one's window
 
-## Three kinds of programs
+## Two kinds of programs
 
 | Kind | What you write | What the Toolbox can do |
 |---|---|---|
-| **Script** | `program.json` with `run` + a `.ps1` | start it without a window, show "running", stop it with everything it started, options on its page |
-| **External exe** | `program.json` with `exe`, in the other program's repo | start it, show "running" (by its process), open its folder |
+| **External exe** | `program.json` with `exe`, in the other program's repo | start it, show "running" (by its process), open its folder, update it if it names its repository and key |
 | **Kit program** | a Rust program using `toolbox-kit` | all of the above + its settings page inside the Toolbox, live status, its menu under the tray icon, a clean stop, language and look |
 
 All fields of `program.json`: [DESIGN.md 15.3](DESIGN.md#153-programjson).
-
-### A small script
-
-A PowerShell script becomes a program with its own page without a line of UI code. It gets a folder of its own
-(ideally a repo of its own) holding only `program.json` and the script. The example is `template\script\` – copy the
-folder and add it in the Toolbox to try it:
-
-```json
-{
-  "id": "rayman_legends",
-  "name": "Rayman Legends",
-  "version": "1.1",
-  "category": { "de": "Spiele", "en": "Games" },
-  "description": { "de": "Kurze Beschreibung", "en": "Short description" },
-  "run": "rayman_borderless.ps1",
-  "launch": "uplay://launch/410/0",
-  "button": { "de": "Spielen", "en": "Play" },
-  "hint": { "de": "Was vorher im Spiel einzustellen ist …", "en": "What to set in the game first …" },
-  "options": {
-    "Pos": {
-      "values": ["Left", "Center", "Right"], "default": "Center",
-      "label": { "de": "Position", "en": "Position" },
-      "value_labels": { "Left": { "de": "Links", "en": "Left" } }
-    }
-  }
-}
-```
-
-- `run`: the `.ps1` the Toolbox starts **without a window**, in the script's folder. Stop ends it together with
-  everything it started.
-- `launch` (optional): opened after the script – a game (`uplay://…`, `steam://rungameid/…`), a web page or a
-  program.
-- Texts are a string or one per language (`{ "de": …, "en": … }`). `hint` stands on the page above the options – the
-  place for instructions. `button` labels the start button.
-- `options` (optional): one choice per option on the page. The Toolbox saves them in `data\settings.json` in the
-  script's folder (`{"Pos": "Left"}`); the script reads them there – at its start and, if a change should take
-  effect at once, while it runs (example: `Update-Pos` in `rayman_borderless.ps1`). `data\` belongs into the
-  `.gitignore`.
 
 ### A kit program
 
@@ -218,8 +196,7 @@ Toolbox/
 ├─ demo/             Kit Demo: the smallest kit program – the kit's tests talk to it
 ├─ sign/             the developer's signing tool behind every release.ps1
 ├─ template/
-│  ├─ kit-program/   the template of a new kit program
-│  └─ script/        the example of a script program
+│  └─ kit-program/   the template of a new kit program
 └─ dist/             (ignored) the installed Toolbox and its data\
 ```
 

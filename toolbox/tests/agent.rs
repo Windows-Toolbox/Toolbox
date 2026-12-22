@@ -1,6 +1,6 @@
 //! The agent, tested without a window and without a tray icon (DESIGN.md 13): start it in the background, talk
 //! to its pipe the way the window does, look at what it answers and at the files it writes. Everything runs in a
-//! sandbox – its own pipe and job names, its own data folder – so a Toolbox that is really in use is never touched.
+//! sandbox – its own pipe names, its own data folder – so a Toolbox that is really in use is never touched.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process};
@@ -1319,7 +1319,10 @@ fn download_again_without_a_source() {
     window.send(&json!({"type": "fetch", "id": "toolbox"})).unwrap();
     window.send(&json!({"type": "fetch", "id": "fake_kit"})).unwrap();
     assert_eq!(toast(&window), "Fake could not be got: the program names no repository or no key for updates");
-    assert_eq!(library(&window, |_| true)["updating"], json!({}));
+    // The end of the last step came before the message, and nothing else need come by itself: a change of the look brings the
+    // library once more.
+    window.send(&json!({"type": "look", "language": "en", "theme": "dark", "zoom": 1.5})).unwrap();
+    assert_eq!(library(&window, |l| l["settings"]["zoom"] == json!(1.5))["updating"], json!({}));
     window.send(&json!({"type": "quit"})).unwrap();
     toolbox.wait_exit();
 }

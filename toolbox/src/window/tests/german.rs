@@ -50,6 +50,17 @@ fn every_place_fits() {
     }
 }
 
+/// Everything there is to press since 2026-12-22, by its German name.
+#[test]
+fn the_whole_way() {
+    if !german("the_whole_way") {
+        return;
+    }
+    whole_way::at_every_size("de");
+    let words = ["welcome.done", "home.recent.clear", "kit.frame.force", "kit.frame.fetch", "gear.tray.open"].map(|id| i18n::text(id));
+    assert_eq!(words, ["Verstanden", "Leeren", "Beenden erzwingen", "Neu herunterladen", "Windows-Einstellungen öffnen"]);
+}
+
 /// At the size the window opens with, with the text at 150 % – and the smallest window as it is.
 #[test]
 fn pictures() {
@@ -75,7 +86,10 @@ fn pictures() {
         change(h, |l| drop(l.updating.insert("hardware_monitor".into(), Updating::Downloading("1.0.4".into()))));
     };
     shot("overview", SIZE, 1.5, Place::Overview, &|_| {});
-    shot("get", SIZE, 1.5, Place::Get, &fill);
+    shot("get", SIZE, 1.5, Place::Get, &|h| {
+        lock(&h.state().shared).catalog = Some(Ok(vec![offer("game", "Game"), offer("new_one", "New one"), offer("cube_game", "Cube Game")]));
+        h.run_steps(4);
+    });
     shot("settings", SIZE, 1.5, Place::Settings, &|_| {});
     shot("program", SIZE, 1.5, hardware_monitor(), &with_page);
     shot("program_updating", SIZE, 1.5, hardware_monitor(), &updating);

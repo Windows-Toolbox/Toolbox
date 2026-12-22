@@ -482,6 +482,47 @@ fn a_stuck_program_is_named_also_when_it_does_not_run() {
     assert_eq!(h.state().place, program_page("demo"));
 }
 
+/// The line on the Overview and the red button on the page go together, whatever else is known about the program: neither
+/// is ever there without the other, and the line leads to the button.
+#[test]
+fn the_overview_and_the_page_agree_about_a_stuck_program() {
+    const LINE: &str = "Demo could not be stopped.";
+    let stopped = Run { running: Some(false), ..Default::default() };
+    let runs = |state| Run { running: Some(true), state, text: "52 °C".into(), ..Default::default() };
+    let states = [
+        Run::default(),
+        stopped.clone(),
+        runs(Health::Ok),
+        runs(Health::Warn),
+        runs(Health::Bad),
+        Run { crashed: true, ..stopped.clone() },
+        Run { crashed: true, gave_up: true, ..stopped },
+    ];
+    let (mut h, agent) = open("agree", SIZE, library(vec![demo("demo")]), None);
+    for run in states {
+        for (there, stuck) in [(true, true), (true, false), (false, true), (false, false)] {
+            let at = format!("{run:?}, its exe is there: {there}, stuck: {stuck}");
+            change(&mut h, |l| {
+                l.programs[0] = Entry { run: run.clone(), ..demo("demo") };
+                if !there {
+                    l.programs[0] = without_file(l.programs[0].clone());
+                }
+                l.stuck = if stuck { ["demo".to_string()].into() } else { Default::default() };
+            });
+            go(&mut h, "Overview");
+            assert_eq!(on_the_page(&h, LINE), stuck as usize, "{at}: the line");
+            click_first_link(&mut h, "Demo");
+            assert_eq!(h.state().place, program_page("demo"), "{at}");
+            assert_eq!(h.query_by_role_and_label(Role::Button, "End by force").is_some(), stuck, "{at}: the button");
+            assert_eq!(says(&h, "Demo does not react to being stopped."), stuck, "{at}: the notice");
+            if stuck {
+                click(&mut h, Role::Button, "End by force");
+                assert_eq!(agent.read::<Ask>(), Some(Ask::ForceEnd { id: "demo".into() }), "{at}");
+            }
+        }
+    }
+}
+
 // ---------- the welcome ----------
 
 const FIRST: &str = "Welcome to the Windows Toolbox";

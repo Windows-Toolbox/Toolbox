@@ -24,7 +24,7 @@ use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentProcess, Ope
 pub const TOOLBOX: &str = "toolbox";
 
 /// Tests run next to the programs that are really in use. The internal environment variable `TOOLBOX_SANDBOX`
-/// gives every name Windows knows (pipes, jobs) a suffix, so the two never meet. Empty outside of tests.
+/// gives every name Windows knows (pipes, scheduled tasks) a suffix, so the two never meet. Empty outside of tests.
 pub fn sandbox() -> &'static str {
     static SUFFIX: OnceLock<String> = OnceLock::new();
     SUFFIX.get_or_init(|| match std::env::var("TOOLBOX_SANDBOX") {
