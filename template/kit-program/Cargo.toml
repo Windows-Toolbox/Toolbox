@@ -15,6 +15,7 @@ id = "example"                                      # ◆ [a-z0-9_] – pipe, au
 exe = "Example.exe"                                 # ◆ the name build.ps1 gives the exe ($exe)
 category = { de = "Allgemein", en = "General" }
 background = true                                   # runs without a window: tray, "Start with Windows"
+# window = true                                     # only if `show` opens a window of the program's own (not its settings)
 name = "Example"                                    # ◆ or { de = "…", en = "…" }
 description = { de = "Ein Beispiel-Programm: zählt die Minuten, die es läuft.", en = "An example program: it counts the minutes it runs." }   # ◆
 

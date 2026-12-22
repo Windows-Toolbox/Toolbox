@@ -69,7 +69,12 @@ right. Around each program's own page the Toolbox adds the same frame for all of
 
 A kit program's page shows its settings; a change takes effect in the running program at once. A stopped program
 can be configured as well: the Toolbox starts it without its work, only to show the page, and it ends again when
-the page is left. A script's page shows its hint and its options.
+the page is left. A script's page shows its hint and its options. A long page may have tabs, and a red button that
+deletes something asks first. Everything can be reached with Tab; a frame shows where you are.
+
+**A double-click on a program that already runs** opens its settings – in the Toolbox if it runs, else in a small window
+of the program's own (a program with a window of its own, like the Hardware Monitor, opens that instead). Programs learn
+this with their next version.
 
 **The tray icon**: a left click opens the window; the right-click menu lists every program
 with its status and its own entries (Start, Stop, Restart, Settings, whatever the program adds), and at the end
@@ -77,12 +82,13 @@ with its status and its own entries (Start, Stop, Restart, Settings, whatever th
 shows icons of its own, with and without the Toolbox – its live displays (the temperatures) or its symbol. Windows 11 hides new icons in the
 overflow (`^`) – the gear explains how to show it and has a button for the Windows settings page.
 
-**The gear**: colours (dark, light, like Windows), language (German, English), size (also Ctrl + mouse wheel), the
-list of programs with **Get programs …** (the signed list in this repo, `programs.json`, loaded from GitHub when it
-is opened; "Get" installs a program into `programs\<id>\` next to `Toolbox.exe`), **Add program…** and **Update
-all**, the tray icon, and for the Toolbox itself **Start with Windows** (only the tray icon), **Show in the Start
-menu**, **Update**, **Restart** and **Quit**. Language, colours and size are handed to every running kit program,
-so their own windows look the same. Closing the window ends nothing – the Toolbox and the programs keep running.
+**The gear**: colours (dark, light, like Windows – a new installation starts like Windows), language (German,
+English), size (also Ctrl + mouse wheel), the list of programs with **Get programs …** (the signed list in this repo,
+`programs.json`, loaded from GitHub when it is opened; "Get" installs a program into `programs\<id>\` next to
+`Toolbox.exe`), **Add program…** and **Update all**, the tray icon, and for the Toolbox itself **Start with Windows**
+(only the tray icon), **Show in the Start menu**, **Update**, **Restart** and **Quit**. Language, colours and size are
+handed to every running kit program, so their own windows look the same. Closing the window ends nothing – the Toolbox
+and the programs keep running. It opens again where you closed it, in the same size.
 
 - **Back up settings**: *Export…* writes one zip with the settings of the Toolbox and everything every program on the
   list keeps in its `data\` (settings, logins, backups, saves – no logs); *Import…* shows first what it will take
@@ -95,10 +101,10 @@ so their own windows look the same. Closing the window ends nothing – the Tool
 **Two copies of one program**: a program is known by its `id`, and only one copy of it can be on the list. Adding a
 second one (your own build next to a release) asks which of the two to keep.
 
-**Your data**: `dist\data\settings.json` (look, language, the list of program folders) and `dist\data\log.txt`. The
-folders are remembered relative to the Toolbox where possible, so moving everything together keeps the list valid.
-Every program keeps its own settings in its own `dist\data\`; Gear → Back up settings takes all of them along in
-one zip.
+**Your data**: `dist\data\settings.json` (look, language, the list of program folders), `dist\data\window.json` (where
+the window stood) and `dist\data\log.txt`. The folders are remembered relative to the Toolbox where possible, so
+moving everything together keeps the list valid. Every program keeps its own settings in its own `dist\data\`; Gear →
+Back up settings takes all of them along in one zip.
 
 ### Checklist
 
@@ -106,8 +112,12 @@ Everything the Toolbox can do today, to go through by hand after a rebuild:
 
 - [ ] Double-click opens the window; a second double-click brings the same window to the front
 - [ ] Tabs and list: every program under its category, the dot shows running / stopped / crashed
+- [ ] The window opens where it was closed, in the same size, also maximised
 - [ ] Start, Stop, Restart – for a kit program and a game
 - [ ] A setting on a program's page takes effect at once; a stopped program shows its page too
+- [ ] Text typed into a field is kept when another program or tab is clicked, or the window is closed
+- [ ] A second double-click on a running program (Kit Demo) opens its settings, with and without the Toolbox
+- [ ] Tab moves a visible frame through the page, and the page scrolls along
 - [ ] Start with Windows and Restart after a crash, on and off
 - [ ] Open folder, README, Remove from the list and add it again
 - [ ] Colours, language and size – also with Ctrl + mouse wheel; running programs follow
