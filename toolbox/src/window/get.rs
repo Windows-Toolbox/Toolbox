@@ -132,8 +132,8 @@ struct OfferRow<'a> {
 }
 
 impl OfferRow<'_> {
-    /// Icon, name, description and what the program needs, at the right – or below, where it is too narrow – what can be done; `room`: how wide
-    /// that can be. `true`: "Get" was clicked.
+    /// Icon, name, description and what the program needs, at the right – or below, where it is too narrow – what can be
+    /// done; `room`: how wide that can be. `true`: "Get" was clicked.
     fn show(&self, ui: &mut egui::Ui, language: &str, room: f32) -> bool {
         let card = egui::Frame::new().fill(ui::card_fill(ui)).corner_radius(8.0).inner_margin(egui::Margin::symmetric(12, 8));
         let inside = card.show(ui, |ui| {
