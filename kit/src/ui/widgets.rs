@@ -4,45 +4,10 @@
 
 use egui::{Color32, FontId, Key, Popup, Pos2, Rect, RichText, Role, Sense, Stroke, TextStyle, WidgetInfo, WidgetText, pos2, vec2};
 
-use super::{accent, bad, good, muted, warn};
+use super::{
+    accent, bad, danger_border, danger_fill, danger_hover_fill, good, muted, notice_bad_fill, notice_info_fill, notice_warn_fill, primary_fill, primary_hover_fill, switch_off_fill, switch_on_fill, warn,
+};
 use crate::t;
-
-/// The colours of buttons, switches and notices, by theme (dark or not).
-// take over from theme
-mod fill {
-    use egui::Color32;
-
-    const fn by(dark: bool, on_dark: u32, on_light: u32) -> Color32 {
-        let rgb = if dark { on_dark } else { on_light };
-        Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
-    }
-
-    pub const PRIMARY: Color32 = by(true, 0x2f6fb0, 0);
-    pub const PRIMARY_HOVER: Color32 = by(true, 0x285f97, 0);
-    pub const SWITCH_ON: Color32 = PRIMARY;
-    pub fn switch_off(dark: bool) -> Color32 {
-        by(dark, 0x808080, 0x767676)
-    }
-    pub fn danger(dark: bool) -> Color32 {
-        by(dark, 0x5a2323, 0xb42318)
-    }
-    pub fn danger_hover(dark: bool) -> Color32 {
-        by(dark, 0x6b2a2a, 0x9a1d13)
-    }
-    /// Only the dark red needs an edge to stand out from a dark ground.
-    pub fn danger_border(dark: bool) -> Color32 {
-        by(dark, 0x7a3030, 0xb42318)
-    }
-    pub fn notice_bad(dark: bool) -> Color32 {
-        by(dark, 0x2a1f1f, 0xfbe9e7)
-    }
-    pub fn notice_info(dark: bool) -> Color32 {
-        by(dark, 0x1c2530, 0xe6f0fa)
-    }
-    pub fn notice_warn(dark: bool) -> Color32 {
-        by(dark, 0x2a2618, 0xfbf1da)
-    }
-}
 
 /// A switch with its label: on or off, at once. The label belongs to it, a click there counts too.
 pub fn toggle(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
@@ -61,7 +26,7 @@ pub fn toggle(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     if ui.is_rect_visible(rect) {
         let at = ui.ctx().animate_bool_responsive(response.id, *on);
         let track = Rect::from_min_size(pos2(rect.min.x, rect.center().y - TRACK.y / 2.0), TRACK);
-        let ground = if *on { fill::SWITCH_ON } else { fill::switch_off(ui.visuals().dark_mode) };
+        let ground = if *on { switch_on_fill(ui) } else { switch_off_fill(ui) };
         ui.painter().rect_filled(track, TRACK.y / 2.0, ground);
         let r = TRACK.y / 2.0;
         let knob = pos2(egui::lerp(track.min.x + r..=track.max.x - r, at), track.center().y);
@@ -85,12 +50,11 @@ pub enum Rank {
 }
 
 pub fn button(ui: &mut egui::Ui, label: &str, rank: Rank) -> egui::Response {
-    let dark = ui.visuals().dark_mode;
     let (ground, hover, border) = match rank {
         Rank::Plain => return ui.button(label),
         Rank::Link => return ui.link(label),
-        Rank::Primary => (fill::PRIMARY, fill::PRIMARY_HOVER, Stroke::NONE),
-        Rank::Danger => (fill::danger(dark), fill::danger_hover(dark), Stroke::new(1.0, fill::danger_border(dark))),
+        Rank::Primary => (primary_fill(ui), primary_hover_fill(ui), Stroke::NONE),
+        Rank::Danger => (danger_fill(ui), danger_hover_fill(ui), Stroke::new(1.0, danger_border(ui))),
     };
     // `Button::fill` would be the same colour under the mouse too.
     let before = ui.style().clone();
@@ -179,11 +143,10 @@ fn paint_shape(painter: &egui::Painter, square: Rect, shape: Shape, color: Color
 /// A coloured box that says something about what stands below it; `add`: what can be done about it (buttons, a link),
 /// under the text. Red for `Tone::Bad`, yellow for `Warn`, blue for the others.
 pub fn notice(ui: &mut egui::Ui, tone: Tone, text: &str, add: impl FnOnce(&mut egui::Ui)) {
-    let dark = ui.visuals().dark_mode;
     let ground = match tone {
-        Tone::Bad => fill::notice_bad(dark),
-        Tone::Warn => fill::notice_warn(dark),
-        Tone::Muted | Tone::Accent | Tone::Good => fill::notice_info(dark),
+        Tone::Bad => notice_bad_fill(ui),
+        Tone::Warn => notice_warn_fill(ui),
+        Tone::Muted | Tone::Accent | Tone::Good => notice_info_fill(ui),
     };
     egui::Frame::new().fill(ground).corner_radius(5.0).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -476,6 +439,13 @@ mod tests {
     use super::testing::{Screen, click, key};
     use super::*;
 
+    /// A colour of the theme the tests draw in.
+    fn in_theme(color: impl Fn(&egui::Ui) -> Color32) -> Color32 {
+        let mut found = Color32::PLACEHOLDER;
+        Screen::default().draw(vec![], |ui| found = color(ui));
+        found
+    }
+
     #[test]
     fn a_switch_changes_with_click_and_space() {
         let (mut screen, mut on, mut changes) = (Screen::default(), false, 0);
@@ -516,12 +486,12 @@ mod tests {
             let ground = screen.shapes().iter().find_map(|s| if let Painted::Rect(r) = s { Some(r.fill) } else { None });
             (ground, screen.texts()[0].1)
         };
-        assert_eq!(look(Rank::Primary, false), (Some(fill::PRIMARY), Color32::WHITE));
-        assert_eq!(look(Rank::Primary, true), (Some(fill::PRIMARY_HOVER), Color32::WHITE));
-        assert_eq!(look(Rank::Danger, false), (Some(fill::danger(true)), Color32::WHITE));
-        assert_eq!(look(Rank::Danger, true), (Some(fill::danger_hover(true)), Color32::WHITE));
+        assert_eq!(look(Rank::Primary, false), (Some(in_theme(primary_fill)), Color32::WHITE));
+        assert_eq!(look(Rank::Primary, true), (Some(in_theme(primary_hover_fill)), Color32::WHITE));
+        assert_eq!(look(Rank::Danger, false), (Some(in_theme(danger_fill)), Color32::WHITE));
+        assert_eq!(look(Rank::Danger, true), (Some(in_theme(danger_hover_fill)), Color32::WHITE));
         let plain = look(Rank::Plain, false).0;
-        assert!(plain.is_some() && plain != Some(fill::PRIMARY) && plain != Some(fill::danger(true)));
+        assert!(plain.is_some() && plain != Some(in_theme(primary_fill)) && plain != Some(in_theme(danger_fill)));
         assert_eq!(look(Rank::Link, false).0, None);
     }
 
@@ -551,7 +521,7 @@ mod tests {
 
     #[test]
     fn a_notice_has_its_ground_and_its_buttons() {
-        for (tone, ground) in [(Tone::Bad, fill::notice_bad(true)), (Tone::Warn, fill::notice_warn(true)), (Tone::Accent, fill::notice_info(true))] {
+        for (tone, ground) in [(Tone::Bad, in_theme(notice_bad_fill)), (Tone::Warn, in_theme(notice_warn_fill)), (Tone::Accent, in_theme(notice_info_fill))] {
             let mut screen = Screen::default();
             screen.draw(vec![], |ui| notice(ui, tone, "The program crashed.", |ui| { button(ui, "Open log", Rank::Plain); }));
             assert_eq!(screen.named("The program crashed.").role(), Role::Label);

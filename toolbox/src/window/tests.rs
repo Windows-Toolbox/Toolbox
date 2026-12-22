@@ -44,7 +44,7 @@ fn every_page_is_drawn_without_a_window() {
 
     for theme in ["dark", "light"] {
         let shared = Arc::new(Mutex::new(Shared::default()));
-        let mut app = App { shared: shared.clone(), agent: agent.clone(), look: None, zoom_changed: None, zoom_exact: 1.0, selected: None, wanted: None, tab: String::new(), gear: false, view: PageView::default(), toast: Toast::default(), conflicts: vec![], picking: Arc::new(AtomicBool::new(false)), catalog_open: false, catalog: None, plan: None, traces: None, first_frame: true };
+        let mut app = App { shared: shared.clone(), agent: agent.clone(), look: None, zoom_changed: None, zoom_exact: 1.0, selected: None, wanted: None, tab: String::new(), gear: false, view: PageView::default(), viewed: None, toast: Toast::default(), conflicts: vec![], picking: Arc::new(AtomicBool::new(false)), catalog_open: false, catalog: None, plan: None, traces: None, first_frame: true };
         let ctx = egui::Context::default();
         let draw = |app: &mut App| ctx.run_ui(Default::default(), |ui| app.frame(ui)).textures_delta.clear();
 
@@ -151,6 +151,11 @@ fn every_page_is_drawn_without_a_window() {
 /// The window with these programs, drawn into memory, and the agent's end of its pipe. Every path and number in it
 /// is made up, so the pictures are the same in every run. `page`: the first program's page, as if it had arrived.
 fn harness(name: &str, theme: &str, size: [f32; 2], programs: Vec<Entry>, page: Option<Page>) -> (Harness<'static, App>, Arc<Conn>) {
+    harness_with(name, theme, size, programs, page, true)
+}
+
+/// `named`: every picture checks that everything in it has a name for a screen reader.
+fn harness_with(name: &str, theme: &str, size: [f32; 2], programs: Vec<Entry>, page: Option<Page>, named: bool) -> (Harness<'static, App>, Arc<Conn>) {
     let id = format!("toolbox-picture-{name}-{}", std::process::id());
     let server = ipc::Server::bind(&id).unwrap();
     let agent = ipc::connect(&id).unwrap();
@@ -168,10 +173,10 @@ fn harness(name: &str, theme: &str, size: [f32; 2], programs: Vec<Entry>, page: 
         own: Default::default(),
     };
     let shared = Arc::new(Mutex::new(Shared { library: Some(Arc::new(library)), page, ..Default::default() }));
-    let app = App { shared, agent, look: None, zoom_changed: None, zoom_exact: 1.0, selected: None, wanted: None, tab: String::new(), gear: false, view: PageView::default(), toast: Toast::default(), conflicts: vec![], picking: Arc::new(AtomicBool::new(false)), catalog_open: false, catalog: None, plan: None, traces: None, first_frame: true };
+    let app = App { shared, agent, look: None, zoom_changed: None, zoom_exact: 1.0, selected: None, wanted: None, tab: String::new(), gear: false, view: PageView::default(), viewed: None, toast: Toast::default(), conflicts: vec![], picking: Arc::new(AtomicBool::new(false)), catalog_open: false, catalog: None, plan: None, traces: None, first_frame: true };
     // The symbols (●, ⚠ …) come from the Windows fonts, as in the real window.
     let fonts = |ctx: &egui::Context| ctx.add_font_provider(Arc::new(egui_system_font_provider::SystemFontProvider::new()));
-    let mut harness = Harness::builder().with_size(size).with_pixels_per_point(1.0).with_context_setup(fonts).build_eframe(|_| app);
+    let mut harness = Harness::builder().with_size(size).with_pixels_per_point(1.0).with_context_setup(fonts).with_accessibility_check(named).build_eframe(|_| app);
     harness.run_steps(4);
     (harness, agent_side)
 }
@@ -184,6 +189,68 @@ fn collection() -> Vec<Entry> {
         entry("C:\\Nowhere\\Broken", r#"{"id":"broken","name":"Broken","exe":"B.exe"}"#, Run { crashed: true, ..stopped.clone() }),
         entry("C:\\Nowhere\\Rayman", r#"{"id":"rayman","name":"Rayman","category":"Games","run":"r.ps1","hint":"Set the game to windowed mode first.","button":{"de":"Spielen","en":"Play"},"options":{"Pos":{"values":["Left","Center"],"default":"Center"}}}"#, stopped),
     ]
+}
+
+/// A running kit program with this id.
+fn demo(id: &str) -> Entry {
+    let json = format!(r#"{{"id":"{id}","name":"Demo","version":"1.0","description":"Shows its page","exe":"D.exe","protocol":1}}"#);
+    entry("C:\\Nowhere\\Demo", &json, Run { running: Some(true), ..Default::default() })
+}
+
+fn page(json: &str) -> Page {
+    let page: Page = serde_json::from_str(json).unwrap();
+    assert!(!page.blocks.contains(&Block::Unknown), "the test's page is wrong");
+    page
+}
+
+/// Every kind of block once, and each way a choice and a button can look.
+fn every_block() -> Page {
+    let mut page = page(r#"{"blocks":[
+        {"type":"text","text":"A paragraph that says what this program does."},
+        {"type":"section","title":"Controls","blocks":[
+            {"type":"switch","label":"A switch that is on","key":"on","value":true},
+            {"type":"text","text":"What the switch above does."},
+            {"type":"switch","label":"A switch that is off","key":"off","value":false},
+            {"type":"slider","label":"A slider","key":"rate","value":2.5,"min":0,"max":10,"step":0.5,"unit":"s"},
+            {"type":"text","text":"What the slider above does."},
+            {"type":"choice","label":"A choice","key":"size","value":"m","options":[{"value":"s","label":"Small"},{"value":"m","label":"Medium"},{"value":"l","label":"Large"}]},
+            {"type":"text","text":"What the choice above does."},
+            {"type":"choice","label":"Marked","key":"keys","value":"a","options":[{"value":"a","label":"F13"},{"value":"b","label":"F14","state":"warn"},{"value":"c","label":"F15","state":"bad"}]},
+            {"type":"choice","label":"Pictures","key":"zone","value":"l","options":[{"value":"l","label":"Left","text":"2560×1440","picture":{"frame":[5120,1440],"rect":[0,0,2560,1440]}},{"value":"r","label":"Right","text":"2560×1440","picture":{"frame":[5120,1440],"rect":[2560,0,2560,1440]}}]},
+            {"type":"entry","label":"Text","key":"name","value":"Anna"},
+            {"type":"entry","label":"Secret","key":"token","value":"secret","secret":true},
+            {"type":"text","text":"What the text field above is for."},
+            {"type":"buttons","buttons":[{"label":"Primary","action":"a","look":"primary"},{"label":"Plain","action":"b"},{"label":"Danger","action":"c","look":"danger","confirm":"Sure?"},{"label":"Link","action":"d","look":"link"}]}
+        ]},
+        {"type":"section","title":"States","blocks":[
+            {"type":"status","text":"all well","state":"ok"},
+            {"type":"status","text":"look here","state":"warn"},
+            {"type":"status","text":"broken","state":"bad"},
+            {"type":"status","text":"not known","state":"unknown"}
+        ]},
+        {"type":"section","title":"Folded","open":false,"blocks":[]},
+        {"type":"tiles","tiles":[{"caption":"CPU","value":"54 °C","text":"max. 71 °C"},{"caption":"GPU","value":"48 °C","text":""}]},
+        {"type":"screen","caption":"Screen","size":[5120,1440],"taskbar":60,"areas":[{"rect":[0,0,2560,1440],"label":"Left half","text":"","look":"plain"},{"rect":[2560,0,2560,1440],"label":"Game","text":"held","look":"active"}]},
+        {"type":"list","key":"games","groups":[{"id":"on","label":"Active","open":true},{"id":"off","label":"Others","open":true}],"sorts":[],"empty":"None","items":[
+            {"id":"a","title":"First","subtitle":"a.exe","state":"ok","text":"held","group":"on","tags":["Left"],"button":{"label":"Play","action":"play"},"note":"2 days ago"},
+            {"id":"b","title":"Second","subtitle":"b.exe","state":"warn","text":"waits","group":"off"}
+        ]}
+    ]}"#);
+    page.blocks.push(Block::Unknown);
+    page
+}
+
+fn tabbed() -> Page {
+    page(r#"{"blocks":[
+        {"type":"status","text":"stands above the tabs","state":"ok"},
+        {"type":"section","title":"Set up","tab":"setup","open":false,"blocks":[]},
+        {"type":"section","title":"Fans","tab":"fans","blocks":[
+            {"type":"switch","label":"Control the fans","key":"on","value":true},
+            {"type":"buttons","buttons":[{"label":"Test","action":"test","look":"primary"},{"label":"Delete","action":"delete","look":"danger","confirm":"Delete all measured values? They cannot be brought back."}]}
+        ]},
+        {"type":"section","title":"Curves","tab":"fans","blocks":[{"type":"text","text":"A second section of the same tab keeps its heading."}]},
+        {"type":"section","title":"Good to know","tab":"info","open":false,"blocks":[]}
+    ]}"#)
 }
 
 /// The pictures lie in `tests\snapshots\`. After a wanted change: run the tests with the environment variable
@@ -206,6 +273,19 @@ fn pictures() {
         let page = Page { blocks: vec![Block::Section { open: true, tab: String::new(), title: "Section".into(), blocks: vec![Block::Switch { label: "Switch".into(), key: "on".into(), value: true }] }] };
         let (mut h, _agent) = harness(&format!("page-{theme}"), theme, [980.0, 640.0], vec![monitor], Some(page));
         results.add(h.try_snapshot(format!("kit_{theme}")));
+
+        // A kit program's own page: every kind of block, tabs, the question of a button.
+        for (name, height, page) in [("blocks", 1500.0, every_block()), ("tabs", 640.0, tabbed())] {
+            // The sort menu of the block `list` has no name yet (kit\src\ui\page\list.rs); with one, check it here too.
+            let named = name != "blocks";
+            let (mut h, _agent) = harness_with(&format!("{name}-{theme}"), theme, [980.0, height], vec![demo("demo")], Some(page), named);
+            results.add(h.try_snapshot(format!("{name}_{theme}")));
+            if name == "tabs" {
+                h.get_by_label("Delete").click();
+                h.run_steps(30);
+                results.add(h.try_snapshot(format!("question_{theme}")));
+            }
+        }
 
         let (mut h, _agent) = harness(&format!("gear-{theme}"), theme, [980.0, 1150.0], collection(), None);
         let offer = |id: &str, name: &str| Offer { id: id.into(), name: name.into(), description: "What it does".into(), repository: "o/r".into(), update_key: kit::update::KEY.into() };
@@ -242,4 +322,122 @@ fn clicks() {
     assert!(!h.state().gear);
     click(&mut h, "Remove from the list");
     assert_eq!(agent.read::<Ask>(), Some(Ask::Remove { stored: "C:\\Nowhere\\Rayman".into() }));
+}
+
+/// Both ends of the connection between the window and the program whose page is shown.
+fn page_conn(id: &str) -> (Arc<Conn>, Arc<Conn>) {
+    let server = ipc::Server::bind(id).unwrap();
+    let window = ipc::connect(id).unwrap();
+    (window, server.accept().unwrap())
+}
+
+/// The window with a text field on the demo's page, "Annax" typed into it, and the ends of the agent and the program.
+fn typing(name: &str) -> (Harness<'static, App>, Arc<Conn>, Arc<Conn>) {
+    let id = format!("window_{name}_{}", std::process::id());
+    let field = page(r#"{"blocks":[{"type":"entry","label":"Name","key":"name","value":"Anna"}]}"#);
+    let programs = [vec![demo(&id)], collection()].concat();
+    let (mut h, agent) = harness(name, "dark", [980.0, 640.0], programs, Some(field));
+    let (window, program) = page_conn(&id);
+    lock(&h.state().shared).page.conn = Some(window);
+    h.get_by_role(egui::accesskit::Role::TextInput).click();
+    h.run_steps(4);
+    h.key_press(egui::Key::End);
+    h.run_steps(2);
+    h.event(egui::Event::Text("x".into()));
+    h.run_steps(4);
+    (h, agent, program)
+}
+
+fn typed() -> Option<Command> {
+    Some(Command::Set { key: "name".into(), value: "Annax".into() })
+}
+
+/// The agent shows another program while somebody types – no click takes the focus out of the field. The text goes to
+/// the program it was typed for, before its connection is closed, and not to the script shown next.
+#[test]
+fn typed_text_is_sent_when_another_program_is_shown() {
+    let (mut h, agent, program) = typing("typed_change");
+    lock(&h.state().shared).show = Some(Some("rayman".into()));
+    h.run_steps(4);
+    assert_eq!(h.state().selected.as_deref(), Some("rayman"));
+    assert_eq!((program.read::<Command>(), program.read::<Command>()), (typed(), None), "once, then the connection is closed");
+    h.get_by_label("Remove from the list").click();
+    h.run_steps(4);
+    assert_eq!(agent.read::<Ask>(), Some(Ask::Remove { stored: "C:\\Nowhere\\Rayman".into() }), "the agent has heard nothing before");
+
+    let (mut h, _agent, program) = typing("typed_gear");
+    h.state_mut().gear = true;
+    h.run_steps(4);
+    assert_eq!((program.read::<Command>(), program.read::<Command>()), (typed(), None), "the same for the settings");
+}
+
+#[test]
+fn typed_text_is_sent_when_the_window_closes() {
+    let (mut h, _agent, program) = typing("typed_close");
+    eframe::App::on_exit(h.state_mut(), None);
+    drop(h);
+    assert_eq!((program.read::<Command>(), program.read::<Command>()), (typed(), None));
+}
+
+/// A script's page has no text field today; if it gets one, its text is an option to save.
+#[test]
+fn what_a_scripts_page_sends_is_an_option() {
+    let (h, agent) = harness("option", "dark", [980.0, 640.0], collection(), None);
+    h.state().send_from_page("rayman", Kind::Script, vec![Command::Set { key: "Pos".into(), value: "Left".into() }]);
+    assert_eq!(agent.read::<Ask>(), Some(Ask::SetOption { id: "rayman".into(), name: "Pos".into(), value: "Left".into() }));
+}
+
+/// The question of a danger button, with the mouse: nothing reaches the program before yes.
+#[test]
+fn a_danger_button_asks_first() {
+    let id = format!("window_ask_{}", std::process::id());
+    let (mut h, _agent) = harness("ask", "dark", [980.0, 640.0], vec![demo(&id)], Some(tabbed()));
+    let (window, program) = page_conn(&id);
+    lock(&h.state().shared).page.conn = Some(window);
+    let click = |h: &mut Harness<'static, App>, label: &str, last: bool| {
+        let nodes: Vec<_> = h.get_all_by_label(label).collect();
+        if last { nodes.last().unwrap().click() } else { nodes[0].click() }
+        drop(nodes);
+        h.run_steps(8);
+    };
+    click(&mut h, "Delete", false);
+    click(&mut h, "Cancel", false);
+    click(&mut h, "Test", false);
+    click(&mut h, "Delete", false);
+    click(&mut h, "Delete", true);
+    drop(h);
+    let action = |name: &str, confirmed| Some(Command::Action { name: name.into(), confirmed });
+    assert_eq!([program.read(), program.read(), program.read()], [action("test", false), action("delete", true), None]);
+}
+
+/// Tab shows where the focus is.
+#[test]
+fn the_focus_has_a_frame() {
+    let (mut h, _agent) = harness("focus", "dark", [980.0, 640.0], collection(), None);
+    let framed = |h: &Harness<'static, App>| h.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.stroke.width == 2.0 && r.stroke_kind == egui::StrokeKind::Outside));
+    assert!(!framed(&h));
+    h.key_press(egui::Key::Tab);
+    h.run_steps(4);
+    assert!(framed(&h));
+}
+
+/// What a program says about a refused setting arrives as an error, everything else as a plain message.
+#[test]
+fn a_toast_keeps_its_error() {
+    let id = format!("window_toast_{}", std::process::id());
+    let server = ipc::Server::bind(&id).unwrap();
+    let shared = Arc::new(Mutex::new(Shared::default()));
+    let look = Look { language: "en".into(), theme: "dark".into(), zoom: 1.0 };
+    link::open_page(&shared, &egui::Context::default(), &demo(&id), &look);
+    let program = server.accept().unwrap();
+    assert!(matches!(program.read::<Command>(), Some(Command::Hello(_))));
+    for error in [true, false] {
+        program.send(&State::Toast { text: "Text".into(), error }).unwrap();
+    }
+    let start = Instant::now();
+    while lock(&shared).toasts.len() < 2 {
+        assert!(start.elapsed() < Duration::from_secs(10), "the toasts do not arrive");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(lock(&shared).toasts, [("Text".to_string(), true), ("Text".to_string(), false)]);
 }

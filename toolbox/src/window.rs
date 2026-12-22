@@ -98,6 +98,8 @@ struct App {
     /// The Toolbox's own settings are shown instead of a program's page.
     gear: bool,
     view: PageView,
+    /// The program whose page `view` draws.
+    viewed: Option<(String, Kind)>,
     toast: Toast,
     /// "Add program…" found programs that are on the list already, from another folder.
     conflicts: Vec<Conflict>,
@@ -253,6 +255,11 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.frame(ui);
     }
+
+    /// The window closes: what is still being typed goes where it belongs.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.turn_to(None);
+    }
 }
 
 impl App {
@@ -263,6 +270,7 @@ impl App {
             self.first_frame = false;
             ui::use_program_icon();
         }
+        ui::focus_frame(&ctx);
         let Some((library, page, page_failed)) = self.take_news(&ctx) else {
             egui::CentralPanel::default().show(ui, |ui| ui.spinner());
             return;
@@ -350,8 +358,9 @@ impl App {
         }
 
         let shown = if self.gear { None } else { self.selected.as_ref().and_then(|id| library.programs.iter().find(|e| e.id() == id)) };
+        self.turn_to(shown);
         egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match shown {
+            ui::page_scroll(ui, |ui| match shown {
                 _ if self.gear => self.gear_page(ui, &library),
                 Some(entry) => self.program_page(ui, entry, &library, page.as_ref().filter(|(id, _)| id == entry.id()).map(|(_, page)| page), page_failed),
                 None => self.welcome(ui, &library),
@@ -421,6 +430,7 @@ pub fn run(wanted: Option<String>) {
                 tab: String::new(),
                 gear: false,
                 view: PageView::default(),
+                viewed: None,
                 toast: Toast::default(),
                 conflicts: vec![],
                 picking: Arc::new(AtomicBool::new(false)),

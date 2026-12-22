@@ -24,7 +24,8 @@ const SIZE: [f32; 2] = [560.0, 640.0];
 struct News {
     page: Option<Page>,
     status: Option<Status>,
-    toasts: Vec<String>,
+    /// Text, and whether it is an error.
+    toasts: Vec<(String, bool)>,
     /// The background has ended (`bye`, or the pipe broke): the window closes.
     gone: bool,
 }
@@ -43,7 +44,7 @@ pub fn run(id: &str, name: &str, look: &Look) {
     }
     let viewport = ui::viewport_in_corner(&title, SIZE).with_min_inner_size([360.0, 280.0]);
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
-    let (name, look) = (name.to_string(), look.clone());
+    let (id, name, look) = (id.to_string(), name.to_string(), look.clone());
     let result = eframe::run_native(
         &title,
         options,
@@ -51,7 +52,7 @@ pub fn run(id: &str, name: &str, look: &Look) {
             ui::theme(&cc.egui_ctx, &look.theme, look.zoom);
             let news = Arc::new(Mutex::new(News::default()));
             follow(conn.clone(), news.clone(), cc.egui_ctx.clone());
-            Ok(Box::new(PageWindow::new(name, conn, news)))
+            Ok(Box::new(PageWindow::new(id, name, conn, news)))
         }),
     );
     if let Err(e) = result {
@@ -67,7 +68,7 @@ fn follow(conn: Arc<Conn>, news: Arc<Mutex<News>>, ctx: egui::Context) {
             match state {
                 State::Page(page) => n.page = Some(page),
                 State::Status(status) => n.status = Some(status),
-                State::Toast { text, .. } => n.toasts.push(text),
+                State::Toast { text, error } => n.toasts.push((text, error)),
                 State::Bye => break,
                 _ => continue,
             }
@@ -84,6 +85,7 @@ fn lock(news: &Mutex<News>) -> std::sync::MutexGuard<'_, News> {
 }
 
 struct PageWindow {
+    id: String,
     name: String,
     conn: Arc<Conn>,
     news: Arc<Mutex<News>>,
@@ -93,8 +95,8 @@ struct PageWindow {
 }
 
 impl PageWindow {
-    fn new(name: String, conn: Arc<Conn>, news: Arc<Mutex<News>>) -> Self {
-        Self { name, conn, news, view: PageView::default(), toast: Toast::default(), first_frame: true }
+    fn new(id: String, name: String, conn: Arc<Conn>, news: Arc<Mutex<News>>) -> Self {
+        Self { id, name, conn, news, view: PageView::default(), toast: Toast::default(), first_frame: true }
     }
 
     /// One frame. Needs no window – a test draws it into memory.
@@ -103,10 +105,11 @@ impl PageWindow {
             self.first_frame = false;
             ui::use_program_icon();
         }
+        ui::focus_frame(ui.ctx());
         let (page, status, gone) = {
             let mut n = lock(&self.news);
-            for text in n.toasts.drain(..) {
-                self.toast.show(text, false);
+            for (text, error) in n.toasts.drain(..) {
+                self.toast.show(text, error);
             }
             (n.page.clone(), n.status.clone(), n.gone)
         };
@@ -114,18 +117,18 @@ impl PageWindow {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
         egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui::page_scroll(ui, |ui| {
                 ui::heading(ui, &self.name);
                 if let Some(s) = status.filter(|s| s.running && !s.text.is_empty()) {
-                    ui.label(egui::RichText::new(format!("●  {}", s.text)).color(ui::health_color(ui, s.state)));
+                    let (shape, tone) = ui::health_mark(s.state);
+                    ui::status_line(ui, shape, tone, &s.text);
                 }
                 self.toast.ui(ui);
                 ui.add_space(6.0);
                 match &page {
                     Some(page) => {
-                        for command in self.view.show(ui, page) {
-                            let _ = self.conn.send(&command);
-                        }
+                        let commands = ui.push_id(&self.id, |ui| self.view.show(ui, page)).inner;
+                        self.send(commands);
                     }
                     None => {
                         ui.spinner();
@@ -134,11 +137,23 @@ impl PageWindow {
             });
         });
     }
+
+    fn send(&self, commands: Vec<Command>) {
+        for command in commands {
+            let _ = self.conn.send(&command);
+        }
+    }
 }
 
 impl eframe::App for PageWindow {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.frame(ui);
+    }
+
+    /// The window closes: what is still being typed goes to the program.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let typed = self.view.leave();
+        self.send(typed);
     }
 }
 
@@ -158,7 +173,7 @@ mod tests {
         let conn = ipc::connect(id).unwrap();
         let _program = accept.join().unwrap();
         let news = Arc::new(Mutex::new(News::default()));
-        let mut window = PageWindow::new("Demo".into(), conn, news.clone());
+        let mut window = PageWindow::new("demo".into(), "Demo".into(), conn, news.clone());
         let ctx = egui::Context::default();
         let draw = |w: &mut PageWindow| {
             let mut out = ctx.run_ui(Default::default(), |ui| w.frame(ui));
@@ -171,7 +186,7 @@ mod tests {
             let mut n = lock(&news);
             n.page = Some(Page { blocks: vec![Block::Switch { label: "On".into(), key: "on".into(), value: false }] });
             n.status = Some(Status { running: true, state: Health::Ok, text: "fine".into() });
-            n.toasts.push("Saved".into());
+            n.toasts.push(("Saved".into(), false));
         }
         let out = draw(&mut window);
         assert!(lock(&news).toasts.is_empty(), "the toast was taken");
@@ -179,5 +194,59 @@ mod tests {
         assert!(!closes(&out));
         lock(&news).gone = true;
         assert!(closes(&draw(&mut window)), "the program has ended: the window closes");
+    }
+
+    /// A window with this page, and the program's end of its pipe.
+    fn window(id: &str, page: Page) -> (PageWindow, Arc<Conn>) {
+        let server = ipc::Server::bind(id).unwrap();
+        let accept = std::thread::spawn(move || server.accept().unwrap());
+        let conn = ipc::connect(id).unwrap();
+        let news = Arc::new(Mutex::new(News { page: Some(page), ..News::default() }));
+        (PageWindow::new("demo".into(), "Demo".into(), conn, news), accept.join().unwrap())
+    }
+
+    fn draw(ctx: &egui::Context, window: &mut PageWindow, events: Vec<egui::Event>) -> egui::FullOutput {
+        let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| window.frame(ui));
+        out.textures_delta.clear();
+        out
+    }
+
+    fn tab() -> Vec<egui::Event> {
+        [true, false].map(|pressed| egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed, repeat: false, modifiers: Default::default() }).into()
+    }
+
+    /// Reached with Tab, the text field has the focus frame; what was typed reaches the program when the window
+    /// closes.
+    #[test]
+    fn typed_text_is_sent_when_the_window_closes() {
+        let (mut window, program) = window("kit_window_typed_test", Page { blocks: vec![Block::Entry { label: "Name".into(), key: "name".into(), value: String::new(), secret: false }] });
+        let ctx = egui::Context::default();
+        let framed = |out: &egui::FullOutput| out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.stroke.width == 2.0 && r.stroke_kind == egui::StrokeKind::Outside));
+        assert!(!framed(&draw(&ctx, &mut window, vec![])));
+        draw(&ctx, &mut window, tab());
+        assert!(framed(&draw(&ctx, &mut window, vec![])), "the focus frame");
+        draw(&ctx, &mut window, vec![egui::Event::Text("Anna".into())]);
+        eframe::App::on_exit(&mut window, None);
+        drop(window);
+        assert_eq!(program.read::<Command>(), Some(Command::Set { key: "name".into(), value: "Anna".into() }));
+        assert_eq!(program.read::<Command>(), None, "once, and nothing else");
+    }
+
+    #[test]
+    fn a_refused_setting_is_shown_as_an_error() {
+        let (mut window, program) = window("kit_window_toast_test", Page::default());
+        let ctx = egui::Context::default();
+        follow(window.conn.clone(), window.news.clone(), ctx.clone());
+        for error in [false, true] {
+            program.send(&State::Toast { text: "Text".into(), error }).unwrap();
+            let start = std::time::Instant::now();
+            while lock(&window.news).toasts.is_empty() {
+                assert!(start.elapsed().as_secs() < 10, "the toast does not arrive");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let out = draw(&ctx, &mut window, vec![]);
+            let red = out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Text" && t.galley.job.sections[0].format.color == ui::BAD));
+            assert_eq!(red, error);
+        }
     }
 }
