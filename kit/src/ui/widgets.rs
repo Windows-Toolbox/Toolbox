@@ -345,7 +345,7 @@ pub(super) mod testing {
             self.time += 0.1;
         }
 
-        fn nodes(&self) -> impl Iterator<Item = &(egui::accesskit::NodeId, Node)> {
+        pub fn nodes(&self) -> impl Iterator<Item = &(egui::accesskit::NodeId, Node)> {
             self.out.platform_output.accesskit_update.iter().flat_map(|u| &u.nodes)
         }
 

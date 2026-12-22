@@ -7,13 +7,13 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use egui::{Align, Color32, Id, Key, Layout, Modifiers, RichText, Sense, UiBuilder};
+use egui::{Align, Color32, Id, Key, Layout, Modifiers, RichText, Role, Sense, TextStyle, UiBuilder, WidgetInfo};
 
 use super::PageView;
 use crate::page::{Item, List};
 use crate::proto::{Command, Health};
 use crate::t;
-use crate::ui::{accent, health_color, muted};
+use crate::ui::{Shape, Tone, accent, card_fill, chosen_fill, health_color, muted, status_line};
 
 /// The sort every list has: by group (in the list's order of groups), then A–Z. Without groups: A–Z.
 const ACTIVE_FIRST: &str = "";
@@ -97,6 +97,35 @@ pub(crate) fn steady(shown: &[String], wanted: &[String]) -> Vec<String> {
     order
 }
 
+/// A button that stays down while something is on; the screen reader hears which it is.
+fn toggle_button(ui: &mut egui::Ui, on: bool, label: &str) -> egui::Response {
+    ui.add(egui::Button::new(label).selected(on))
+}
+
+/// The shape and colour that say an entry's state. Unknown: in a list with groups the program told that it is not
+/// active, without groups only that nothing is known.
+fn status(item: &Item) -> (Shape, Tone) {
+    match item.state {
+        Health::Ok => (Shape::Dot, Tone::Good),
+        Health::Warn => (Shape::Diamond, Tone::Warn),
+        Health::Bad => (Shape::Triangle, Tone::Bad),
+        Health::Unknown if item.group.is_empty() => (Shape::Dot, Tone::Muted),
+        Health::Unknown => (Shape::Ring, Tone::Muted),
+    }
+}
+
+/// The row as a whole says it already: the screen reader leaves this part of it out.
+fn part_of_row(r: egui::Response) -> egui::Response {
+    r.ctx.accesskit_node_builder(r.id, |node| node.set_hidden());
+    r
+}
+
+/// What the row says besides its title, for the screen reader.
+fn spoken(item: &Item) -> String {
+    let parts = [&item.text, &item.subtitle].into_iter().chain(&item.tags).chain([&item.note]);
+    parts.filter(|s| !s.is_empty()).map(String::as_str).collect::<Vec<_>>().join(", ")
+}
+
 impl PageView {
     pub(super) fn list(&mut self, ui: &mut egui::Ui, list: &List, out: &mut Vec<Command>) {
         let id = Id::unique(("kit.list", &list.key));
@@ -127,7 +156,7 @@ impl PageView {
         if st.adding
             && let Some(add) = &list.add
         {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
+            egui::Frame::group(ui.style()).fill(card_fill(ui)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 self.blocks(ui, &add.blocks, out);
             });
@@ -154,7 +183,7 @@ impl PageView {
         } else {
             let side = st.side;
             let entries = |this: &mut Self, ui: &mut egui::Ui, st: &mut State, out: &mut Vec<Command>| {
-                if grouped { this.groups(ui, list, &rows, st, side, out) } else { this.rows(ui, &rows, st, side, out) }
+                if grouped { this.groups(ui, list, &rows, st, side, out) } else { this.rows(ui, list, &rows, st, side, out) }
             };
             if side { self.detail(ui, &rows, &mut st, out, entries) } else { entries(self, ui, &mut st, out) }
         }
@@ -173,14 +202,14 @@ impl PageView {
             ui.memory_mut(|m| m.request_focus(filter_id));
         }
         ui.horizontal_wrapped(|ui| {
-            if !list.groups.is_empty() && ui.selectable_label(grouped, t!("kit.list.groups")).on_hover_text(t!("kit.list.groups.tip")).clicked() {
+            if !list.groups.is_empty() && toggle_button(ui, grouped, &t!("kit.list.groups")).on_hover_text(t!("kit.list.groups.tip")).clicked() {
                 st.grouped = !grouped;
             }
-            if ui.selectable_label(st.side, t!("kit.list.detail")).on_hover_text(t!("kit.list.detail.tip")).clicked() {
+            if toggle_button(ui, st.side, &t!("kit.list.detail")).on_hover_text(t!("kit.list.detail.tip")).clicked() {
                 st.side = !st.side;
             }
             ui.add_space(8.0);
-            let r = ui.add(egui::TextEdit::singleline(&mut st.filter).id(filter_id).hint_text(t!("kit.list.filter")).desired_width(220.0));
+            let r = ui.add(egui::TextEdit::singleline(&mut st.filter).id(filter_id).hint_text(t!("kit.list.filter")).desired_width(220.0)).accessible_name(t!("kit.list.filter"));
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                 st.filter.clear();
             }
@@ -193,13 +222,14 @@ impl PageView {
             // In groups "active first" is A–Z anyway; shown as such.
             let shown_sort = if st.sort == ACTIVE_FIRST && (grouped || list.groups.is_empty()) { A_TO_Z.to_string() } else { st.sort.clone() };
             let current = sorts.iter().find(|(k, _)| *k == shown_sort).map(|(_, l)| l.clone()).unwrap_or_default();
-            egui::ComboBox::from_id_salt(id.with("sort")).selected_text(current).show_ui(ui, |ui| {
+            let sort = egui::ComboBox::from_id_salt(id.with("sort")).selected_text(current).show_ui(ui, |ui| {
                 for (k, l) in &sorts {
                     ui.selectable_value(&mut st.sort, k.clone(), l);
                 }
             });
+            sort.response.accessible_name(t!("kit.list.sort"));
             if let Some(add) = &list.add
-                && ui.selectable_label(st.adding, &add.label).clicked()
+                && toggle_button(ui, st.adding, &add.label).clicked()
             {
                 st.adding = !st.adding;
             }
@@ -224,11 +254,13 @@ impl PageView {
 
     /// The rows. Without Detail an entry opens under its row (only one at a time); with Detail a click chooses it
     /// and the rows are compact.
-    fn rows(&mut self, ui: &mut egui::Ui, rows: &[&Item], st: &mut State, side: bool, out: &mut Vec<Command>) {
+    fn rows(&mut self, ui: &mut egui::Ui, list: &List, rows: &[&Item], st: &mut State, side: bool, out: &mut Vec<Command>) {
         for (n, item) in rows.iter().enumerate() {
+            // By the entry, not by its place: the keyboard's focus stays on it when the order changes.
+            let id = Id::unique(("kit.list.row", &list.key, &item.id));
             if side {
                 let chosen = st.chosen.as_deref() == Some(item.id.as_str());
-                let r = self.row(ui, item, st, chosen, true, out);
+                let r = self.row(ui, id, item, st, chosen, true, out);
                 if r.hovered() {
                     st.hovered = Some(item.id.clone());
                 }
@@ -241,7 +273,7 @@ impl PageView {
                 ui.separator();
             }
             let open = st.open.as_deref() == Some(item.id.as_str());
-            let r = self.row(ui, item, st, open, false, out);
+            let r = self.row(ui, id, item, st, open, false, out);
             if r.hovered() {
                 st.hovered = Some(item.id.clone());
             }
@@ -249,26 +281,30 @@ impl PageView {
                 st.open = if open { None } else { Some(item.id.clone()) };
             }
             if open {
-                ui.indent(("kit.list.open", &item.id), |ui| {
-                    ui.add_space(4.0);
-                    self.blocks(ui, &item.blocks, out);
-                    if let Some(rename) = &item.rename {
-                        let renaming = st.renaming.as_deref() == Some(item.id.as_str());
-                        if ui.selectable_label(renaming, t!("kit.list.rename")).clicked() {
-                            st.renaming = if renaming { None } else { Some(item.id.clone()) };
-                        }
-                        if renaming {
-                            if !rename.hint.is_empty() {
-                                ui.add(egui::Label::new(RichText::new(&rename.hint).small().color(muted(ui))).wrap());
-                            }
-                            let width = 280.0_f32.min(ui.available_width());
-                            self.line(ui, &rename.key, &item.title, |t| egui::TextEdit::singleline(t).desired_width(width), out);
-                        }
-                    }
-                    ui.add_space(4.0);
-                });
+                ui.scope_builder(UiBuilder::new().scope_id(id.with("open")), |ui| ui.indent("blocks", |ui| self.opened(ui, item, st, out)));
             }
         }
+    }
+
+    /// What stands under the row of the open entry: its blocks, and the way to rename it.
+    fn opened(&mut self, ui: &mut egui::Ui, item: &Item, st: &mut State, out: &mut Vec<Command>) {
+        ui.add_space(4.0);
+        self.blocks(ui, &item.blocks, out);
+        if let Some(rename) = &item.rename {
+            let renaming = st.renaming.as_deref() == Some(item.id.as_str());
+            if toggle_button(ui, renaming, &t!("kit.list.rename")).clicked() {
+                st.renaming = if renaming { None } else { Some(item.id.clone()) };
+            }
+            if renaming {
+                if !rename.hint.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(&rename.hint).small().color(muted(ui))).wrap());
+                }
+                let width = 280.0_f32.min(ui.available_width());
+                let r = self.line(ui, &rename.key, &item.title, |t| egui::TextEdit::singleline(t).desired_width(width), out);
+                r.accessible_name(t!("kit.list.rename"));
+            }
+        }
+        ui.add_space(4.0);
     }
 
     /// `entries` (the rows, flat or in groups) on the left, the chosen entry beside them – or under them in a narrow
@@ -283,18 +319,17 @@ impl PageView {
                 match &item.rename {
                     // The title is the name field itself: it looks like the title until the mouse is over it.
                     Some(rename) => {
-                        let font = egui::FontId::proportional(16.0);
                         let width = ui.available_width();
-                        let r = this.line(ui, &rename.key, &item.title, |t| egui::TextEdit::singleline(t).font(font).frame(egui::Frame::NONE).desired_width(width), out);
+                        let r = this.line(ui, &rename.key, &item.title, |t| egui::TextEdit::singleline(t).font(TextStyle::Heading).frame(egui::Frame::NONE).desired_width(width), out);
                         if r.hovered() || r.has_focus() {
                             let stroke = egui::Stroke::new(1.0, ui.visuals().widgets.hovered.bg_stroke.color);
                             ui.painter().rect_stroke(r.rect.expand(2.0), 3.0, stroke, egui::StrokeKind::Outside);
                         }
                         let tip = if rename.hint.is_empty() { t!("kit.list.rename.tip") } else { format!("{} – {}", t!("kit.list.rename.tip"), rename.hint) };
-                        r.on_hover_text(tip);
+                        r.on_hover_text(tip).accessible_name(t!("kit.list.rename"));
                     }
                     None => {
-                        ui.label(RichText::new(&item.title).strong().size(16.0));
+                        ui.label(RichText::new(&item.title).heading().strong());
                     }
                 }
                 this.blocks(ui, &item.blocks, out);
@@ -337,25 +372,24 @@ impl PageView {
             let title = RichText::new(format!("{}  {}", g.label, mine.len())).color(accent(ui));
             let header = egui::CollapsingHeader::new(title).id_salt(("kit.list.group", &list.key, &g.id)).default_open(g.open);
             let header = if filtering { header.open(Some(true)) } else { header };
-            header.show(ui, |ui| self.rows(ui, &mine, st, side, out));
+            header.show(ui, |ui| self.rows(ui, list, &mine, st, side, out));
         }
         // Entries of no known group come last, under no heading.
         let rest: Vec<&Item> = rows.iter().filter(|i| !list.groups.iter().any(|g| g.id == i.group)).copied().collect();
         if !rest.is_empty() {
-            self.rows(ui, &rest, st, side, out);
+            self.rows(ui, list, &rest, st, side, out);
         }
     }
 
-    /// One row: dot, title and subtitle (compact: the state's text instead), tags, the row's button, the arrow.
-    /// The whole row answers a click; the button inside it gets its own.
-    fn row(&mut self, ui: &mut egui::Ui, item: &Item, st: &State, marked: bool, compact: bool, out: &mut Vec<Command>) -> egui::Response {
+    /// One row: the state's shape, title and subtitle (compact: the state's text instead), tags, the row's button,
+    /// the arrow. The whole row answers a click, Enter and Space; the button inside it gets its own.
+    fn row(&mut self, ui: &mut egui::Ui, id: Id, item: &Item, st: &State, marked: bool, compact: bool, out: &mut Vec<Command>) -> egui::Response {
         let background = ui.painter().add(egui::Shape::Noop);
-        let inner = ui.scope_builder(UiBuilder::new().sense(Sense::click()), |ui| {
+        let inner = ui.scope_builder(UiBuilder::new().scope_id(id).sense(Sense::click()), |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                let color = if item.state == Health::Unknown { muted(ui) } else { health_color(ui, item.state) };
-                let dot = if item.group.is_empty() || item.state != Health::Unknown { "●" } else { "○" };
-                let r = ui.label(RichText::new(dot).color(color));
+                let (shape, tone) = status(item);
+                let r = part_of_row(status_line(ui, shape, tone, ""));
                 if !item.text.is_empty() {
                     r.on_hover_text(&item.text);
                 }
@@ -365,19 +399,22 @@ impl PageView {
                         let _ = rect;
                         egui::collapsing_header::paint_default_icon(ui, if marked { 1.0 } else { 0.0 }, &r);
                         if !item.note.is_empty() {
-                            ui.add(egui::Label::new(RichText::new(&item.note).small().color(muted(ui))).selectable(false));
+                            part_of_row(ui.add(egui::Label::new(RichText::new(&item.note).small().color(muted(ui))).selectable(false)));
                         }
-                        if let Some(b) = &item.button
-                            && ui.small_button(&b.label).clicked()
-                        {
-                            out.push(Command::Action { name: b.action.clone(), confirmed: false });
+                        if let Some(b) = &item.button {
+                            let r = ui.small_button(&b.label);
+                            // Every row has the same button: the screen reader also hears whose it is.
+                            ui.ctx().accesskit_node_builder(r.id, |node| node.set_description(item.title.as_str()));
+                            if r.clicked() {
+                                out.push(Command::Action { name: b.action.clone(), confirmed: false });
+                            }
                         }
                         for tag in item.tags.iter().rev() {
                             egui::Frame::new()
                                 .stroke(egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color))
                                 .corner_radius(3)
                                 .inner_margin(egui::Margin::symmetric(5, 0))
-                                .show(ui, |ui| ui.label(RichText::new(tag).small().color(muted(ui))));
+                                .show(ui, |ui| part_of_row(ui.add(egui::Label::new(RichText::new(tag).small().color(muted(ui))).selectable(false))));
                         }
                     }
                     if let Some(p) = &item.picture {
@@ -386,27 +423,42 @@ impl PageView {
                         super::figures::picture(ui, rect, p, fill);
                     }
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                        ui.add(egui::Label::new(RichText::new(&item.title).strong()).truncate().selectable(false));
+                        part_of_row(ui.add(egui::Label::new(RichText::new(&item.title).strong()).truncate().selectable(false)));
                         let below = if compact { &item.text } else { &item.subtitle };
                         if !below.is_empty() {
-                            ui.add(egui::Label::new(RichText::new(below).small().color(muted(ui))).truncate().selectable(false));
+                            part_of_row(ui.add(egui::Label::new(RichText::new(below).small().color(muted(ui))).truncate().selectable(false)));
                         }
                     });
                 });
             });
         });
         let r = inner.response;
+        // With Detail one of several is chosen; without, the row folds its settings out.
+        let role = if compact { Role::ListBoxOption } else { Role::DisclosureTriangle };
+        r.widget_info(|| match compact {
+            true => WidgetInfo::selected(role, ui.is_enabled(), marked, &item.title),
+            false => WidgetInfo::labeled(role, ui.is_enabled(), &item.title),
+        });
+        ui.ctx().accesskit_node_builder(r.id, |node| {
+            if compact { node.set_selected(marked) } else { node.set_expanded(marked) }
+            let more = spoken(item);
+            if !more.is_empty() {
+                node.set_description(more);
+            }
+        });
         let flash = st.flash.get(&item.id).map(|at| 1.0 - at.elapsed().as_secs_f32() / FLASH.as_secs_f32()).unwrap_or(0.0).max(0.0);
         let v = ui.visuals();
         let fill = if marked {
-            v.selection.bg_fill.gamma_multiply(0.35)
+            chosen_fill(ui)
         } else if r.hovered() {
             v.widgets.hovered.weak_bg_fill
         } else {
             Color32::TRANSPARENT
         };
-        let fill = if flash > 0.0 { accent(ui).gamma_multiply(0.35 * flash) } else { fill };
-        ui.painter().set(background, egui::Shape::rect_filled(r.rect.expand2(egui::vec2(4.0, 2.0)), 3.0, fill));
+        // The mark is a frame that fades: on a tinted ground the grey text would be hard to read.
+        let frame = egui::Stroke::new(1.5, accent(ui).gamma_multiply(flash));
+        let radius = v.widgets.inactive.corner_radius;
+        ui.painter().set(background, egui::epaint::RectShape::new(r.rect.expand2(egui::vec2(4.0, 2.0)), radius, fill, frame, egui::StrokeKind::Inside));
         if r.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -416,8 +468,12 @@ impl PageView {
 
 #[cfg(test)]
 mod tests {
+    use egui::accesskit::Toggled;
+
     use super::*;
-    use crate::page::Group;
+    use crate::page::{Block, Button, Group, Page};
+    use crate::ui::widgets::testing::{Screen, click, key};
+    use crate::ui::{bad, good, warn};
 
     fn item(id: &str, title: &str, group: &str, last: Option<f64>) -> Item {
         let order = last.map(|l| [("last".to_string(), l)].into()).unwrap_or_default();
@@ -452,6 +508,173 @@ mod tests {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         assert_eq!(steady(&s(&["a", "b", "c"]), &s(&["c", "a", "d", "b"])), s(&["a", "b", "c", "d"]));
         assert_eq!(steady(&s(&["a", "b", "c"]), &s(&["c", "a"])), s(&["a", "c"]), "gone ones go at once");
+    }
+
+    /// One frame of a page with this list; what the user's input caused.
+    fn draw(screen: &mut Screen, view: &mut PageView, list: &List, events: Vec<egui::Event>) -> Vec<Command> {
+        let page = Page { blocks: vec![Block::List(list.clone())] };
+        let mut out = vec![];
+        screen.draw(events, |ui| out = view.show(ui, &page));
+        out
+    }
+
+    /// Tab until the widget with this name has the focus.
+    fn tab_to(screen: &mut Screen, view: &mut PageView, list: &List, name: &str) {
+        for _ in 0..40 {
+            draw(screen, view, list, key(Key::Tab));
+            draw(screen, view, list, vec![]);
+            if screen.focused_name() == name {
+                return;
+            }
+        }
+        panic!("Tab does not reach {name:?}");
+    }
+
+    /// What a screen reader gets of a row, not of the text in it (a label carries its text as value).
+    fn row<'a>(screen: &'a Screen, title: &str) -> &'a egui::accesskit::Node {
+        screen.nodes().map(|(_, n)| n).find(|n| n.label() == Some(title)).unwrap_or_else(|| panic!("no {title:?}"))
+    }
+
+    fn state(screen: &Screen) -> State {
+        screen.ctx.data(|d| d.get_temp(Id::unique(("kit.list", "t")))).unwrap()
+    }
+
+    /// Without Detail a row unfolds with Enter and folds with Space, the focus stays on it – also when the order
+    /// changes –, and its button works by itself.
+    #[test]
+    fn a_row_opens_with_the_keyboard() {
+        let (mut screen, mut view, mut l) = (Screen::default(), PageView::default(), list());
+        for i in &mut l.items {
+            i.blocks = vec![Block::Text { text: format!("inside {}", i.id) }];
+        }
+        l.items[2].button = Some(Button { label: "Play".into(), action: "play.a".into() });
+        draw(&mut screen, &mut view, &l, vec![]);
+        let expanded = |screen: &Screen| row(screen, "Anno").is_expanded();
+        assert_eq!((row(&screen, "Anno").role(), expanded(&screen)), (Role::DisclosureTriangle, Some(false)));
+        assert_eq!(row(&screen, "Anno").description(), Some("a.exe, 16:9 left"));
+        let again = screen.nodes().find(|(_, n)| ["Anno", "a.exe", "16:9 left"].iter().any(|t| n.value() == Some(t)) && !n.is_hidden());
+        assert!(again.is_none(), "the texts in the row are not read a second time");
+
+        tab_to(&mut screen, &mut view, &l, "Anno");
+        assert!(draw(&mut screen, &mut view, &l, key(Key::Enter)).is_empty());
+        draw(&mut screen, &mut view, &l, vec![]);
+        assert_eq!((expanded(&screen), state(&screen).open.as_deref()), (Some(true), Some("a")));
+        assert!(screen.spoken().contains(&"inside a".to_string()));
+
+        // It becomes active and moves up, past the others.
+        let place = |screen: &Screen, title: &str| row(screen, title).bounds().unwrap().y0;
+        assert!(place(&screen, "Anno") > place(&screen, "Balatro"));
+        l.items[2].group = "active".into();
+        draw(&mut screen, &mut view, &l, vec![]);
+        draw(&mut screen, &mut view, &l, vec![]);
+        assert!(place(&screen, "Anno") < place(&screen, "Balatro"), "it moved");
+        assert_eq!(screen.focused_name(), "Anno");
+        draw(&mut screen, &mut view, &l, key(Key::Space));
+        draw(&mut screen, &mut view, &l, vec![]);
+        assert_eq!((expanded(&screen), state(&screen).open), (Some(false), None));
+
+        tab_to(&mut screen, &mut view, &l, "Play");
+        assert_eq!(screen.named("Play").description(), Some("Anno"), "whose button it is");
+        let sent = draw(&mut screen, &mut view, &l, key(Key::Enter));
+        assert_eq!(sent, [Command::Action { name: "play.a".into(), confirmed: false }]);
+        assert_eq!(state(&screen).open, None, "the row itself was not meant");
+    }
+
+    /// An entry that changed its group is framed for a moment; the others are not, and on the first look none is.
+    #[test]
+    fn a_change_is_marked() {
+        let (mut screen, mut view, mut l) = (Screen::default(), PageView::default(), list());
+        let marks = |screen: &Screen| screen.shapes().iter().filter(|s| matches!(s, egui::Shape::Rect(r) if r.stroke.width == 1.5 && r.stroke.color.a() > 0)).count();
+        draw(&mut screen, &mut view, &l, vec![]);
+        assert_eq!(marks(&screen), 0);
+        l.items[2].group = "active".into();
+        draw(&mut screen, &mut view, &l, vec![]);
+        assert_eq!(marks(&screen), 1);
+    }
+
+    /// The mouse: a click anywhere on the row, also on a tag.
+    #[test]
+    fn a_click_on_a_tag_opens_the_row() {
+        let (mut screen, mut view, mut l) = (Screen::default(), PageView::default(), list());
+        l.items.truncate(1);
+        draw(&mut screen, &mut view, &l, vec![]);
+        for events in click(screen.place("16:9 left").center()) {
+            draw(&mut screen, &mut view, &l, events);
+        }
+        assert_eq!(state(&screen).open.as_deref(), Some("c"));
+    }
+
+    /// With Detail the rows are options of which one is chosen; Groups and Detail are buttons that are down or not.
+    #[test]
+    fn switches_and_rows_say_what_is_chosen() {
+        let (mut screen, mut view, l) = (Screen::default(), PageView::default(), list());
+        let (groups, detail) = (t!("kit.list.groups"), t!("kit.list.detail"));
+        draw(&mut screen, &mut view, &l, vec![]);
+        for name in [&groups, &detail] {
+            assert_eq!((screen.named(name).role(), screen.named(name).toggled()), (Role::Button, Some(Toggled::False)));
+            tab_to(&mut screen, &mut view, &l, name);
+            draw(&mut screen, &mut view, &l, key(Key::Space));
+            draw(&mut screen, &mut view, &l, vec![]);
+            assert_eq!(screen.named(name).toggled(), Some(Toggled::True));
+        }
+        assert_eq!((state(&screen).grouped, state(&screen).side), (true, true));
+
+        let chosen = |screen: &Screen| ["Balatro", "rayman"].map(|n| (row(screen, n).role(), row(screen, n).is_selected()));
+        assert_eq!(chosen(&screen), [(Role::ListBoxOption, Some(true)), (Role::ListBoxOption, Some(false))]);
+        tab_to(&mut screen, &mut view, &l, "rayman");
+        draw(&mut screen, &mut view, &l, key(Key::Enter));
+        draw(&mut screen, &mut view, &l, vec![]);
+        assert_eq!(chosen(&screen).map(|c| c.1), [Some(false), Some(true)]);
+        assert_eq!(state(&screen).chosen.as_deref(), Some("r"));
+    }
+
+    /// Everything in the bar above the rows has a name.
+    #[test]
+    fn filter_sort_and_add_have_names() {
+        let (mut screen, mut view, mut l) = (Screen::default(), PageView::default(), list());
+        l.add = Some(crate::page::Add { label: "Add".into(), blocks: vec![] });
+        draw(&mut screen, &mut view, &l, vec![]);
+        let role = |name: &str| screen.named(name).role();
+        assert_eq!(role(&t!("kit.list.filter")), Role::TextInput);
+        assert_eq!(role(&t!("kit.list.sort")), Role::ComboBox);
+        assert_eq!((role("Add"), screen.named("Add").toggled()), (Role::Button, Some(Toggled::False)));
+        assert_eq!(screen.named(&format!("{} 4", t!("kit.list.all"))).toggled(), Some(Toggled::True));
+
+        let find = egui::Event::Key { key: Key::F, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+        draw(&mut screen, &mut view, &l, vec![find]);
+        draw(&mut screen, &mut view, &l, vec![]);
+        assert_eq!(screen.focused_name(), t!("kit.list.filter"));
+    }
+
+    /// 7.4: another shape for every state, in its colour, and no sign among the letters.
+    #[test]
+    fn a_state_is_told_by_its_shape() {
+        use egui::Shape as Painted;
+        let cases = [(Health::Ok, "g", 0), (Health::Warn, "g", 4), (Health::Bad, "g", 3), (Health::Unknown, "g", 0), (Health::Unknown, "", 0)];
+        for (health, group, corners) in cases {
+            let (mut screen, mut color) = (Screen::default(), Color32::PLACEHOLDER);
+            let mut one = item("x", "X", group, None);
+            one.state = health;
+            draw(&mut screen, &mut PageView::default(), &List { key: "t".into(), items: vec![one], ..List::default() }, vec![]);
+            let shapes = screen.shapes();
+            assert!(!screen.texts().iter().any(|(t, _)| t.contains(['●', '○'])));
+            screen.draw(vec![], |ui| {
+                color = match health {
+                    Health::Ok => good(ui),
+                    Health::Warn => warn(ui),
+                    Health::Bad => bad(ui),
+                    Health::Unknown => muted(ui),
+                }
+            });
+            let ring = health == Health::Unknown && !group.is_empty();
+            let found = shapes.iter().any(|s| match s {
+                Painted::Circle(c) if ring => c.fill == Color32::TRANSPARENT && c.stroke.color == color,
+                Painted::Circle(c) => corners == 0 && c.fill == color,
+                Painted::Path(p) => corners > 0 && p.points.len() == corners && p.fill == color,
+                _ => false,
+            });
+            assert!(found, "{health:?} in group {group:?}");
+        }
     }
 
     /// All four ways (Groups and Detail on or off) draw, with and without entries, in a window that is wide and one
