@@ -169,6 +169,8 @@ fn colour(v: &mut Visuals) {
     w.inactive.weak_bg_fill = p.button;
     w.inactive.fg_stroke.color = p.text;
     w.hovered.weak_bg_fill = p.button_hover;
+    // Pressed, and also a button that has the keyboard focus.
+    w.active.weak_bg_fill = p.button_hover;
     w.open.weak_bg_fill = p.button_hover;
     w.open.fg_stroke.color = p.text;
 }
@@ -298,6 +300,7 @@ mod tests {
                 let controls = [
                     ("button", v.widgets.inactive.weak_bg_fill),
                     ("hover", v.widgets.hovered.weak_bg_fill),
+                    ("active", v.widgets.active.weak_bg_fill),
                     ("open", v.widgets.open.weak_bg_fill),
                     ("chosen", chosen_fill(ui)),
                     ("selection", v.selection.bg_fill),
@@ -315,6 +318,7 @@ mod tests {
                     ("text", v.text_color()),
                     ("button text", v.widgets.inactive.text_color()),
                     ("hovered text", v.widgets.hovered.text_color()),
+                    ("active text", v.widgets.active.text_color()),
                     ("open text", v.widgets.open.text_color()),
                     ("strong", v.strong_text_color()),
                     ("muted", muted(ui)),

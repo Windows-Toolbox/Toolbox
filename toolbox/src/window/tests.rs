@@ -151,11 +151,6 @@ fn every_page_is_drawn_without_a_window() {
 /// The window with these programs, drawn into memory, and the agent's end of its pipe. Every path and number in it
 /// is made up, so the pictures are the same in every run. `page`: the first program's page, as if it had arrived.
 fn harness(name: &str, theme: &str, size: [f32; 2], programs: Vec<Entry>, page: Option<Page>) -> (Harness<'static, App>, Arc<Conn>) {
-    harness_with(name, theme, size, programs, page, true)
-}
-
-/// `named`: every picture checks that everything in it has a name for a screen reader.
-fn harness_with(name: &str, theme: &str, size: [f32; 2], programs: Vec<Entry>, page: Option<Page>, named: bool) -> (Harness<'static, App>, Arc<Conn>) {
     let id = format!("toolbox-picture-{name}-{}", std::process::id());
     let server = ipc::Server::bind(&id).unwrap();
     let agent = ipc::connect(&id).unwrap();
@@ -176,7 +171,7 @@ fn harness_with(name: &str, theme: &str, size: [f32; 2], programs: Vec<Entry>, p
     let app = App { shared, agent, look: None, zoom_changed: None, zoom_exact: 1.0, selected: None, wanted: None, tab: String::new(), gear: false, view: PageView::default(), viewed: None, toast: Toast::default(), conflicts: vec![], picking: Arc::new(AtomicBool::new(false)), catalog_open: false, catalog: None, plan: None, traces: None, first_frame: true };
     // The symbols (●, ⚠ …) come from the Windows fonts, as in the real window.
     let fonts = |ctx: &egui::Context| ctx.add_font_provider(Arc::new(egui_system_font_provider::SystemFontProvider::new()));
-    let mut harness = Harness::builder().with_size(size).with_pixels_per_point(1.0).with_context_setup(fonts).with_accessibility_check(named).build_eframe(|_| app);
+    let mut harness = Harness::builder().with_size(size).with_pixels_per_point(1.0).with_context_setup(fonts).with_accessibility_check(true).build_eframe(|_| app);
     harness.run_steps(4);
     (harness, agent_side)
 }
@@ -276,9 +271,7 @@ fn pictures() {
 
         // A kit program's own page: every kind of block, tabs, the question of a button.
         for (name, height, page) in [("blocks", 1500.0, every_block()), ("tabs", 640.0, tabbed())] {
-            // The sort menu of the block `list` has no name yet (kit\src\ui\page\list.rs); with one, check it here too.
-            let named = name != "blocks";
-            let (mut h, _agent) = harness_with(&format!("{name}-{theme}"), theme, [980.0, height], vec![demo("demo")], Some(page), named);
+            let (mut h, _agent) = harness(&format!("{name}-{theme}"), theme, [980.0, height], vec![demo("demo")], Some(page));
             results.add(h.try_snapshot(format!("{name}_{theme}")));
             if name == "tabs" {
                 h.get_by_label("Delete").click();
