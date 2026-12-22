@@ -135,15 +135,15 @@ fn the_page_of_a_stopped_program() {
 
     // A refused set comes back as a toast plus the unchanged page.
     c.send(&Command::Set { key: "rate".into(), value: "fast".into() }).unwrap();
-    assert!(matches!(next(&c), State::Toast { .. }));
+    assert!(matches!(next(&c), State::Toast { error: true, .. }));
     assert_eq!(slider(&next(&c)), Some(5.0));
     c.send(&Command::Set { key: "no_such_setting".into(), value: 1.into() }).unwrap();
-    assert!(matches!(next(&c), State::Toast { .. }));
+    assert!(matches!(next(&c), State::Toast { error: true, .. }));
     assert_eq!(slider(&next(&c)), Some(5.0));
 
     // An action: its result as a toast.
-    c.send(&Command::Action { name: "reset".into() }).unwrap();
-    assert_eq!(until(&c, |s| if let State::Toast { text } = s { Some(text.clone()) } else { None }), "Counter reset");
+    c.send(&Command::Action { name: "reset".into(), confirmed: false }).unwrap();
+    assert_eq!(until(&c, |s| if let State::Toast { text, error: false } = s { Some(text.clone()) } else { None }), "Counter reset");
 
     // A second start = the single-instance lock: it sends `start` to the running one and ends.
     let second = Process::new(env!("CARGO_BIN_EXE_kit-demo")).env(kit::app::data_dir_variable(ID), &demo.data).status().unwrap();

@@ -27,7 +27,7 @@ pub struct Offer {
 
 #[derive(Deserialize)]
 struct List {
-    programs: Vec<Offer>,
+    programs: Vec<serde_json::Value>,
 }
 
 /// The same rule as a manifest's id: it becomes a folder name.
@@ -35,12 +35,13 @@ fn is_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
-/// Checks the signature over the list's exact bytes against `key`, then reads it. Entries with an id that could
-/// not be a folder are left out.
+/// Checks the signature over the list's exact bytes against `key`, then reads it entry by entry: one that this Toolbox
+/// cannot read is left out and hides no other. So are entries with an id that could not be a folder.
 pub fn parse(json: &[u8], signature: &str, key: &str) -> Result<Vec<Offer>, String> {
     update::verify(json, signature, key).map_err(|e| format!("programs.json: {e}"))?;
     let list: List = serde_json::from_slice(json).map_err(|e| format!("programs.json cannot be read: {e}"))?;
-    Ok(list.programs.into_iter().filter(|o| is_id(&o.id) && o.id != crate::library::OWN_ID).collect())
+    let offers = list.programs.into_iter().filter_map(|entry| serde_json::from_value::<Offer>(entry).ok());
+    Ok(offers.filter(|o| is_id(&o.id) && o.id != crate::library::OWN_ID).collect())
 }
 
 /// Loads the list from GitHub and checks it against the key compiled into the Toolbox.
@@ -86,6 +87,28 @@ mod tests {
         let other = update::base64_encode(&SigningKey::from_bytes(&[4u8; 32]).verifying_key().to_bytes());
         assert!(parse(json, &signature, &other).is_err());
         assert_eq!(folder(Path::new(r"C:\T"), "screen_zones"), Path::new(r"C:\T\programs\screen_zones"));
+    }
+
+    /// An entry of a later format (or a slip) must not take the others with it. The signature comes first all the same.
+    #[test]
+    fn a_broken_entry_does_not_hide_the_others() {
+        let secret = SigningKey::from_bytes(&[3u8; 32]);
+        let key = update::base64_encode(&secret.verifying_key().to_bytes());
+        let json = br#"{"programs":[
+            {"id":"first","name":"First","repository":"o/r","update_key":"abc","later":{"x":1}},
+            {"id":"no_key","name":"No key","repository":"o/r"},
+            {"id":"odd","name":["Odd"],"repository":null,"update_key":7},
+            "no entry at all",
+            {"id":"last","name":"Last","repository":"o/r","update_key":"abc"}]}"#;
+        let signature = update::base64_encode(&secret.sign(json).to_bytes());
+        let offers = parse(json, &signature, &key).unwrap();
+        assert_eq!(offers.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["first", "last"]);
+        let wrong = update::base64_encode(&SigningKey::from_bytes(&[4u8; 32]).sign(json).to_bytes());
+        assert!(parse(json, &wrong, &key).unwrap_err().contains("signature"), "a wrong signature: not one entry is read");
+
+        let no_list = br#"{"programs":{}}"#;
+        let signature = update::base64_encode(&secret.sign(no_list).to_bytes());
+        assert!(parse(no_list, &signature, &key).unwrap_err().contains("cannot be read"));
     }
 
     /// The list in this repo is what the Toolbox will load: it must be signed with the key compiled in, and name

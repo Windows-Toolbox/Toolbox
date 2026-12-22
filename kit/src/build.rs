@@ -38,6 +38,9 @@ fn run() -> Result<(), String> {
     let metadata = cargo_metadata(&dir, &package)?;
     let toolbox = metadata.pointer("/metadata/toolbox").and_then(Value::as_object).cloned();
     let toolbox = toolbox.ok_or("Cargo.toml has no [package.metadata.toolbox] (DESIGN.md 15.4)")?;
+    for key in unknown_keys(&toolbox) {
+        println!("cargo:warning=toolbox-kit: [package.metadata.toolbox] has a key `{key}` that this kit does not know – it is ignored (DESIGN.md 15.4)");
+    }
     let manifest = program_json(&toolbox, &version, &std::env::var("CARGO_PKG_DESCRIPTION").unwrap_or_default(), &std::env::var("CARGO_PKG_REPOSITORY").unwrap_or_default())?;
     let id = manifest["id"].as_str().unwrap_or_default().to_string();
     let exe = manifest["exe"].as_str().unwrap_or_default().to_string();
@@ -93,9 +96,18 @@ fn cargo_metadata(dir: &Path, package: &str) -> Result<Value, String> {
     packages.into_iter().find(|p| p["name"] == package).ok_or(format!("cargo metadata does not list the package {package}"))
 }
 
+/// Everything `[package.metadata.toolbox]` may hold (DESIGN.md 15.4).
+const KEYS: [&str; 11] = ["id", "exe", "dist", "icon", "category", "background", "name", "description", "button", "update_key", "window"];
+
+/// The keys that mean nothing – a typing error, or one of a newer kit. Without a word the program would just lack what
+/// the key was meant to do.
+fn unknown_keys(toolbox: &Map<String, Value>) -> Vec<&str> {
+    toolbox.keys().map(String::as_str).filter(|key| !KEYS.contains(key)).collect()
+}
+
 /// The manifest as a file a person can read: the fields in the order of DESIGN.md 15.3, not alphabetically.
 fn readable(manifest: &Map<String, Value>) -> String {
-    const ORDER: [&str; 11] = ["id", "name", "version", "category", "description", "exe", "repository", "update_key", "protocol", "background", "button"];
+    const ORDER: [&str; 12] = ["id", "name", "version", "category", "description", "exe", "repository", "update_key", "protocol", "background", "window", "button"];
     let first = ORDER.iter().filter_map(|k| manifest.get_key_value(*k));
     let rest = manifest.iter().filter(|(k, _)| !ORDER.contains(&k.as_str()));
     let fields: Vec<String> = first
@@ -144,6 +156,13 @@ fn program_json(toolbox: &Map<String, Value>, version: &str, description: &str, 
     }
     m.insert("protocol".into(), json!(crate::PROTOCOL));
     m.insert("background".into(), toolbox.get("background").cloned().unwrap_or(json!(false)));
+    match toolbox.get("window") {
+        None | Some(Value::Bool(false)) => {}
+        Some(Value::Bool(true)) => {
+            m.insert("window".into(), json!(true));
+        }
+        Some(other) => return Err(format!("`window` in [package.metadata.toolbox] is true or false, not {other} (DESIGN.md 15.4)")),
+    }
     if let Some(button) = toolbox.get("button") {
         m.insert("button".into(), button.clone());
     }
@@ -173,6 +192,28 @@ mod tests {
         let file = readable(&m);
         assert!(file.starts_with("{\n  \"id\": \"hardware_monitor\",\n  \"name\": {\n    \"de\": \"Hardware-Monitor\","), "{file}");
         assert_eq!(serde_json::from_str::<Value>(&file).unwrap(), Value::Object(m));
+    }
+
+    #[test]
+    fn a_window_of_its_own_stands_after_background() {
+        let with = |window: Value| {
+            let toolbox = json!({"id": "cube_game", "name": "Cube Game", "category": "Games", "exe": "CubeGame.exe", "background": true, "button": "Play", "window": window});
+            program_json(toolbox.as_object().unwrap(), "1.0.0", "", "")
+        };
+        let m = with(json!(true)).unwrap();
+        assert_eq!(m["window"], true);
+        let file = readable(&m);
+        assert!(file.contains("  \"background\": true,\n  \"window\": true,\n  \"button\": \"Play\"\n"), "{file}");
+        assert!(!with(json!(false)).unwrap().contains_key("window"), "false is not written");
+        assert!(with(json!("yes")).unwrap_err().contains("`window`"));
+    }
+
+    #[test]
+    fn unknown_keys_are_found() {
+        let all: Map<String, Value> = KEYS.iter().map(|k| (k.to_string(), json!("x"))).collect();
+        assert!(unknown_keys(&all).is_empty());
+        let typo = json!({"id": "x", "backgruond": true, "window": true, "colour": "red"});
+        assert_eq!(unknown_keys(typo.as_object().unwrap()), ["backgruond", "colour"]);
     }
 
     #[test]

@@ -1163,8 +1163,37 @@ Rules that hold for all work on this project:
 
 ## 15. Formats
 
-Fixed after M0. Each list is complete for protocol 1; a later protocol only ever **adds** (a new message, a new
-field, a new block type) and never gives an existing one a new meaning. Both sides ignore what they do not know.
+Fixed after M0. Each list is complete for protocol 1.
+
+**What may change** (2026-12-22; before, it only said "both sides ignore what they do not know", which is not enough:
+one block that cannot be read costs 1.0.x the whole page). Programs of 1.0.x run with a newer Toolbox, and new programs
+run with the Toolbox 1.0.1. So the protocol stays 1, and:
+
+1. Only this is added: a new optional field, a new `type`, a new word in an enum whose readers have an unknown variant
+   (`state` and `want` in 1.0.x; `look` of an area only since 2026-12-22, so it gets no new word yet).
+2. A known field never becomes null, never goes missing and never changes its type or meaning. A new field is left out
+   while it has its default value: a program that uses nothing new sends the same bytes as with 1.0.1.
+3. A page stays usable when a new field is ignored. A new field is never the only carrier of something the user needs.
+4. Something new that holds blocks is never a block: 1.0.x drops an unknown block with everything in it.
+5. An entry of `programs.json` always has `id`, `name`, `repository` and `update_key`: without one of them 1.0.x reads
+   none of the list.
+6. A field of a settings file keeps its type for ever. No `skip_serializing_if` in a settings struct, and no new field in
+   a nested one if it has to survive a downgrade (only unknown keys at the top level are kept).
+7. Action names that start with `kit.` belong to the kit.
+8. `Status`, `Tray`, `MenuEntry`, `Live`, `Tile`, `Screen` and `page::Button` get no new field: programs write them as
+   literals and would no longer compile. `Block`, `State::Toast`, `Command::Action` and `ToolboxHello` are built by no
+   program and may grow.
+
+`kit\tests\formats.rs` and `toolbox\src\compat.rs` hold this fast: the types of v1.0.0 and v1.0.1, frozen as test code,
+read what today's code writes, and golden files hold what v1.0.1 wrote. The golden files are never written again – when
+such a test fails, the code is wrong.
+
+What that means for tabs, looks and questions (15.2), errors (15.1) and `window` (15.3), all added on 2026-12-22:
+
+| | Toolbox 1.0.1 | newer Toolbox |
+|---|---|---|
+| **program of 1.0.x** | as before | as before: sections, plain buttons, the program's own questions; no `window` in its manifest |
+| **newer program** | tabs are sections one below the other, all buttons plain, a button with a question is pressed twice, an error looks like any toast, `window` has no effect | reads all of it |
 
 ### 15.1 Pipe messages
 
@@ -1177,11 +1206,18 @@ program, `\\.\pipe\windows-toolbox.toolbox` for the agent. Both sides use `min(o
 |---|---|---|
 | `hello` | `protocol` (number), `language` (`"de"`, `"en"`), `theme` (`"dark"`, `"light"`, `"system"`), `zoom` (number, 1.0 = 100 %), `want` (list of `"status"`, `"page"`, `"tray"`), `exe` (string, optional: where the Toolbox's exe lies – sent by the agent, remembered by the program for "Settings" without a running Toolbox, section 6; added 2026-12-09) | `{"type":"hello","protocol":1,"language":"de","theme":"dark","zoom":1.0,"want":["status","page"]}` |
 | `set` | `key` (string), `value` (any JSON) | `{"type":"set","key":"icon_interval","value":1.0}` |
-| `action` | `name` (string) | `{"type":"action","name":"connect"}` |
+| `action` | `name` (string), `confirmed` (bool, missing = false: the user was asked the button's question and said yes – 15.2; added 2026-12-22) | `{"type":"action","name":"connect"}` |
 | `start`, `stop`, `show`, `quit` | – | `{"type":"start"}` |
 
 The first message on a connection must be `hello`; a program closes a connection that starts with anything else.
 A later `hello` replaces language, look and `want` of that connection.
+
+**`kit.update`** is an action the kit carries out itself (2026-12-22): the background process looks for a newer version
+of its program, as "Check for updates" in the program's own tray menu does – it asks before it installs, and says what
+came of it in a message box. The program never hears of it, and it needs no `confirm`. A background process with an
+older kit does not know it and passes it on to the program, which ignores an action it does not know. So it is only
+offered where it is certain that the background process has this kit or a newer one. Only the pipe knows this action: in
+the `menu` or as the `click` of a live display, the program's own tray icons would hand it to the program.
 
 **From a program**:
 
@@ -1191,7 +1227,7 @@ A later `hello` replaces language, look and `want` of that connection.
 | `status` | `running` (bool: workers on), `state` (`"ok"`, `"warn"`, `"bad"`), `text` (string, may be empty) | after `hello` if wanted, then on every change |
 | `page` | `blocks` (list, 15.2) | after `hello` if wanted, then on every change |
 | `tray` | `line` (string), `menu` (list of `{"label","action"}`), `live` (list of `{"text","state"}`, at most 3, text at most 3 characters) | after `hello` if wanted, then on every change |
-| `toast` | `text` | once, only to the connection whose command caused it (a refused `set`, the result of an `action`) |
+| `toast` | `text`, `error` (bool, missing = false; added 2026-12-22) | once, only to the connection whose command caused it: a refused `set` (`error` is true, and only then), the result of an `action`, "Press again to confirm." (15.2) |
 | `bye` | – | to every connection, right before the program ends on purpose |
 
 **Live displays** (`live` in `tray`): each entry becomes one tray icon of the program itself (uids 2, 3, 4 – section
@@ -1211,6 +1247,9 @@ what the icons show and where the colour changes is decided by the program.
 A refused `set` is answered with a `toast` and the unchanged `page`, so a control that already moved snaps back.
 A slider's `set` carries a float; an integer field accepts it when it is whole.
 
+A line that is no valid message is skipped, on both sides. The first one of a connection is written to the log, with its
+type and what is wrong with it, never with what it holds (`Conn::read`, 2026-12-22).
+
 **To the agent** (`windows-toolbox.toolbox`; no `hello` needed):
 
 | `type` | Fields | Effect |
@@ -1220,8 +1259,10 @@ A slider's `set` carries a float; an integer field accepts it when it is whole.
 | `quit` | `all` (bool, optional) | end the agent – with `all`, every background program first |
 
 The Toolbox's own window uses the same pipe for more (`window`, `add`, `start`, … and the agent's answers
-`library`, `toast`, …; `toolbox\src\talk.rs`). Those messages are **private to `Toolbox.exe`**: window and agent
-are always the same build, so they may change with any version and no program may rely on them.
+`library`, `toast`, …; `toolbox\src\talk.rs`). Those messages are **private to `Toolbox.exe`**: they may change with any
+version and no program may rely on them. Window and agent are the same exe, but not always the same build: `build.ps1`
+and an update rename the running exe aside, the old agent runs on, and the next window it opens is the new build. So a
+new field there has a default, and a new message must be one the other side can do without – an older agent drops it.
 
 ### 15.2 Building blocks of a page
 
@@ -1234,14 +1275,14 @@ refused like an unknown key.
 
 | `type` | Fields | Drawn as |
 |---|---|---|
-| `section` | `title`, `blocks` (list) | blue heading that folds shut with a click, then its blocks, indented |
+| `section` | `title`, `blocks` (list), `open` (bool, missing = true), `tab` (string, missing = none; see below) | blue heading that folds shut with a click, then its blocks, indented |
 | `text` | `text` | a paragraph |
 | `status` | `text`, `state` (`ok`/`warn`/`bad`) | a line with a coloured `●` |
 | `switch` | `label`, `key`, `value` (bool) | a checkbox; sends `set` with true/false |
-| `slider` | `label`, `key`, `value`, `min`, `max`, `step` (numbers), `unit` (string) | a slider with its value; the slider rule of 4.3 |
+| `slider` | `label`, `key`, `value`, `min`, `max`, `step` (numbers), `unit` (string) | a slider with its value; the slider rule of 4.3. JSON knows no NaN and no infinity, and a `null` in their place would make the block unreadable: `Builder::slider` turns such a value or `max` into `min`, such a `min` or `step` into 0 |
 | `choice` | `label`, `key`, `value`, `options` (list of `{"value","label"}`, optionally `"state"`: `warn`/`bad`, `"picture"` and `"text"`) | one button per option, the current one selected; an option with a `state` gets a thin frame in that colour (added 2026-11-17 – an older Toolbox shows a plain button). When the options have a `picture` (`{"frame":[w,h],"rect":[x,y,w,h]}`: a part of a whole, in the same units), they are picture buttons of one width – the picture with its part filled in, the label, `text` in grey under it (Screen Zones: the zones, 2026-11-27) |
 | `entry` | `label`, `key`, `value` (string), `secret` (bool, default false) | a one-line text field, dots if `secret`; sends `set` once when the field is left (click elsewhere, Tab, Enter) and only if the text changed – not per keystroke. While typing, pushed pages do not overwrite the field. |
-| `buttons` | `buttons` (list of `{"label","action"}`) | a row of buttons; each sends `action` |
+| `buttons` | `buttons` (list of `{"label","action"}`, optionally `"look"` and `"confirm"`; see below) | a row of buttons; each sends `action` |
 | `list` | `key` (string, tells lists apart), `items`, `groups` (list of `{"id","label","open"}`, in their order), `sorts` (list of `{"id","label"}`), `add` (`{"label","blocks"}`, optional), `empty` (text while there is no item). An item: `id` (stable), `title`, `subtitle`, `state` (`ok`/`warn`/`bad`/`unknown`) and `text` (the dot and what it means), `group`, `tags` (list of short texts), `button` (`{"label","action"}`, optional), `order` (`{"sort id": number}`, smaller first, missing last), `picture` (as in `choice`, optional: a small picture before the tags), `note` (a short grey text at the right end of the row), `rename` (`{"key","hint"}`, optional: the title is that setting – with Detail the title itself is the text field, without Detail a button "Rename" in the open entry shows the field with `hint` over it), `blocks` | many entries; two switches the user combines: Groups (a folding heading per group, else one list with chips per group) and Detail (the chosen entry beside the list, under it when narrow; else it opens under its row, one at a time); filter field (Ctrl+F), sort menu ("Active first" by the order of `groups`, the program's `sorts`, A–Z) – all worked out in the renderer, nothing is sent; rows do not reorder while the mouse is over them; an entry that is new or changed its group is marked for a moment (added 2026-11-18, section 11) |
 | `tiles` | `tiles` (list of `{"caption","value","text","hint"}`) | figures side by side, each in a tile – a small caption, a big value, a grey line, `hint` while the mouse is over it; as many in a row as fit, the rows as even as possible (added 2026-11-27, the Hardware Monitor's tiles for every page) |
 | `screen` | `caption`, `size` (`[w,h]` pixels), `taskbar` (its height at the bottom, 0 = none), `areas` (list of `{"rect":[x,y,w,h],"label","text","look","item"}`, `look`: `plain` / `active` / `chosen`), `list` (the `key` of a list on the page), `hint` | a screen to scale; `plain` areas quiet with their label in the corner, then the taskbar, `active` ones framed in the accent colour with label and text in the middle, `chosen` ones dashed with their label in a box. An area with an `item` is drawn only while that entry of `list` is under the mouse, chosen (Detail) or open – so the picture follows the list without a round trip. It only shows; nothing on it is clicked (added 2026-11-27, Screen Zones) |
@@ -1249,8 +1290,57 @@ refused like an unknown key.
 A `section` may carry `"open": false` – it starts folded (missing = open, as before 2026-11-18). A `slider` or
 `entry` whose label and control do not fit side by side puts the label above.
 
-Unknown `type` → a line "This part of the page needs a newer Toolbox". Blocks still to come (4.5) get their fields
-here when they are built: `combo`, `tabs`, `table`, `graph`, `canvas`.
+**What cannot be read.** Every list of blocks – the page's, a section's, a list entry's, that of `add` – is read block by
+block (2026-12-22). A block with an unknown `type`, or one that cannot be read, becomes a line "This part of the page
+needs a newer Toolbox", and the blocks around it stay. (1.0.x does so only for an unknown `type`; any other error costs
+it the page, and it goes on showing the one before.) A `look` it does not know is a plain one. Blocks still to come (4.5) get their
+fields here when they are built: `combo`, `table`, `graph`, `canvas`.
+
+**Tabs** (2026-12-22; a field, not a block, because of rule 4). `tab` is an id, never shown, and counts only for a
+section that lies directly on the page. What it means:
+
+- Two or more different ids make a tab bar. A tab is called like the first section with its id, and that section's
+  heading is not drawn again. Sections with the same id share the tab, further ones keep their heading.
+- Blocks on the page without a `tab` stand above the bar, in their order.
+- With fewer than two ids, and in a section inside another block, `tab` means nothing: an ordinary section.
+- The page starts with the first tab whose first section is `open`, else with the first one. From then on the user
+  chooses, and the choice is kept by id while the window runs. The page never switches by itself; only when the chosen
+  tab is gone does the start rule count again.
+- A `screen` and the `list` it belongs to lie in the same tab.
+- Order for programs: set up, content, good to know. A finished set-up and "good to know" are sent with
+  `"open": false` – the Toolbox 1.0.1 shows them folded.
+- A page without `tab` gets no tabs by itself.
+
+```json
+{"type":"section","title":"Fans","blocks":[],"open":false,"tab":"fans"}
+```
+
+**Buttons** (2026-12-22). `look`: `plain` (left out), `primary` (what the page is there for, at most one per tab),
+`danger` (it deletes or resets something), `link` (it only opens something). `confirm` is the text of a question that is
+asked before the action runs: its title is the label, its buttons are Cancel and the label again, red for `danger`. The
+button in the row of a list's entry (`button`) has neither.
+
+```json
+{"label":"Delete","action":"delete","look":"danger","confirm":"Delete all measured values?"}
+```
+
+A Toolbox that has asked sends the `action` with `"confirmed":true`. One that does not know the question – 1.0.1 – must
+not run it at a single click either, so the program's kit sees to it (`kit\src\app\serve.rs`), when the command arrives:
+
+- If the connection wants `page`, the page **as it is now** has a button with this action and a question – in a section,
+  in a list's entry or under `add` –, and `confirmed` is false, the action does not run. The connection gets the toast
+  "Press again to confirm.", and the kit remembers action and time for this connection.
+- The same action again on the same connection within 8 seconds runs, and nothing is remembered any more. Later it counts
+  as a first press again. Any other action in between makes the first press void.
+- A connection that does not want `page` (the agent, for an entry of the tray menu) is never asked, nor are the program's
+  own tray icons.
+
+A program that already asks by itself in `action` (a message box) sends no `confirm` before it drops its own question.
+
+*State of 2026-12-22: the formats and the rule above are built. The page renderer still draws tabs as sections and every
+button plain, and it sends every `action` without `confirmed` – so in this Toolbox, too, a button with a question is
+pressed twice, and a toast with `error` looks like any other. The next step of the rebuild draws them; then this
+paragraph goes.*
 
 ### 15.3 `program.json`
 
@@ -1267,6 +1357,7 @@ here when they are built: `combo`, `tabs`, `table`, `graph`, `canvas`.
 | `button` | text | all | label of the start button (default "Start"; Rayman and Last Bastion: "Play") |
 | `protocol` | number | kit program | newest protocol it speaks |
 | `background` | bool | kit program | has a background role (tray, "quit all") |
+| `window` | bool, missing = false | kit program | `show` opens or brings forward a window of the program's own while it runs (the Hardware Monitor's details, a game) – not the kit's settings window. Left out when false (added 2026-12-22) |
 | `repository` | `"owner/name"` | all, optional | updates (section 9) |
 | `update_key` | base64, 32 bytes | all with `repository` | Ed25519 public key (15.6) |
 
@@ -1309,6 +1400,7 @@ category = { de = "Allgemein", en = "General" }
 background = true
 name = { de = "Hardware-Monitor", en = "Hardware Monitor" }
 description = { de = "…", en = "…" }                # optional, overrides [package].description
+window = true                                       # optional, default false: it has a window of its own (15.3)
 button = { de = "Spielen", en = "Play" }            # optional: label of the start button (default "Start")
 icon = "assets/icon.ico"                            # optional: this is the default; without the file, no icon
 dist = "dist"                                       # optional: this is the default; where build.ps1 installs
@@ -1318,7 +1410,9 @@ The kit's build helper (`kit::build::manifest()` in `build.rs`) reads this (thro
 needs no TOML reader), adds `protocol` and – for a program with a GitHub `repository` – `update_key` (the kit's
 `UPDATE_KEY`, unless `[package.metadata.toolbox]` names an own `update_key`), embeds the manifest in the
 exe and writes it next to the build output as `<package>.program.json` (several programs may share one build
-folder); `build.ps1` copies it into `dist\` as `program.json`. The same build script puts the resource with name,
+folder); `build.ps1` copies it into `dist\` as `program.json`. A key it does not know (known are those above and
+`update_key`) is a warning of the build and has no effect, a `window` that is neither true nor false an error
+(2026-12-22). The same build script puts the resource with name,
 icon and version into the exe, for Task Manager and the taskbar.
 
 ### 15.5 `programs.json` ("Get programs")
@@ -1327,8 +1421,10 @@ In this repo's root, with `programs.json.sig` next to it (15.6; `sign file progr
 a test fails while the two do not fit). Both are `-text` in `.gitattributes`: the signature is over the exact
 bytes, so git must never change their line endings. Loaded from
 `https://raw.githubusercontent.com/Windows-Toolbox/Toolbox/main/programs.json` (and `….sig`) only when the list
-is opened, checked against `kit::UPDATE_KEY`. Entries whose id is no `[a-z0-9_]+` and the Toolbox itself are
-left out.
+is opened, checked against `kit::UPDATE_KEY`. The signature comes first: if it does not fit, nothing of the list is
+read. Then it is read entry by entry (2026-12-22): one that lacks a field or has a wrong type is left out and hides no
+other, and unknown fields are ignored. (1.0.x reads the list as a whole, so rule 5 holds as long as it is in use.)
+Entries whose id is no `[a-z0-9_]+` and the Toolbox itself are left out, too.
 
 ```json
 {
@@ -1371,8 +1467,8 @@ they are built and written back here.
 | `app` | `trait Program { type Settings; const META; fn page(&self, &mut page::Builder, &Settings); fn status(&self, running: bool) -> Status; fn tray(&self) -> Tray; fn applied(&mut self, &Settings); fn action(&mut self, &str, &mut Settings) -> Option<String> – may change settings, which are then applied and saved like after a `set`; fn arranged(&mut self, order: &[usize], &mut Settings) – the live displays were dragged, `order` left to right, may change settings the same way; fn show(&mut self); fn shutdown(&mut self) }` · `run(program, worker)` – role, single instance, pipe, settings, delayed saving, the program's **own tray icons** while its workers run, with and without a Toolbox (section 6: the line, its live displays, its menu, Settings – starting the Toolbox if needed –, Start with Windows, Check for updates, Quit), `autostart::repair` and `update::clean_up` at start, `AFTER` (`--after <pid>`: wait for the old version first) · `Runtime::{changed, running, wait_running, with, update, look}` · `Runtime::page_shown()` – is the page shown somewhere; if not, say a result with `tell` · `Runtime::stop()` – the worker ends its work itself (a game whose window was closed): workers off, and the program ends once nobody looks at its page · `Runtime::sleep(time)` – a worker's pause that a `set`, an action, Start or Stop end at once · `open_in_toolbox(id)` · `init(&meta)` – first thing in every exe: application id, data folder, panic → log, and the two classic mistakes (`wrong_place(folder, data)`: zip preview, no write access – a message and exit) · `data_dir()` · `program_dir()` · `log(msg)` · `message_box(title, text, error)` · `tell(title, text, error)` – the same on a thread of its own · `confirm(title, text) -> bool` (Yes/No) · `Look { language, theme, zoom }` · `WORKERS_OFF` · `data_dir_variable(id)` for tests |
 | `file` | `read(path)` – tries a locked file again for up to 2 s · `write(path, bytes)` – written aside, on the disk, then renamed · `put_aside(path, why)` – an unreadable file becomes `<name>.broken-<time>.json` |
 | `settings` | `Settings::<T>::load(path)` – missing fields default, invalid ones fall back one by one, unknown ones kept; a file that cannot be read gives the defaults and is put aside by the next `.save()`, never overwritten · `.value` · `.existed` · `.save()` (`file::write`) · `extra(key)` / `set_extra(key, value)` – a value next to the struct's fields |
-| `page` | `Page { blocks }` · `Block` (15.2) · `Builder::{section, section_closed, text, status, switch, slider, choice, choice_marked, choice_pictures, entry, secret, buttons, tiles, screen, list, finish}` · `ListBuilder::{group, sort, empty, add, item, item_renamed}` · `apply_set(&settings, key, value) -> Result<T, String>` · `lookup(&value, key)` – a key may be a path (`games.0.zone`, 15.2) · `check_keys::<Settings>(page)` for the test, `check_keys_with(&settings, page)` for a page whose keys point into a list |
-| `proto` | `Command`, `State`, `Status`, `Health`, `Tray`, `MenuEntry`, `Live`, `ToolboxHello`, `Want`, `AgentCommand`, `PROTOCOL` – the messages of 15.1 as serde types |
+| `page` | `Page { blocks }` · `Block` (15.2) · `ActionButton`, `ButtonLook` – the buttons of the block `buttons`, `Button` – that of an entry's row · `Builder::{section, section_closed, tab, text, status, switch, slider, choice, choice_marked, choice_pictures, entry, secret, buttons, tiles, screen, list, finish}` · `ListBuilder::{group, sort, empty, add, item, item_renamed}` · `ButtonRow::{button, primary, danger, link, ask}` – `danger` and `ask` with a question · `apply_set(&settings, key, value) -> Result<T, String>` · `lookup(&value, key)` – a key may be a path (`games.0.zone`, 15.2) · `check_keys::<Settings>(page)` for the test, `check_keys_with(&settings, page)` for a page whose keys point into a list |
+| `proto` | `Command`, `State`, `Status`, `Health`, `Tray`, `MenuEntry`, `Live`, `ToolboxHello`, `Want`, `AgentCommand`, `PROTOCOL`, `KIT_UPDATE` (`kit.update`, 15.1) – the messages of 15.1 as serde types |
 | `ipc` | `pipe_name(id)` · `Server::bind(id)` (`AlreadyExists` = runs already) · `Server::accept()` · `connect(id)` · `connect_wait(id, timeout)` · `exists(id)` · `Conn::{send, send_line, read, read_line, close}` · `TOOLBOX` · `sandbox()` |
 | `ui` | `theme(ctx, theme, zoom)` · `theme_with(ctx, theme, zoom, Density)` · `tab_bar(ui, labels, chosen)` · `segmented(ui, salt, choices, chosen)` · `caption(ui, text)` / `caption_galley` – the compact look (7) · `THEMES` · `PageView::show(ui, &Page) -> Vec<Command>` · `Toast::{show, ui}` · `link_target(&response, target)` / `hovered_target(ctx)` – the bottom bar · `viewport(title)` – how every window starts out · `viewport_in_corner(title, size)` / `bottom_right(size)` – at the bottom right of the screen the mouse is on · `system_scale()` · `work_area(x, y)` · `use_program_icon()` · `no_window(title, error)` – the message when OpenGL is missing · `heading(ui, text)` · `section(ui, title, salt, add)` · `hint(ui, text)` · `bar_button(ui, text, chosen)` – the editor's building blocks · `ACCENT`, `GOOD`, `WARN`, `BAD`, `accent()`, `good()`, `warn()`, `bad()`, `muted()`, `health_color()` |
 | `tray` | `create(handler) -> Waker` · `run_loop()` · `Tray::{set_icon(uid, Icon, tip), remove_icon, quit}` – setting what an icon shows already costs nothing · `Tray::left(uid)` – where an icon stands in the taskbar (`None` in the overflow) · `Icon::{Program, Text(text, color, stripe), Logo(text, color)}` · `program_icon(size)` · `text_icon(text, color, stripe)` · `logo_icon(text, color)` – the program's icon small with one character beside it · `health_color(Health)` – the colour of a live display · `Event::{LeftClick(uid), Menu, Chosen, Wake, EndSession}` (Windows ends the session – save now), `Item` · `forget(uid)` – removes an icon at once from any thread, for a process about to end (otherwise it stays until the mouse passes over it) |

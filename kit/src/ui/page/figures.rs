@@ -91,7 +91,7 @@ pub(super) fn screen(ui: &mut egui::Ui, s: &Screen, focus: Focus) {
     let taskbar = s.taskbar as f32 * sy;
     let small = FontId::proportional(12.0);
 
-    for a in s.areas.iter().filter(|a| a.look == Look::Plain) {
+    for a in s.areas.iter().filter(|a| matches!(a.look, Look::Plain | Look::Unknown)) {
         let r = at(a.rect);
         painter.rect_filled(r, 0.0, accent(ui).gamma_multiply(0.10));
         painter.rect_stroke(r, 0.0, Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color), StrokeKind::Inside);

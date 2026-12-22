@@ -7,6 +7,7 @@
 use std::ffi::c_void;
 use std::io;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use windows_sys::Win32::Foundation::*;
@@ -79,13 +80,15 @@ pub struct Conn {
     h: HANDLE,
     write: Mutex<()>,
     read_buf: Mutex<Vec<u8>>,
+    /// `read` has skipped a line and said so in the log.
+    skipped: AtomicBool,
 }
 unsafe impl Send for Conn {}
 unsafe impl Sync for Conn {}
 
 impl Conn {
     fn new(h: HANDLE) -> Arc<Conn> {
-        Arc::new(Conn { h, write: Mutex::new(()), read_buf: Mutex::new(Vec::new()) })
+        Arc::new(Conn { h, write: Mutex::new(()), read_buf: Mutex::new(Vec::new()), skipped: AtomicBool::new(false) })
     }
 
     pub fn send_line(&self, line: &str) -> io::Result<()> {
@@ -124,11 +127,18 @@ impl Conn {
         }
     }
 
-    /// The next message of type `T`; lines that are no valid `T` are skipped. `None` when the pipe closed.
+    /// The next message of type `T`; lines that are no valid `T` are skipped, the first one of a connection with a
+    /// line in the log. `None` when the pipe closed.
     pub fn read<T: serde::de::DeserializeOwned>(&self) -> Option<T> {
         loop {
-            if let Ok(msg) = serde_json::from_str(&self.read_line()?) {
-                return Some(msg);
+            let line = self.read_line()?;
+            match serde_json::from_str(&line) {
+                Ok(msg) => return Some(msg),
+                Err(e) => {
+                    if !self.skipped.swap(true, Ordering::Relaxed) {
+                        crate::app::log(&skipped(&line, &e));
+                    }
+                }
             }
         }
     }
@@ -137,6 +147,28 @@ impl Conn {
     pub fn close(&self) {
         unsafe { CancelIoEx(self.h, null()) };
     }
+}
+
+/// What the log says about a line that cannot be read: its type and what is wrong – never what it holds, which may be a
+/// password somebody typed.
+fn skipped(line: &str, error: &serde_json::Error) -> String {
+    let message = serde_json::from_str::<serde_json::Value>(line).ok();
+    let name = message.as_ref().and_then(|m| m.get("type")).and_then(|t| t.as_str());
+    let name = match name.filter(|n| n.len() <= 32 && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')) {
+        Some(name) => format!("of the type \"{name}\""),
+        None => "without a known type".into(),
+    };
+    let text = error.to_string();
+    // serde puts the value it found into its text ("invalid type: string \"…\", expected a boolean"). Only what comes
+    // after it, and what never holds a value, is written down.
+    let what = if !error.is_data() || text.starts_with("missing field") {
+        text
+    } else if let Some(at) = text.rfind(", expected ") {
+        text[at + 2..].to_string()
+    } else {
+        format!("it does not fit, column {}", error.column())
+    };
+    format!("a message {name} could not be read and was skipped ({what}); more of them on this connection are not logged")
 }
 
 impl Drop for Conn {
@@ -326,6 +358,51 @@ mod tests {
         let client = connect(&id).unwrap();
         client.send_line("hello").unwrap();
         assert_eq!(accepted.join().unwrap(), "hello");
+    }
+
+    #[test]
+    fn a_skipped_line_is_named_without_its_content() {
+        use crate::proto::Command;
+        let log = |line: &str| skipped(line, &serde_json::from_str::<Command>(line).unwrap_err());
+        let set = log(r#"{"type":"set","value":"s3cret"}"#);
+        assert!(set.contains("\"set\"") && set.contains("missing field `key`"), "{set}");
+        let hello = log(r#"{"type":"hello","language":"de","zoom":"s3cret, expected s3cret"}"#);
+        assert!(hello.contains("\"hello\"") && hello.contains("expected f32"), "{hello}");
+        let wrong = serde_json::from_str::<Command>("{}").unwrap_err();
+        assert!(skipped(r#"{"type":"My s3cret"}"#, &wrong).contains("without a known type"), "a type that is none is content");
+        let lines = [
+            r#"{"type":"set","value":"s3cret"}"#,
+            r#"{"type":"hello","zoom":"s3cret, expected s3cret"}"#,
+            r#"{"type":"hello","want":"s3cret"}"#,
+            r#"{"type":"action","name":{"s3cret":1}}"#,
+            r#"{"type":["s3cret"]}"#,
+            r#"{"s3cret":"s3cret"}"#,
+            r#""s3cret""#,
+            "s3cret",
+            r#"{"type":"set","key":"s3cret"#,
+        ];
+        for line in lines {
+            let text = log(line);
+            assert!(!text.contains("s3cret"), "{line} -> {text}");
+        }
+    }
+
+    /// Bad lines are skipped, and only the first one of a connection is worth a line in the log.
+    #[test]
+    fn bad_lines_are_skipped() {
+        use crate::proto::Command;
+        let id = format!("kit-test-skip-{}", std::process::id());
+        let server = Server::bind(&id).unwrap();
+        let client = connect(&id).unwrap();
+        let conn = server.accept().unwrap();
+        client.send(&Command::Start).unwrap();
+        assert_eq!(conn.read::<Command>(), Some(Command::Start));
+        assert!(!conn.skipped.load(Ordering::Relaxed), "nothing skipped yet");
+        for line in ["no json", r#"{"type":"set"}"#, r#"{"type":"stop"}"#] {
+            client.send_line(line).unwrap();
+        }
+        assert_eq!(conn.read::<Command>(), Some(Command::Stop));
+        assert!(conn.skipped.load(Ordering::Relaxed));
     }
 
     #[test]

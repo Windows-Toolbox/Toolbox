@@ -29,6 +29,10 @@ fn button(label: &str, action: &str) -> Button {
     Button { label: label.into(), action: action.into() }
 }
 
+fn action(label: &str, action: &str) -> ActionButton {
+    ActionButton { label: label.into(), action: action.into(), ..ActionButton::default() }
+}
+
 fn option(value: Value, label: &str, state: Option<Health>) -> ChoiceOption {
     ChoiceOption { value, label: label.into(), state, picture: None, text: String::new() }
 }
@@ -88,7 +92,7 @@ fn every_block() -> Page {
             Group { id: "off".into(), label: "Off".into(), open: false },
         ],
         sorts: vec![Sort { id: "last".into(), label: "Last played".into() }, Sort { id: "played".into(), label: "Hours".into() }],
-        add: Some(Add { label: "Add…".into(), blocks: vec![Block::Buttons { buttons: vec![button("Add C", "add:c.exe")] }, screen.clone(), Block::Text { text: "after".into() }] }),
+        add: Some(Add { label: "Add…".into(), blocks: vec![Block::Buttons { buttons: vec![action("Add C", "add:c.exe")] }, screen.clone(), Block::Text { text: "after".into() }] }),
         empty: "No game yet".into(),
     });
     Page {
@@ -105,14 +109,16 @@ fn every_block() -> Page {
                     Block::Switch { label: "On".into(), key: "on".into(), value: true },
                 ],
                 open: true,
+                tab: String::new(),
             },
             Block::Section {
                 title: "Folded".into(),
                 blocks: vec![
                     Block::Slider { label: "Rate".into(), key: "rate".into(), value: 2.5, min: 0.0, max: 10.0, step: 0.5, unit: "s".into() },
-                    Block::Section { title: "Inside".into(), blocks: vec![Block::Switch { label: "Off".into(), key: "a.off".into(), value: false }], open: false },
+                    Block::Section { title: "Inside".into(), blocks: vec![Block::Switch { label: "Off".into(), key: "a.off".into(), value: false }], open: false, tab: String::new() },
                 ],
                 open: false,
+                tab: String::new(),
             },
             Block::Choice {
                 label: "Keys".into(),
@@ -129,7 +135,7 @@ fn every_block() -> Page {
             Block::Entry { label: "Name".into(), key: "name".into(), value: "Anna".into(), secret: false },
             screen,
             Block::Entry { label: "Token".into(), key: "token".into(), value: "s3cret".into(), secret: true },
-            Block::Buttons { buttons: vec![button("Open log", "open_log"), button("Delete", "delete")] },
+            Block::Buttons { buttons: vec![action("Open log", "open_log"), action("Delete", "delete")] },
             list,
             Block::List(List { key: "empty".into(), ..List::default() }),
             Block::Text { text: "last".into() },
@@ -158,16 +164,18 @@ fn only_1_0_0() -> Page {
                 title: "Open".into(),
                 blocks: vec![Block::Text { text: "hello".into() }, Block::Status { text: "ok".into(), state: Health::Ok }, Block::Status { text: "bad".into(), state: Health::Bad }],
                 open: true,
+                tab: String::new(),
             },
             Block::Section {
                 title: "Folded".into(),
                 blocks: vec![Block::Slider { label: "Level".into(), key: "level".into(), value: 3.0, min: 0.0, max: 10.0, step: 1.0, unit: "%".into() }],
                 open: false,
+                tab: String::new(),
             },
             Block::Choice { label: "Rate".into(), key: "rate".into(), value: json!(1.0), options: vec![option(json!(0.5), "0.5 s", None), option(json!(1.0), "1 s", Some(Health::Warn))] },
             Block::Entry { label: "Name".into(), key: "name".into(), value: "Anna".into(), secret: false },
             Block::Entry { label: "Token".into(), key: "token".into(), value: String::new(), secret: true },
-            Block::Buttons { buttons: vec![button("Open log", "open_log")] },
+            Block::Buttons { buttons: vec![action("Open log", "open_log")] },
             Block::List(List {
                 key: "games".into(),
                 items: vec![item, Item { id: "b.exe".into(), title: "B".into(), ..Item::default() }],
@@ -247,7 +255,7 @@ fn states() -> Vec<(&'static str, State)> {
         ("state_page", State::Page(every_block())),
         ("state_tray", State::Tray(tray)),
         ("state_tray_empty", State::Tray(Tray::default())),
-        ("state_toast", State::Toast { text: "Saved to C:\\Temp\\export.txt".into() }),
+        ("state_toast", State::Toast { text: "Saved to C:\\Temp\\export.txt".into(), error: false }),
         ("state_bye", State::Bye),
         ("state_unknown", State::Unknown),
     ]
@@ -267,7 +275,7 @@ fn commands() -> Vec<(&'static str, Command)> {
         ("command_hello_plain", Command::Hello(ToolboxHello::default())),
         ("command_set", Command::Set { key: "games.0.zone".into(), value: json!("left") }),
         ("command_set_number", Command::Set { key: "rate".into(), value: json!(1.0) }),
-        ("command_action", Command::Action { name: "open_log".into() }),
+        ("command_action", Command::Action { name: "open_log".into(), confirmed: false }),
         ("command_start", Command::Start),
         ("command_stop", Command::Stop),
         ("command_show", Command::Show),
@@ -509,4 +517,132 @@ fn the_golden_files_hold_every_variant() {
         })
         .collect();
     assert_eq!(commands.len(), 8, "commands: {commands:?}");
+}
+
+// ---- What came after v1.0.1 ----
+//
+// Not in golden files: those hold what v1.0.1 writes, and it must write them again byte for byte. Here each line is
+// spelled out, so a changed name or order of the new fields shows as well.
+
+/// A page with everything that is new, on every level – made the way a program makes it.
+fn new_page() -> Page {
+    let settings = json!({"on": true, "level": 3});
+    let mut b = Builder::new(&settings);
+    b.text("above the tabs");
+    b.tab("setup", "Set up", false, |p| p.switch("On", "on"));
+    b.tab("content", "Content", true, |p| {
+        p.buttons(|b| {
+            b.primary("Apply", "apply").danger("Delete", "delete", "Delete everything?").link("Folder", "folder").ask("Reset", "reset", "Reset it?").button("Log", "log");
+        });
+        p.slider("Level", "level", 0.0, 10.0, 1.0, "");
+        p.section("Inside", |p| p.status("fine", Health::Ok));
+    });
+    b.list("games", |l| {
+        l.add("Add…", |p| {
+            p.buttons(|b| {
+                b.ask("Add all", "add_all", "Really all?");
+            })
+        });
+        l.item(Item { id: "a.exe".into(), title: "A".into(), button: Some(button("Play", "play:a.exe")), ..Item::default() }, |p| {
+            p.buttons(|b| {
+                b.danger("Forget", "forget:a.exe", "Forget it?");
+            })
+        });
+    });
+    b.finish()
+}
+
+/// Takes the fields that came after v1.0.1 out of a page; what is left is what an old reader must find. Counts them.
+fn without_new(v: &mut Value, taken: &mut BTreeMap<&'static str, usize>) {
+    match v {
+        Value::Array(all) => all.iter_mut().for_each(|v| without_new(v, taken)),
+        Value::Object(o) => {
+            for (field, of) in [("tab", "title"), ("look", "action"), ("confirm", "action")] {
+                if o.contains_key(of) && o.remove(field).is_some() {
+                    *taken.entry(field).or_default() += 1;
+                }
+            }
+            o.values_mut().for_each(|v| without_new(v, taken));
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn the_old_versions_read_a_page_with_tabs_looks_and_questions() {
+    let line = serde_json::to_string(&new_page()).unwrap();
+    assert_eq!(serde_json::from_str::<Page>(&line).unwrap(), new_page(), "today");
+    let mut expected: Value = serde_json::from_str(&line).unwrap();
+    let mut taken = BTreeMap::new();
+    without_new(&mut expected, &mut taken);
+    assert_eq!(taken, BTreeMap::from([("tab", 2), ("look", 4), ("confirm", 4)]), "the page holds everything new");
+    let (v1_0_0, v1_0_1) = old_reads_page(&line);
+    assert_eq!(found(&v1_0_1.unwrap()), expected, "v1.0.1");
+    assert_eq!(found(&v1_0_0.unwrap()), expected, "v1.0.0");
+    // The same page on the pipe.
+    let line = serde_json::to_string(&State::Page(new_page())).unwrap();
+    expected["type"] = json!("page");
+    let (v1_0_0, v1_0_1) = old_reads_state(&line);
+    assert_eq!((found(&v1_0_0.unwrap()), found(&v1_0_1.unwrap())), (expected.clone(), expected));
+}
+
+/// What an old Toolbox makes of it: tabs are sections, a finished set-up is folded, buttons are plain buttons.
+#[test]
+fn an_old_toolbox_shows_tabs_as_sections() {
+    use old::v1_0_1::Block as Old;
+    let page = old_reads_page(&serde_json::to_string(&new_page()).unwrap()).1.unwrap();
+    let [Old::Text { .. }, Old::Section { title: setup, open: false, .. }, Old::Section { title: content, open: true, blocks }, Old::List(_)] = &page.blocks[..] else { panic!("{page:?}") };
+    assert_eq!((setup.as_str(), content.as_str()), ("Set up", "Content"));
+    let Old::Buttons { buttons } = &blocks[0] else { panic!() };
+    assert_eq!(buttons.iter().map(|b| b.action.as_str()).collect::<Vec<_>>(), ["apply", "delete", "folder", "reset", "log"]);
+}
+
+#[test]
+fn the_new_fields_as_they_are_written() {
+    let page = Page {
+        blocks: vec![Block::Section {
+            title: "Fans".into(),
+            blocks: vec![Block::Buttons { buttons: vec![ActionButton { look: ButtonLook::Danger, confirm: "Delete?".into(), ..action("Delete", "delete") }] }],
+            open: false,
+            tab: "fans".into(),
+        }],
+    };
+    assert_eq!(
+        serde_json::to_string(&page).unwrap(),
+        r#"{"blocks":[{"type":"section","title":"Fans","blocks":[{"type":"buttons","buttons":[{"label":"Delete","action":"delete","look":"danger","confirm":"Delete?"}]}],"open":false,"tab":"fans"}]}"#
+    );
+}
+
+#[test]
+fn the_old_versions_read_a_toast_with_an_error() {
+    let line = serde_json::to_string(&State::Toast { text: "refused".into(), error: true }).unwrap();
+    assert_eq!(line, r#"{"type":"toast","text":"refused","error":true}"#);
+    let (v1_0_0, v1_0_1) = old_reads_state(&line);
+    let plain = json!({"type": "toast", "text": "refused"});
+    assert_eq!((found(&v1_0_0.unwrap()), found(&v1_0_1.unwrap())), (plain.clone(), plain));
+}
+
+/// A program of 1.0.x in the new Toolbox: the question was asked there, and the action runs as always.
+#[test]
+fn the_old_versions_read_a_confirmed_action() {
+    let line = serde_json::to_string(&Command::Action { name: "delete".into(), confirmed: true }).unwrap();
+    assert_eq!(line, r#"{"type":"action","name":"delete","confirmed":true}"#);
+    let (v1_0_0, v1_0_1) = old_reads_command(&line);
+    let plain = json!({"type": "action", "name": "delete"});
+    assert_eq!((found(&v1_0_0.unwrap()), found(&v1_0_1.unwrap())), (plain.clone(), plain));
+}
+
+/// `window` is a field like any later one to the old versions: kept, without effect.
+#[test]
+fn the_old_versions_read_a_manifest_with_a_window() {
+    let manifest = manifests().into_iter().find(|(name, _)| *name == "manifest_kit").unwrap().1;
+    let line = serde_json::to_string(&Manifest { window: true, ..manifest.clone() }).unwrap();
+    assert_eq!(line, golden("manifest_kit")["manifest_kit"].replace(r#""background":true"#, r#""background":true,"window":true"#));
+    let today = Manifest::parse(&line).unwrap();
+    assert!(today.window && today.other.is_empty());
+    let (v1_0_0, v1_0_1) = old_reads_manifest(&line);
+    let (v1_0_0, v1_0_1) = (v1_0_0.unwrap(), v1_0_1.unwrap());
+    assert_eq!((v1_0_0.other.get("window"), v1_0_1.other.get("window")), (Some(&json!(true)), Some(&json!(true))));
+    let all: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!((found(&v1_0_0), found(&v1_0_1)), (all.clone(), all));
 }
