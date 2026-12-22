@@ -45,6 +45,9 @@ pub enum Ask {
     Replace { folder: PathBuf },
     /// Take a folder off the list (as it stands in the settings).
     Remove { stored: String },
+    /// "Open" for a program with a window of its own: `show` goes to it – or its page opens if it does not run.
+    /// (Added 2026-12-22; an agent of 1.0.1 does not know it, see `Library::pid`.)
+    Open { id: String },
     Start { id: String },
     Stop { id: String },
     Restart { id: String },
@@ -119,6 +122,7 @@ pub enum Tell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::library::{Entry, Files};
     use kit::proto::AgentCommand;
 
     /// What programs send (the kit's `AgentCommand`) is what the agent reads.
@@ -135,9 +139,28 @@ mod tests {
 
     #[test]
     fn the_library_travels_as_one_line() {
-        let library = Library { settings: Default::default(), programs: vec![], missing: vec![], folder: "C:\\T".into(), data: "C:\\T\\data".into(), updating: Default::default(), own: Default::default() };
+        let library = Library { settings: Default::default(), programs: vec![], missing: vec![], folder: "C:\\T".into(), data: "C:\\T\\data".into(), updating: Default::default(), own: Default::default(), pid: std::process::id() };
         let line = serde_json::to_string(&Tell::Library(library.clone())).unwrap();
         assert!(!line.contains('\n'));
         assert_eq!(serde_json::from_str::<Tell>(&line).unwrap(), Tell::Library(library));
+    }
+
+    /// The agent may be of the build before (the head of this file): what it does not send yet has its default.
+    #[test]
+    fn a_library_of_an_older_agent_is_read() {
+        let manifest = kit::manifest::Manifest::parse(r#"{"id":"p","name":"P","exe":"P.exe","protocol":1}"#).unwrap();
+        let files = Files { looked: true, start_missing: true, ..Default::default() };
+        let entry = Entry { stored: "P".into(), folder: "C:\\P".into(), home: "C:\\P".into(), kind: manifest.kind(), manifest, options: Default::default(), run: Default::default(), autostart: None, files };
+        let mut library = Library { settings: Default::default(), programs: vec![entry], missing: vec![], folder: "C:\\T".into(), data: "C:\\T\\data".into(), updating: Default::default(), own: Default::default(), pid: std::process::id() };
+        let mut line = serde_json::to_value(Tell::Library(library.clone())).unwrap();
+        assert!(line.as_object_mut().unwrap().remove("pid").is_some());
+        assert!(line["programs"][0].as_object_mut().unwrap().remove("files").is_some());
+        library.pid = 0;
+        library.programs[0].files = Files::default();
+        assert_eq!(serde_json::from_value::<Tell>(line.clone()).unwrap(), Tell::Library(library.clone()));
+        // `files` of a build that knew fewer of them.
+        line["programs"][0]["files"] = serde_json::json!({"looked": true});
+        library.programs[0].files.looked = true;
+        assert_eq!(serde_json::from_value::<Tell>(line).unwrap(), Tell::Library(library));
     }
 }

@@ -6,6 +6,7 @@
 mod agent;
 mod backup;
 mod catalog;
+mod known;
 mod library;
 mod system;
 mod talk;
