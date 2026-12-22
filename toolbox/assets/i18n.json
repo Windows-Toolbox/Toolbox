@@ -571,5 +571,91 @@
   "toast.clean_failed": {
     "de": "Nicht entfernt – {why}",
     "en": "Not removed – {why}"
+  },
+
+  "place.overview": {
+    "de": "Übersicht",
+    "en": "Overview"
+  },
+  "place.get": {
+    "de": "Programme holen",
+    "en": "Get programs"
+  },
+  "place.settings": {
+    "de": "Einstellungen",
+    "en": "Settings"
+  },
+
+  "group.tools": {
+    "de": "Tools",
+    "en": "Tools"
+  },
+  "group.games": {
+    "de": "Games",
+    "en": "Games"
+  },
+  "group.extras": {
+    "de": "Extras",
+    "en": "Extras"
+  },
+
+  "home.attention": {
+    "de": "Braucht Aufmerksamkeit",
+    "en": "Needs attention"
+  },
+  "home.page": {
+    "de": "Seite ›",
+    "en": "Page ›"
+  },
+  "home.crashed": {
+    "de": "{name} ist abgestürzt.",
+    "en": "{name} crashed."
+  },
+  "home.problem": {
+    "de": "{name} meldet ein Problem.",
+    "en": "{name} reports a problem."
+  },
+  "home.warning": {
+    "de": "{name} meldet eine Warnung.",
+    "en": "{name} reports a warning."
+  },
+
+  "get.empty": {
+    "de": "Die Liste ist leer.",
+    "en": "The list is empty."
+  },
+  "get.wait": {
+    "de": "Immer nur eins zur Zeit – die anderen Knöpfe warten so lange.",
+    "en": "One at a time – the other buttons wait until it is done."
+  },
+
+  "settings.start": {
+    "de": "Start und Updates",
+    "en": "Start and updates"
+  },
+  "settings.developer": {
+    "de": "Für Entwickler",
+    "en": "For developers"
+  },
+  "settings.update": {
+    "de": "Toolbox aktualisieren",
+    "en": "Update the Toolbox"
+  },
+  "settings.smaller": {
+    "de": "Kleiner",
+    "en": "Smaller"
+  },
+  "settings.larger": {
+    "de": "Größer",
+    "en": "Larger"
+  },
+
+  "toast.not_listed": {
+    "de": "Dieses Programm steht nicht auf der Liste der Toolbox.",
+    "en": "This program is not on the Toolbox's list."
+  },
+  "note.new_build": {
+    "de": "Es ist schon eine neue Version der Toolbox da. Starte die Toolbox neu, damit alles funktioniert. Die Programme laufen weiter.",
+    "en": "A new version of the Toolbox is already here. Restart the Toolbox so that everything works. The programs keep running."
   }
 }

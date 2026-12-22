@@ -105,7 +105,6 @@ pub struct Group {
     /// What groups are compared by, the same in every language: `TOOLS`, `GAMES`, `EXTRAS` or a category of its own.
     pub key: String,
     /// What to show if the Toolbox has no text of its own for the key: what the program calls it.
-    #[allow(dead_code)] // The side bar of the new window shows it.
     pub heading: Text,
 }
 
@@ -232,13 +231,11 @@ impl Entry {
     }
 
     /// `show` opens or brings forward a window of its own (only a kit program hears `show`).
-    #[allow(dead_code)] // The new window's main button is "Open" for it.
     pub fn own_window(&self) -> bool {
         self.kind == Kind::Kit && (self.manifest.window || known::has_window(self.id()))
     }
 
     /// The group it stands in.
-    #[allow(dead_code)] // The new window's side bar and overview group by it.
     pub fn group(&self) -> Group {
         let category = &self.manifest.category;
         match known::category(self.id(), category.key()) {

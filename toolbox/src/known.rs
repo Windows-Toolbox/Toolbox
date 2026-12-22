@@ -42,7 +42,6 @@ pub fn category<'a>(id: &str, category: &'a str) -> &'a str {
 
 /// The group an offer of "Get programs" stands in: the one of the program if it is on the list, else the table's, else
 /// Tools.
-#[allow(dead_code)] // The page "Get programs" of the new window groups by it.
 pub fn offer_group(id: &str, programs: &[Entry]) -> Group {
     match programs.iter().find(|e| e.id() == id) {
         Some(listed) => listed.group(),

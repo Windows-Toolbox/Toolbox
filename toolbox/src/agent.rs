@@ -541,7 +541,7 @@ mod tests {
             let _ = tx.send(conn.is_ok());
         });
         let exe = PathBuf::from(ipc::pipe_name(&id));
-        let mut a = agent(vec![kit_program("files_test", exe.parent().unwrap(), "P.exe")]);
+        let mut a = agent(vec![kit_program("files_test", exe.parent().unwrap(), &exe.file_name().unwrap().to_string_lossy())]);
         assert_eq!(a.programs[0].exe(), Some(exe.clone()));
         let seen = Files { looked: true, exe: Some((1, 2)), start_missing: true, readme: Some("R".into()), log: true, settings: true };
         a.programs[0].files = seen.clone();

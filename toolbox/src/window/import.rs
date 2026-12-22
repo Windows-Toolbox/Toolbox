@@ -2,13 +2,19 @@
 
 use super::*;
 
+#[derive(Default)]
+pub(super) struct State {
+    /// An import waiting to be confirmed (or why the chosen file cannot be imported).
+    pub plan: Option<Result<Plan, String>>,
+}
+
 impl App {
     /// Export (`save`) or import: the file dialog, on a thread of its own so the window keeps drawing.
     pub(super) fn pick_file(&mut self, ctx: &egui::Context, library: &Library, save: bool) {
         if self.picking.swap(true, Ordering::SeqCst) {
             return;
         }
-        self.plan = None;
+        self.import.plan = None;
         let start = library.folder.ancestors().nth(2).filter(|p| p.is_dir()).map(|p| p.to_path_buf());
         let title = if save { t!("gear.export.title") } else { t!("gear.import.title") };
         let (agent, picking, ctx, name) = (self.agent.clone(), self.picking.clone(), ctx.clone(), t!("gear.export.file"));
@@ -31,11 +37,11 @@ impl App {
         let language = i18n::language();
         let names = |list: &[kit::manifest::Text]| list.iter().map(|n| n.get(&language).to_string()).collect::<Vec<_>>().join(", ");
         let mut answer = None;
-        match &self.plan {
+        match &self.import.plan {
             None => return,
             Some(Err(why)) => {
                 ui.add_space(4.0);
-                ui.label(RichText::new(format!("⚠ {}", t!("toast.import_failed", why = why))).color(ui::warn(ui)));
+                warning(ui, t!("toast.import_failed", why = why));
                 if ui.button(t!("gear.cancel")).clicked() {
                     answer = Some(None);
                 }
@@ -65,7 +71,7 @@ impl App {
             }
         }
         if let Some(file) = answer {
-            self.plan = None;
+            self.import.plan = None;
             if let Some(file) = file {
                 self.ask(Ask::Import { file });
             }
