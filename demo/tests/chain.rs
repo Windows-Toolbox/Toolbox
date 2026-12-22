@@ -528,6 +528,25 @@ fn bye_comes_although_another_client_does_not_read() {
     drop(deaf);
 }
 
+/// What was said before `bye` comes before it, also to a client that is late with reading: nothing follows the last word.
+#[test]
+fn bye_is_the_last_word() {
+    let _turn = turn();
+    let mut demo = Demo::start("last_word", false);
+    let c = demo.connect("en", &[Want::Page]);
+    // More than fits into the pipe, so lines wait in the program when it is asked to end.
+    for i in 1..=150 {
+        c.send(&Command::Set { key: "rate".into(), value: (1.0 + i as f64 / 64.0).into() }).unwrap();
+    }
+    c.send(&Command::Quit).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let said: Vec<State> = std::iter::from_fn(|| c.read()).collect();
+    let bye = said.iter().position(|s| matches!(s, State::Bye)).expect("no bye");
+    assert_eq!(bye + 1, said.len(), "something came after bye");
+    assert_eq!(said.iter().rev().find_map(slider), Some(1.0 + 150.0 / 64.0), "the last page was lost");
+    demo.wait_exit(Duration::from_secs(2));
+}
+
 /// `shutdown()` that never comes back: the process ends all the same, before a Toolbox of 1.0.1 gives up (5 s) – and
 /// what was changed last is saved.
 #[test]

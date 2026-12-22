@@ -45,12 +45,12 @@ pub(super) fn serve<P: Program>(rt: Runtime<P>, conn: Arc<Conn>) {
     // The first line must be the caller's hello; anything else closes the connection (15.1).
     let Some(first) = conn.read_line() else { return };
     let Ok(Command::Hello(hello)) = serde_json::from_str::<Command>(&first) else { return };
-    let (tx, rx) = sync_channel::<String>(256);
+    let (tx, rx) = sync_channel::<Line>(256);
     {
         let conn = conn.clone();
         thread("pipe", move || {
             for line in rx {
-                if conn.send_line(&line).is_err() {
+                if conn.send_line(&line.text).is_err() {
                     conn.close();
                     break;
                 }
@@ -65,8 +65,8 @@ pub(super) fn serve<P: Program>(rt: Runtime<P>, conn: Arc<Conn>) {
         greet(&mut g, &conn, hello);
     }
     let toast = |text: String, error: bool| {
-        if let Ok(line) = serde_json::to_string(&State::Toast { text, error }) {
-            let _ = tx.try_send(line);
+        if let Ok(text) = serde_json::to_string(&State::Toast { text, error }) {
+            let _ = tx.try_send(Line { text, _out: None });
         }
     };
     let mut asked = Asked::default();

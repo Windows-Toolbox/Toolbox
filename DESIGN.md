@@ -641,7 +641,8 @@ One order for every reason to end (`finish` in `kit\src\app.rs`, 2026-12-22); on
 1. the guard starts (below), and the end's line goes to the log;
 2. the workers are switched off and get up to 3 s to put their work away;
 3. the settings are saved if something is due;
-4. `bye` to every connection, each on a thread of its own, so that one that does not read holds up nobody;
+4. `bye` to every connection, behind what still waits for it and each on a thread of its own, so that it is the last word and one
+   that does not read holds up nobody;
 5. `Program::shutdown()`, then the tray icons go;
 6. it waits for the byes, at most 500 ms from when they were sent, and ends with code 0.
 

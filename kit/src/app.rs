@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::mpsc::{SyncSender, channel, sync_channel};
+use std::sync::mpsc::{Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -118,14 +118,25 @@ struct Client {
     conn: Arc<Conn>,
     /// Lines for this connection. A thread of its own writes them, so a Toolbox that has stopped reading can
     /// never make the program wait.
-    tx: SyncSender<String>,
+    tx: SyncSender<Line>,
     want: Vec<Want>,
+}
+
+/// A line that waits for its connection's thread. `_out` is dropped once it is written – or never will be: so `finish` learns
+/// that the last word is out.
+struct Line {
+    text: String,
+    _out: Option<Sender<()>>,
 }
 
 impl Client {
     fn send(&self, state: &State) -> bool {
+        self.queue(state, None)
+    }
+
+    fn queue(&self, state: &State, out: Option<Sender<()>>) -> bool {
         match serde_json::to_string(state) {
-            Ok(line) => self.tx.try_send(line).is_ok(),
+            Ok(text) => self.tx.try_send(Line { text, _out: out }).is_ok(),
             Err(_) => true,
         }
     }
@@ -488,15 +499,12 @@ fn finish<'a, P: Program>(rt: &'a Runtime<P>, held: Option<MutexGuard<'a, Inner<
         }
     }
     *saved.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
-    // Each on a thread of its own: a client that does not read must not keep it from the agent, which would take the end for a
-    // crash.
-    let (out, byes) = channel();
+    // Behind what still waits for the connection, so that nothing comes after it (until 2026-12-22 a last status could). Each
+    // connection has a thread of its own that writes: a client that does not read must not keep it from the agent, which would
+    // take the end for a crash.
+    let (out, byes) = channel::<()>();
     for c in &g.clients {
-        let (conn, out) = (c.conn.clone(), out.clone());
-        let _ = std::thread::Builder::new().spawn(move || {
-            let _ = conn.send(&State::Bye);
-            let _ = out.send(());
-        });
+        c.queue(&State::Bye, Some(out.clone()));
     }
     drop(out);
     let until = Instant::now() + BYE;
@@ -505,7 +513,7 @@ fn finish<'a, P: Program>(rt: &'a Runtime<P>, held: Option<MutexGuard<'a, Inner<
         tray::forget(uid);
     }
     // Ends with an error when the last one is out, or when the time is over.
-    while byes.recv_timeout(until.saturating_duration_since(Instant::now())).is_ok() {}
+    let _ = byes.recv_timeout(until.saturating_duration_since(Instant::now()));
     std::process::exit(0);
 }
 
@@ -871,21 +879,28 @@ mod put_away_tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A worker like the Hardware Monitor's: rounds while running, saves when they end, rests in `sleep`.
+    /// A worker like the Hardware Monitor's: rounds while running, saves when they end, rests in `sleep`. Comes back when the
+    /// first round has begun, or the workers are off: on a busy PC its thread may start late.
     fn start_worker(rt: &Runtime<Busy>, round: Duration, saved: &Arc<AtomicBool>) {
+        let works = rt.running();
         let (rt, saved) = (rt.clone(), saved.clone());
+        let (begins, begun) = channel();
         std::thread::spawn(move || {
             loop {
                 while !rt.running() {
                     rt.sleep(Duration::from_secs(3600));
                 }
                 while rt.running() {
+                    let _ = begins.send(());
                     std::thread::sleep(round); // the round's work
                     rt.sleep(Duration::from_secs(5));
                 }
                 saved.store(true, Ordering::SeqCst);
             }
         });
+        if works {
+            begun.recv().unwrap();
+        }
     }
 
     /// Quit in the middle of a round: the worker ends the round, sees the stop and saves – before `finish` goes on
@@ -896,7 +911,7 @@ mod put_away_tests {
             let rt = runtime(true);
             let saved = Arc::new(AtomicBool::new(false));
             start_worker(&rt, Duration::from_millis(400), &saved);
-            std::thread::sleep(Duration::from_millis(100)); // now in the round
+            std::thread::sleep(Duration::from_millis(100)); // in the middle of the round
             let started = Instant::now();
             let g = put_away(&rt, rt.lock());
             assert!(saved.load(Ordering::SeqCst), "the save was cut off");
