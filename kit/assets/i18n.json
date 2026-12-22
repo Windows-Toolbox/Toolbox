@@ -103,6 +103,10 @@
     "de": "A–Z",
     "en": "A–Z"
   },
+  "kit.list.sort": {
+    "de": "Sortierung",
+    "en": "Sort order"
+  },
   "kit.list.none": {
     "de": "Nichts passt zu „{filter}“.",
     "en": "Nothing matches “{filter}”."
