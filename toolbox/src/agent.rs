@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 use kit::ipc::{self, Conn};
 use kit::autostart;
 use kit::manifest::Kind;
-use kit::process;
+use kit::process::{self, Process};
 use kit::proto::{Command, PROTOCOL, State, ToolboxHello, Tray as ProgramTray, Want};
 use kit::settings::Settings;
 use kit::tray::{self, Event, Icon, Item, Tray, Waker};
@@ -54,10 +55,42 @@ struct Link {
     tray: ProgramTray,
     /// Its process, from its `hello`.
     pid: Option<u32>,
+    /// That process, held – only if Windows names the same one as the maker of the pipe.
+    process: Option<Arc<Process>>,
     /// It draws its tray icons itself (its `hello`, DESIGN.md 6): the Toolbox draws none of its live displays.
     own_icons: bool,
-    /// Its first status was looked at: whether it runs an older build (`started_anew_if_old`).
+    /// Its first status has come: whether it runs an older build is looked at then (`look_whose`).
     checked: bool,
+    /// It said `bye`.
+    bye: bool,
+    /// The agent has asked it to quit …
+    quit_asked: bool,
+    /// … or ends it by force: however its pipe closes now, that is no crash.
+    forced: bool,
+}
+
+impl Link {
+    fn new(conn: Arc<Conn>) -> Link {
+        Link { conn, tray: ProgramTray::default(), pid: None, process: None, own_icons: false, checked: false, bye: false, quit_asked: false, forced: false }
+    }
+}
+
+/// What a program did not do when it was asked to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Stuck {
+    Stop,
+    Quit,
+}
+
+/// How the agent is to end.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Quit {
+    /// Every background program first.
+    all: bool,
+    /// Start anew right after.
+    relaunch: bool,
+    /// For the log.
+    reason: &'static str,
 }
 
 /// A connected window. Its lines are written by a thread of its own, so a window that has stopped reading can
@@ -85,7 +118,7 @@ struct Agent {
     /// This is the developer's preview (`crate::NEXT`); a test says so without being built as one.
     next: bool,
     settings: Settings<library::Settings>,
-    /// What was said lately, and the last crashes (`data\recent.json`). Nothing writes it yet.
+    /// What was said lately, and the last crashes (`data\recent.json`).
     recent: Settings<recent::File>,
     /// The Toolbox's folder; stored program folders are relative to it.
     base: PathBuf,
@@ -100,9 +133,11 @@ struct Agent {
     /// The entries of the tray menu as it was last shown; `Event::Chosen` carries the position + 1.
     menu: Vec<Choice>,
     /// Somebody asked the agent to end (`quit` on the pipe); the tray thread does it.
-    quit: Option<bool>,
-    /// … and to start anew right after (`restart_toolbox`).
-    relaunch: bool,
+    quit: Option<Quit>,
+    /// Windows told the agent that the session ends.
+    session_ending: bool,
+    /// Does Windows end the session? A test says so without a shutdown.
+    windows_ends: fn() -> bool,
     waker: Option<Waker>,
     /// The library as it was last sent to the window – unchanged, it is not sent again.
     last_sent: String,
@@ -114,6 +149,16 @@ struct Agent {
     updating: BTreeMap<String, Updating>,
     /// The list of "Get programs" as it was last loaded and checked; "Get" takes a program only from it.
     catalog: Vec<Offer>,
+    /// The programs being started, each with the number of its start (`Starting`), and how many starts there were.
+    starting: BTreeMap<String, u64>,
+    starts: u64,
+    /// The programs whose Stop or Quit is being waited for.
+    stopping: BTreeSet<String>,
+    /// The programs that did not end when they were asked to. Only while the agent is connected to them.
+    stuck: BTreeMap<String, Stuck>,
+    /// How often each program has ended while its workers ran: tells a newer end from the one that is being looked at
+    /// (`closed`).
+    ends: BTreeMap<String, u64>,
     /// When "Restart after a crash" started a program again, by id – at most three times in ten minutes.
     restarts: BTreeMap<String, Vec<Instant>>,
     /// What the Toolbox itself has in Windows.
@@ -157,16 +202,16 @@ impl Agent {
             pid: std::process::id(),
             recent: self.recent.value.messages.clone(),
             crashes: self.recent.value.crashes.clone(),
+            stuck: self.stuck.keys().cloned().collect(),
             ..Default::default()
         }
     }
 
-    fn tell(&self, msg: &Tell) {
-        if let Ok(line) = serde_json::to_string(msg) {
-            for w in &self.windows {
-                let _ = w.tx.try_send(line.clone());
-            }
-        }
+    /// `true`: at least one window took it.
+    fn tell(&self, msg: &Tell) -> bool {
+        let Ok(line) = serde_json::to_string(msg) else { return false };
+        // Every window gets it, not only the first that takes it.
+        self.windows.iter().filter(|w| w.tx.try_send(line.clone()).is_ok()).count() > 0
     }
 
     /// Something the window or the tray shows may have changed.
@@ -186,12 +231,54 @@ impl Agent {
         }
     }
 
-    /// A message for the window's bottom bar. What went wrong also goes to the log – there may be no window.
-    fn toast(&self, text: String, error: bool) {
-        if error {
-            app::log(&text);
+    /// The answer to a click, for the window's bottom bar. If no window is there to take it, it is kept among the recent
+    /// messages (`Library::recent`). What went wrong also goes to the log.
+    fn toast(&mut self, text: String, error: bool) {
+        if !self.say(&text, error) {
+            self.remember(text, error);
         }
-        self.tell(&Tell::Toast { text, error });
+    }
+
+    /// Something that happened by itself, or that is worth more than a glance: shown like `toast`, and always kept.
+    fn report(&mut self, text: String, error: bool) {
+        self.say(&text, error);
+        self.remember(text, error);
+    }
+
+    fn say(&self, text: &str, error: bool) -> bool {
+        if error {
+            app::log(text);
+        }
+        self.tell(&Tell::Toast { text: text.to_string(), error })
+    }
+
+    /// Only kept among the recent messages. The log is up to the caller.
+    fn remember(&mut self, text: String, error: bool) {
+        let (time, at) = recent::now();
+        self.recent.value.say(recent::Message { time, at, text, error });
+        self.save_recent();
+        self.changed();
+    }
+
+    /// Written at once with every change, always under the agent's lock: two writers of one file would get in each other's
+    /// way (`kit::file::write`).
+    fn save_recent(&mut self) {
+        if let Err(e) = self.recent.save() {
+            app::log(&format!("the recent messages could not be saved: {e}"));
+        }
+    }
+
+    /// Ends the agent; the tray thread does it as soon as it wakes.
+    fn ask_to_quit(&mut self, quit: Quit) {
+        self.quit = Some(quit);
+        if let Some(waker) = self.waker {
+            waker.wake();
+        }
+    }
+
+    /// Windows logs off, shuts down or restarts. Programs that end now have not crashed.
+    fn ending(&self) -> bool {
+        self.session_ending || (self.windows_ends)()
     }
 
     fn save(&mut self) {
@@ -211,6 +298,7 @@ impl Agent {
             if let Some(link) = self.links.remove(&id) {
                 link.conn.close();
             }
+            self.stuck.remove(&id);
         }
     }
 
@@ -257,6 +345,14 @@ impl Agent {
 
 // ---------- the role ----------
 
+/// The last line of the agent's life in the log, once: when Windows shuts down after a Quit, the first reason counts.
+fn note_end(reason: &str) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Ordering::SeqCst) {
+        app::log(&format!("end: {reason}"));
+    }
+}
+
 /// Runs the agent until it is asked to quit. `open`: also open the window (a double-click) – not when started
 /// with Windows.
 pub fn run(open: bool) {
@@ -274,6 +370,8 @@ pub fn run(open: bool) {
         }
         Err(e) => return app::log(&format!("the pipe could not be created: {e}")),
     };
+    let args: Vec<String> = std::env::args().collect();
+    app::log(&format!("start v{}, pid {} ({})", crate::META.version, std::process::id(), app::how_started(&args)));
 
     let base = app::program_dir();
     let mut settings = Settings::<library::Settings>::load(app::data_dir().join("settings.json"));
@@ -285,10 +383,13 @@ pub fn run(open: bool) {
     }
     i18n::set_language(&settings.value.language);
     let (programs, missing) = library::load(&settings.value, &base, &[]);
+    // Only what is too old goes. A crash of a program that is not there right now stays: its drive may come later.
+    let mut recent = Settings::<recent::File>::load(app::data_dir().join("recent.json"));
+    recent.value.prune(recent::now().0);
     let agent = Agent {
         next: crate::NEXT,
         settings,
-        recent: Settings::load(app::data_dir().join("recent.json")),
+        recent,
         base,
         programs,
         missing,
@@ -298,13 +399,19 @@ pub fn run(open: bool) {
         pending_show: None,
         menu: vec![],
         quit: None,
-        relaunch: false,
+        session_ending: false,
+        windows_ends: process::windows_ends,
         waker: None,
         last_sent: String::new(),
         watching: false,
         looking: BTreeSet::new(),
         updating: BTreeMap::new(),
         catalog: vec![],
+        starting: BTreeMap::new(),
+        starts: 0,
+        stopping: BTreeSet::new(),
+        stuck: BTreeMap::new(),
+        ends: BTreeMap::new(),
         restarts: BTreeMap::new(),
         own: Own::default(),
         uninstalled: None,
@@ -327,13 +434,18 @@ pub fn run(open: bool) {
         move |tray, event| {
             match event {
                 // Windows ends the session: every program gets this message itself and saves; the Toolbox holds
-                // nothing unsaved.
-                Event::EndSession => {}
+                // nothing unsaved. The log first, there may be little time.
+                Event::EndSession => {
+                    note_end("Windows shuts down");
+                    lock(&shared).session_ending = true;
+                    tray.quit();
+                }
                 Event::Wake => {
                     let mut a = lock(&shared);
-                    if let Some(all) = a.quit.take() {
-                        quit_now(&mut a, all);
-                        if std::mem::take(&mut a.relaunch) {
+                    if let Some(quit) = a.quit.take() {
+                        note_end(quit.reason);
+                        quit_now(&mut a, quit.all);
+                        if quit.relaunch {
                             relaunch(&a);
                         }
                         tray.quit();
@@ -372,12 +484,12 @@ pub fn run(open: bool) {
 
     {
         let shared = shared.clone();
-        std::thread::spawn(move || {
+        app::thread("pipe", move || {
             loop {
                 match server.accept() {
                     Ok(conn) => {
                         let shared = shared.clone();
-                        std::thread::spawn(move || serve(shared, conn));
+                        app::thread("pipe", move || serve(shared, conn));
                     }
                     Err(e) => {
                         app::log(&format!("accepting a connection failed: {e}"));
@@ -428,10 +540,13 @@ mod tests {
     fn agent(programs: Vec<Entry>) -> Agent {
         i18n::load(include_str!("../assets/i18n.json"));
         i18n::set_language("en");
+        // A file of its own for each: the tests run at the same time.
+        static AGENTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let recent = format!("toolbox-agent-unit-{}-recent-{}.json", std::process::id(), AGENTS.fetch_add(1, Ordering::SeqCst));
         Agent {
             next: false,
             settings: Settings::load(std::env::temp_dir().join("toolbox-agent-test-none.json")),
-            recent: Settings::load(std::env::temp_dir().join("toolbox-agent-test-no-recent.json")),
+            recent: Settings::load(std::env::temp_dir().join(recent)),
             base: PathBuf::new(),
             programs,
             missing: vec![],
@@ -441,13 +556,19 @@ mod tests {
             pending_show: None,
             menu: vec![],
             quit: None,
-            relaunch: false,
+            session_ending: false,
+            windows_ends: || false,
             waker: None,
             last_sent: String::new(),
             watching: false,
             looking: BTreeSet::new(),
             updating: BTreeMap::new(),
             catalog: vec![],
+            starting: BTreeMap::new(),
+            starts: 0,
+            stopping: BTreeSet::new(),
+            stuck: BTreeMap::new(),
+            ends: BTreeMap::new(),
             restarts: BTreeMap::new(),
             own: Own::default(),
             uninstalled: None,
@@ -505,6 +626,11 @@ mod tests {
         let mut a = agent(vec![entry(r#"{"id":"monitor","name":"Monitor","exe":"M.exe","protocol":1}"#, Some(false))]);
         a.programs[0].run.crashed = true;
         assert_eq!(labels(&build_menu(&mut a))[2], "⚠ Monitor > Start | Settings");
+    }
+
+    /// The file a test of `report` or `remember` has written.
+    fn forget(shared: &Shared) {
+        std::fs::remove_file(&lock(shared).recent.path).unwrap();
     }
 
     fn temp(name: &str) -> PathBuf {
@@ -634,27 +760,35 @@ mod tests {
         let id = format!("toolbox_started_test_{}", std::process::id());
         let shared: Shared = Arc::new(Mutex::new(agent(vec![kit_program(&id, &PathBuf::new(), "P.exe")])));
         let shell = PathBuf::from(std::env::var("WINDIR").unwrap()).join("System32").join("cmd.exe");
-        let pid = process::spawn(&shell, &["/c", "exit"]).unwrap();
+        let program = process::start(&shell, &["/c", "exit", "7"]).unwrap();
         let t = Instant::now();
-        follow_started(&shared, &id, pid);
+        let starting = Starting::begin(&shared, &id).unwrap();
+        assert!(Starting::begin(&shared, &id).is_none(), "a second click meanwhile");
+        assert_eq!(follow_started(&starting, &program), Came::Ended(Some(7)));
         assert!(t.elapsed() < Duration::from_secs(12), "it waited {:?} for a program that had ended", t.elapsed());
         assert!(lock(&shared).links.is_empty());
 
         // The pipe appears while the process (this test) goes on: followed, and with that done.
         let server = ipc::Server::bind(&id).unwrap();
         let t = Instant::now();
-        follow_started(&shared, &id, std::process::id());
+        let me = Process::open(std::process::id()).unwrap();
+        assert_eq!(follow_started(&starting, &me), Came::Up);
         let conn = server.accept().unwrap();
         assert!(matches!(conn.read::<Command>(), Some(Command::Hello(_))));
         // Followed already, by its own `started`: no second connection, no waiting.
-        follow_started(&shared, &id, std::process::id());
+        assert_eq!(follow_started(&starting, &me), Came::Up);
         assert!(t.elapsed() < Duration::from_secs(12) && lock(&shared).links.contains_key(&id));
+        // The one before counts for this too: it has ended, but its pipe is there.
+        assert_eq!(follow_started(&starting, &program), Came::Up);
         // Off the list: nobody to wait for.
         lock(&shared).programs.clear();
         lock(&shared).links.clear();
-        follow_started(&shared, &id, std::process::id());
+        assert_eq!(follow_started(&starting, &me), Came::Irrelevant);
         assert!(t.elapsed() < Duration::from_secs(12));
         let _ = conn.send(&State::Bye);
+        // With its end the next start is free.
+        drop(starting);
+        assert!(lock(&shared).starting.is_empty());
     }
 
     /// An update starts a program again with `start` and goes on with the next: it must not wait for the pipe.
@@ -669,7 +803,280 @@ mod tests {
         // The lock is free while the other thread waits.
         assert!(wait_until(Duration::from_secs(1), || shared.try_lock().is_ok()));
         assert!(wait_until(Duration::from_secs(30), || home.join("done.txt").exists()), "the program was started");
+        // It has ended without a pipe: said, although no window is there.
+        assert!(wait_until(Duration::from_secs(30), || lock(&shared).starting.is_empty()));
+        let texts: Vec<String> = lock(&shared).recent.value.messages.iter().map(|m| m.text.clone()).collect();
+        assert_eq!(texts, ["P could not be started: it ended again at once (code 0). Its log may say more."]);
+        forget(&shared);
         std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// A folder with files that are not run, only compared.
+    fn files(root: &Path, names: &[&str]) {
+        for name in names {
+            std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+            std::fs::write(root.join(name), "x").unwrap();
+        }
+    }
+
+    #[test]
+    fn whose_process_it_is() {
+        let root = temp("whose");
+        files(&root, &["P/Fake.exe", "P/Fake.153012.old.exe", "P/Fake..old.exe", "P/Fake.old.exe", "P/Fakes.1.old.exe", "P/Fake.1.exe", "P/Fake.exe.1.old", "P/sub/Fake.1.old.exe"]);
+        files(&root, &["Copy/Fake.exe", "Copy/Fake.153012.old.exe", "Gone/Fake.1.old.exe"]);
+        let listed = root.join("P").join("Fake.exe");
+        let table = [
+            ("P/Fake.exe", Some(Whose::Listed)),
+            ("p/FAKE.EXE", Some(Whose::Listed)),
+            ("P/sub/../Fake.exe", Some(Whose::Listed)),
+            ("P/Fake.153012.old.exe", Some(Whose::OlderBuild)),
+            ("P/fake.153012.OLD.exe", Some(Whose::OlderBuild)),
+            // Similar names in the same folder.
+            ("P/Fake..old.exe", Some(Whose::OtherCopy)),
+            ("P/Fake.old.exe", Some(Whose::OtherCopy)),
+            ("P/Fakes.1.old.exe", Some(Whose::OtherCopy)),
+            ("P/Fake.1.exe", Some(Whose::OtherCopy)),
+            ("P/Fake.exe.1.old", Some(Whose::OtherCopy)),
+            ("P/sub/Fake.1.old.exe", Some(Whose::OtherCopy)),
+            // Another folder, whatever the name.
+            ("Copy/Fake.exe", Some(Whose::OtherCopy)),
+            ("Copy/Fake.153012.old.exe", Some(Whose::OtherCopy)),
+            ("P/Nothing.exe", None),
+            ("Nowhere/Fake.exe", None),
+        ];
+        for (runs, result) in table {
+            assert_eq!(whose(&root.join(runs), &listed), result, "{runs}");
+        }
+        // The listed exe is gone: what runs from its folder is not known, what runs from another one is another copy.
+        let gone = root.join("Gone").join("Fake.exe");
+        assert_eq!(whose(&root.join("Gone/Fake.1.old.exe"), &gone), None);
+        assert_eq!(whose(&root.join("P/Fake.exe"), &gone), Some(Whose::OtherCopy));
+        assert_eq!(whose(&listed, &root.join("Nowhere/Fake.exe")), None, "its folder cannot be read either");
+        assert_eq!(whose_process(u32::MAX - 3, &listed), None);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn what_a_closed_pipe_means() {
+        let crash = Close { ran: true, switch: true, listed: true, ..Default::default() };
+        let table = [
+            (crash, Verdict::Crash { noted: true, again: true }),
+            (Close { ending: true, ..crash }, Verdict::Session),
+            (Close { forced: true, ..crash }, Verdict::Wanted),
+            (Close { quit_asked: true, ..crash }, Verdict::Wanted),
+            (Close { installing: true, ..crash }, Verdict::Crash { noted: true, again: false }),
+            (Close { ran: false, ..crash }, Verdict::Crash { noted: false, again: false }),
+            (Close { switch: false, ..crash }, Verdict::Crash { noted: true, again: false }),
+            (Close { listed: false, ..crash }, Verdict::Crash { noted: false, again: false }),
+            (Close { back: true, ..crash }, Verdict::Crash { noted: true, again: false }),
+        ];
+        for (close, verdict) in table {
+            assert_eq!(judge(&close), verdict, "{close:?}");
+        }
+        // All of them together: only what is no crash at all keeps it from being one.
+        for n in 0..256u32 {
+            let on = |bit: u32| n >> bit & 1 == 1;
+            let c = Close { ending: on(0), forced: on(1), quit_asked: on(2), installing: on(3), ran: on(4), switch: on(5), listed: on(6), back: on(7) };
+            match judge(&c) {
+                Verdict::Session => assert!(c.ending),
+                Verdict::Wanted => assert!(!c.ending && (c.forced || c.quit_asked)),
+                Verdict::Crash { noted, again } => {
+                    assert!(!c.ending && !c.forced && !c.quit_asked, "{c:?}");
+                    assert_eq!(noted, c.ran && c.listed, "{c:?}");
+                    assert_eq!(again, c.ran && c.listed && c.switch && !c.installing && !c.back, "{c:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn how_a_program_ended() {
+        let table = [
+            (None, "exit code not known"),
+            (Some(0), "exit code 0"),
+            (Some(101), "panic"),
+            (Some(259), "exit code 259"),
+            (Some(0xC000_0005), "crash 0xC0000005"),
+            (Some(0xBFFF_FFFF), "exit code 3221225471"),
+        ];
+        for (code, text) in table {
+            assert_eq!(how_ended(code), text);
+        }
+    }
+
+    /// A program that is on the list with "Restart after a crash" on, played by the test: followed, and its workers run.
+    fn followed(name: &str, windows_ends: fn() -> bool) -> (Shared, String, ipc::Server, Arc<Conn>) {
+        let id = format!("toolbox_{name}_{}", std::process::id());
+        let json = format!(r#"{{"id":"{id}","name":"P","exe":"P.exe","protocol":1,"background":true}}"#);
+        let mut a = agent(vec![entry(&json, Some(false))]);
+        a.settings.value.restart_after_crash = vec![id.clone()];
+        a.windows_ends = windows_ends;
+        let shared: Shared = Arc::new(Mutex::new(a));
+        let server = ipc::Server::bind(&id).unwrap();
+        follow(&shared, &id, None);
+        let conn = server.accept().unwrap();
+        assert!(matches!(conn.read::<Command>(), Some(Command::Hello(_))));
+        conn.send(&State::Status(kit::proto::Status { running: true, ..Default::default() })).unwrap();
+        assert!(wait_until(Duration::from_secs(5), || lock(&shared).programs[0].run.running == Some(true)));
+        (shared, id, server, conn)
+    }
+
+    /// Windows shuts down, and a program ends without `bye`: no crash, no message, no restart. Also if Windows says so only
+    /// after the pipe has closed.
+    #[test]
+    fn a_shutdown_is_no_crash() {
+        static LATE: AtomicBool = AtomicBool::new(false);
+        let (shared, _, _server, conn) = followed("shutdown_test", || true);
+        let (later, _, _later_server, later_conn) = followed("late_shutdown_test", || LATE.load(Ordering::SeqCst));
+        drop((conn, later_conn));
+        assert!(wait_until(Duration::from_secs(5), || lock(&shared).links.is_empty() && lock(&later).links.is_empty()));
+        assert!(!lock(&shared).programs[0].run.crashed);
+        assert!(lock(&later).programs[0].run.crashed, "not known yet");
+        LATE.store(true, Ordering::SeqCst);
+        assert!(wait_until(Duration::from_secs(5), || !lock(&later).programs[0].run.crashed), "taken back");
+        for shared in [&shared, &later] {
+            let a = lock(shared);
+            assert_eq!(a.recent.value, recent::File::default());
+            assert!(a.restarts.is_empty() && !a.recent.path.exists());
+        }
+        // The agent has heard it itself (`Event::EndSession`).
+        let mut a = agent(vec![]);
+        assert!(!a.ending());
+        a.session_ending = true;
+        assert!(a.ending());
+    }
+
+    /// A program that crashes and is back before it is decided what to do is not started a second time – and one that
+    /// crashes twice within that time is started once.
+    #[test]
+    fn a_program_that_is_back_is_not_started() {
+        let (shared, id, server, conn) = followed("back_test", || false);
+        let again = |server: &ipc::Server| {
+            follow(&shared, &id, None);
+            let conn = server.accept().unwrap();
+            assert!(matches!(conn.read::<Command>(), Some(Command::Hello(_))));
+            conn.send(&State::Status(kit::proto::Status { running: true, ..Default::default() })).unwrap();
+            assert!(wait_until(Duration::from_secs(5), || lock(&shared).programs[0].run.running == Some(true)));
+            conn
+        };
+        let gone = || assert!(wait_until(Duration::from_secs(1), || lock(&shared).links.is_empty()));
+        drop(conn);
+        gone();
+        let conn = again(&server);
+        std::thread::sleep(Duration::from_millis(2500));
+        {
+            let a = lock(&shared);
+            assert!(a.restarts.is_empty() && a.links.contains_key(&id));
+            assert_eq!(a.recent.value.messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["P crashed."]);
+            assert!(a.recent.value.crashes.contains_key(&id));
+        }
+        // Twice in a row; its pipe stays, so the restart arrives there.
+        drop(conn);
+        gone();
+        std::thread::sleep(Duration::from_millis(500));
+        let conn = again(&server);
+        drop(conn);
+        gone();
+        let conn = server.accept().unwrap();
+        assert!(matches!(conn.read::<Command>(), Some(Command::Hello(_))));
+        assert_eq!(conn.read::<Command>(), Some(Command::Start));
+        conn.send(&State::Status(kit::proto::Status { running: true, ..Default::default() })).unwrap();
+        assert!(wait_until(Duration::from_secs(5), || lock(&shared).starting.is_empty()));
+        assert_eq!(lock(&shared).restarts[&id].len(), 1);
+
+        // The window has started its process again, only for the page: that is not back, `start` goes to it.
+        drop(conn);
+        gone();
+        follow(&shared, &id, None);
+        let conn = server.accept().unwrap();
+        assert!(matches!(conn.read::<Command>(), Some(Command::Hello(_))));
+        conn.send(&State::Status(kit::proto::Status::default())).unwrap();
+        assert_eq!(conn.read::<Command>(), Some(Command::Start));
+        conn.send(&State::Status(kit::proto::Status { running: true, ..Default::default() })).unwrap();
+        assert!(wait_until(Duration::from_secs(5), || lock(&shared).starting.is_empty()));
+        assert_eq!(lock(&shared).restarts[&id].len(), 2);
+        conn.send(&State::Bye).unwrap();
+        forget(&shared);
+    }
+
+    /// Stop for a program whose process is there, but which the agent does not follow yet: it connects first.
+    #[test]
+    fn stop_connects_first() {
+        let id = format!("toolbox_stop_test_{}", std::process::id());
+        let shared: Shared = Arc::new(Mutex::new(agent(vec![kit_program(&id, &PathBuf::new(), "P.exe")])));
+        let server = ipc::Server::bind(&id).unwrap();
+        let stopping = {
+            let (shared, id) = (shared.clone(), id.clone());
+            std::thread::spawn(move || stop(&shared, &id))
+        };
+        let conn = server.accept().unwrap();
+        assert!(matches!(conn.read::<Command>(), Some(Command::Hello(_))));
+        conn.send(&State::Status(kit::proto::Status { running: true, ..Default::default() })).unwrap();
+        assert_eq!(conn.read::<Command>(), Some(Command::Stop));
+        assert!(!stopping.is_finished(), "it waits for what comes of it");
+        conn.send(&State::Status(kit::proto::Status::default())).unwrap();
+        stopping.join().unwrap();
+        let a = lock(&shared);
+        assert!(a.stuck.is_empty() && a.stopping.is_empty() && a.recent.value.messages.is_empty());
+        drop(a);
+        conn.send(&State::Bye).unwrap();
+    }
+
+    /// Before an update or an import: a process of another copy is not asked to quit – followed or not.
+    #[test]
+    fn make_way_leaves_another_copy_alone() {
+        let home = temp("way");
+        files(&home, &["P.exe"]);
+        let id = format!("toolbox_way_test_{}", std::process::id());
+        let shared: Shared = Arc::new(Mutex::new(agent(vec![kit_program(&id, &home, "P.exe")])));
+        let server = ipc::Server::bind(&id).unwrap();
+        // Not followed: a short connection finds out that the process behind the pipe is this test.
+        assert!(!make_way(&shared, &id));
+        assert_eq!(server.accept().unwrap().read_line(), None, "nothing was said to it");
+
+        follow(&shared, &id, None);
+        let conn = server.accept().unwrap();
+        assert!(matches!(conn.read::<Command>(), Some(Command::Hello(_))));
+        conn.send(&State::Hello { protocol: 1, id: id.clone(), version: String::new(), pid: std::process::id(), own_icons: true }).unwrap();
+        conn.send(&State::Status(kit::proto::Status { running: true, ..Default::default() })).unwrap();
+        assert!(wait_until(Duration::from_secs(5), || lock(&shared).programs[0].run.running == Some(true)));
+        assert!(!make_way(&shared, &id), "it did not run from this folder, so nothing is started again");
+        lock(&shared).links[&id].conn.send(&Command::Show).unwrap();
+        assert_eq!(conn.read::<Command>(), Some(Command::Show), "no Quit before it");
+        assert!(!lock(&shared).links[&id].quit_asked && lock(&shared).recent.value.messages.is_empty());
+        conn.send(&State::Bye).unwrap();
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn who_may_be_ended_by_force() {
+        let sure = Proof { held: Some(7), server: Some(7), hello: Some(7), whose: Some(Whose::Listed), agent: 1 };
+        let table = [
+            (sure, true),
+            (Proof { whose: Some(Whose::OlderBuild), ..sure }, true),
+            (Proof { whose: Some(Whose::OtherCopy), ..sure }, false),
+            (Proof { whose: None, ..sure }, false),
+            (Proof { held: None, ..sure }, false),
+            (Proof { server: None, ..sure }, false),
+            (Proof { server: Some(8), ..sure }, false),
+            (Proof { hello: None, ..sure }, false),
+            (Proof { hello: Some(8), ..sure }, false),
+            (Proof { held: Some(8), ..sure }, false),
+            (Proof { held: None, server: None, hello: None, ..sure }, false),
+            (Proof { agent: 7, ..sure }, false),
+        ];
+        for (proof, may) in table {
+            assert_eq!(proven(&proof), may, "{proof:?}");
+        }
+    }
+
+    /// What the update of the Toolbox itself came to is kept: its window closes right after.
+    #[test]
+    fn which_update_is_worth_keeping() {
+        let target = |id: &str| Target { id: id.into(), name: "T".into(), home: PathBuf::new(), version: "1".into(), repository: None, key: None };
+        let outcomes = [Outcome::Updated("2".into()), Outcome::Failed("why".into()), Outcome::UpToDate, Outcome::NoRelease];
+        assert_eq!(outcomes.each_ref().map(|o| own_update(&target(library::OWN_ID), o)), [true, true, false, false]);
+        assert_eq!(outcomes.each_ref().map(|o| own_update(&target("p"), o)), [false; 4]);
     }
 
     #[test]

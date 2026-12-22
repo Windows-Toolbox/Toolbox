@@ -60,8 +60,7 @@ impl Toolbox {
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join("settings.json"), r#"{"language": "en"}"#).unwrap();
         prepare(&root);
-        let agent = Process::new(env!("CARGO_BIN_EXE_toolbox")).arg("--background").env(kit::app::data_dir_variable(ipc::TOOLBOX), &data).spawn().unwrap();
-        let toolbox = Toolbox { child: Arc::new(Mutex::new(agent)), root, done: Arc::default() };
+        let toolbox = Toolbox { child: Arc::new(Mutex::new(Toolbox::agent(&root))), root, done: Arc::default() };
         // A test waits for the agent's answers without a time limit of its own. Should an answer never come, this
         // ends the agent after a minute: the pipe closes and the waiting test fails instead of hanging forever.
         let (child, done) = (toolbox.child.clone(), toolbox.done.clone());
@@ -81,6 +80,28 @@ impl Toolbox {
             }
         });
         toolbox
+    }
+
+    fn agent(root: &Path) -> Child {
+        let data = root.join("Toolbox").join("data");
+        Process::new(env!("CARGO_BIN_EXE_toolbox")).arg("--background").env(kit::app::data_dir_variable(ipc::TOOLBOX), data).spawn().unwrap()
+    }
+
+    /// Quits the agent and starts it once more, with everything it has written.
+    fn again(&mut self) {
+        ipc::connect(ipc::TOOLBOX).unwrap().send(&json!({"type": "quit"})).unwrap();
+        self.wait_exit();
+        *self.child.lock().unwrap() = Toolbox::agent(&self.root);
+    }
+
+    fn recent(&self) -> Value {
+        read_json(&self.root.join("Toolbox").join("data").join("recent.json"))
+    }
+
+    /// The lines of its log, without date and time.
+    fn log(&self) -> Vec<String> {
+        let text = std::fs::read_to_string(self.root.join("Toolbox").join("data").join("log.txt")).unwrap_or_default();
+        text.lines().map(|l| l.get(20..).unwrap_or(l).to_string()).collect()
     }
 
     fn write(&self, path: &str, text: &str) {
@@ -118,6 +139,14 @@ impl Drop for Toolbox {
         let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
         let _ = child.kill();
         let _ = child.wait();
+        // An agent that has started itself anew ("Restart the Toolbox") is nobody's child.
+        if let Ok(left) = ipc::connect(ipc::TOOLBOX) {
+            let _ = left.send(&json!({"type": "quit"}));
+            let t = Instant::now();
+            while ipc::exists(ipc::TOOLBOX) && t.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         let _ = std::fs::remove_dir_all(&self.root);
         forget_entries();
     }
@@ -128,15 +157,46 @@ fn read_json(file: &Path) -> Value {
 }
 
 /// Reads what the agent tells until `pick` finds what it waits for.
-fn until<T>(conn: &Conn, mut pick: impl FnMut(&Value) -> Option<T>) -> T {
+fn until<T>(conn: &Conn, pick: impl FnMut(&Value) -> Option<T>) -> T {
+    until_within(conn, Duration::from_secs(15), pick)
+}
+
+fn until_within<T>(conn: &Conn, limit: Duration, mut pick: impl FnMut(&Value) -> Option<T>) -> T {
     let t = Instant::now();
     loop {
         let told: Value = conn.read().expect("the agent closed the pipe");
         if let Some(found) = pick(&told) {
             return found;
         }
-        assert!(t.elapsed() < Duration::from_secs(15), "waited too long; last: {told}");
+        assert!(t.elapsed() < limit, "waited too long; last: {told}");
     }
+}
+
+/// The text of the next toast.
+fn toast(conn: &Conn) -> String {
+    until(conn, |told| (told["type"] == "toast").then(|| told["text"].as_str().unwrap_or_default().to_string()))
+}
+
+/// The next library that fits, and the toasts before it.
+fn library_and_toasts(conn: &Conn, fits: impl Fn(&Value) -> bool) -> (Value, Vec<String>) {
+    let mut toasts = vec![];
+    let library = until(conn, |told| {
+        if told["type"] == "toast" {
+            toasts.push(told["text"].as_str().unwrap_or_default().to_string());
+        }
+        (told["type"] == "library" && fits(told)).then(|| told.clone())
+    });
+    (library, toasts)
+}
+
+/// Every toast that has come by now: a change of the look comes after them.
+fn toasts_so_far(window: &Conn, zoom: f32) -> Vec<String> {
+    window.send(&json!({"type": "look", "language": "en", "theme": "dark", "zoom": zoom})).unwrap();
+    library_and_toasts(window, |l| l["settings"]["zoom"] == json!(zoom)).1
+}
+
+fn texts(messages: &Value) -> Vec<&str> {
+    messages.as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect()
 }
 
 /// The next library that fits.
@@ -553,17 +613,21 @@ fn a_restarted_toolbox_loads_new_builds() {
     library(&window, |l| l["programs"][0]["run"]["running"] == true);
     drop(window);
     drop(link);
+    // Its folder can go only without it.
+    let _ = current.kill();
+    let _ = current.wait();
     drop(toolbox);
 
-    // The next agent finds it running an older build.
+    // The next agent finds it running an older build: put aside, as `build.ps1` and an update do it.
     let toolbox = Toolbox::start("restartbuild2");
     let _ = fake_exe(&toolbox, false);
+    let mut older = running_copy(&toolbox, "Fake/Fake.1.old.exe");
     toolbox.write("Fake/program.json", FAKE);
     let (window, _) = toolbox.window();
     window.send(&json!({"type": "add", "folder": toolbox.root.join("Fake")})).unwrap();
     let link = program.accept().unwrap();
     hello_of(&link);
-    program_hello(&link, std::process::id());
+    program_hello(&link, older.id());
     program_status(&link, true);
     assert_eq!(link.read::<Command>(), Some(Command::Quit), "an older build that runs is started again");
     link.send(&State::Bye).unwrap();
@@ -571,8 +635,505 @@ fn a_restarted_toolbox_loads_new_builds() {
     drop(program);
     let text = until(&window, |told| (told["type"] == "toast").then(|| told["text"].as_str().unwrap_or_default().to_string()));
     assert_eq!(text, "Fake: new version loaded");
-    let _ = current.kill();
-    let _ = current.wait();
+    let _ = older.kill();
+    let _ = older.wait();
+}
+
+/// A process of its own that does nothing for a minute, from a file at this place: a copy of `PING.EXE`.
+fn running_copy(toolbox: &Toolbox, path: &str) -> Child {
+    use std::os::windows::process::CommandExt;
+    let exe = toolbox.root.join(path);
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::copy(Path::new(&std::env::var("WINDIR").unwrap()).join("System32").join("PING.EXE"), &exe).unwrap();
+    Process::new(&exe).args(["-n", "60", "127.0.0.1"]).creation_flags(0x0800_0000).stdout(std::process::Stdio::null()).spawn().unwrap()
+}
+
+/// Puts the program on the list whose pipe this test holds; the agent has said hello to it.
+fn add_played(toolbox: &Toolbox, window: &Conn, program: &ipc::Server) -> Arc<Conn> {
+    toolbox.write("Fake/program.json", FAKE);
+    window.send(&json!({"type": "add", "folder": toolbox.root.join("Fake")})).unwrap();
+    let link = program.accept().unwrap();
+    hello_of(&link);
+    link
+}
+
+const RUNNING: fn(&Value) -> bool = |l| l["programs"][0]["run"]["running"] == true;
+const NOT_RUNNING: fn(&Value) -> bool = |l| l["programs"][0]["run"]["running"] == false;
+
+/// A program that runs from the folder of another copy – with settings of its own – is shown as running, and never quit
+/// without a click.
+#[test]
+fn another_copy_is_left_alone() {
+    let _turn = turn();
+    let program = ipc::Server::bind("fake_kit").unwrap();
+    let mut toolbox = Toolbox::start("othercopy");
+    let _ = fake_exe(&toolbox, false);
+    let mut other = running_copy(&toolbox, "Other/Fake.exe");
+    let (window, _) = toolbox.window();
+    let link = add_played(&toolbox, &window, &program);
+    program_hello(&link, other.id());
+    program_status(&link, true);
+    library(&window, RUNNING);
+    // The log names its path as soon as it has been looked at.
+    let t = Instant::now();
+    let named = || toolbox.log().iter().filter(|l| l.starts_with("fake_kit runs from another folder: ") && l.ends_with(r"Other\Fake.exe")).count();
+    while named() == 0 {
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", toolbox.log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Start is nothing new for it: it runs.
+    window.send(&json!({"type": "start", "id": "fake_kit"})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Start), "no Quit before it");
+    std::thread::sleep(Duration::from_millis(500));
+    window.send(&json!({"type": "open", "id": "fake_kit"})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Show), "and none after it");
+    assert_eq!((named(), toasts_so_far(&window, 1.5)), (1, vec![]));
+
+    // Nor when the Toolbox starts and finds it.
+    drop((window, link));
+    toolbox.again();
+    let link = program.accept().unwrap();
+    hello_of(&link);
+    program_hello(&link, other.id());
+    program_status(&link, true);
+    let (window, _) = toolbox.window();
+    std::thread::sleep(Duration::from_millis(1000));
+    window.send(&json!({"type": "open", "id": "fake_kit"})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Show));
+    link.send(&State::Bye).unwrap();
+    let _ = other.kill();
+    let _ = other.wait();
+}
+
+/// The answer to a click is kept only if no window was there to show it; what happened by itself, and a program that did
+/// not start, in both cases. "Clear" leaves the crashes. A file that cannot be read is put aside.
+#[test]
+fn messages_are_not_lost() {
+    let _turn = turn();
+    let program = ipc::Server::bind("fake_kit").unwrap();
+    let toolbox = Toolbox::start_with("messages", |root| std::fs::write(root.join("Toolbox/data/recent.json"), "{ broken").unwrap());
+    toolbox.write("Plain/program.json", r#"{"id":"plain","name":"Plain","exe":"Plain.exe"}"#);
+    let nothing = |name: &str| json!({"type": "replace", "folder": toolbox.root.join(name)});
+    let failed_start = json!({"type": "start", "id": "plain"});
+
+    // Nobody watches: a connection that is no window.
+    let nobody = ipc::connect_wait(ipc::TOOLBOX, START).unwrap();
+    nobody.send(&json!({"type": "add", "folder": toolbox.root.join("Plain")})).unwrap();
+    nobody.send(&nothing("Nothing1")).unwrap();
+    nobody.send(&failed_start).unwrap();
+    let t = Instant::now();
+    while !toolbox.root.join("Toolbox/data/recent.json").exists() || std::fs::read_to_string(toolbox.root.join("Toolbox/data/recent.json")).unwrap() == "{ broken" || texts(&toolbox.recent()["messages"]).len() < 2 {
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", toolbox.log());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let aside = std::fs::read_dir(toolbox.root.join("Toolbox/data")).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().starts_with("recent.broken-")).count();
+    assert_eq!(aside, 1);
+
+    let (window, first) = toolbox.window();
+    let before = texts(&first["recent"]);
+    assert_eq!(before.len(), 2);
+    assert!(before[0].starts_with("Plain could not be started: "), "{before:?}");
+    assert!(before[1].contains("Nothing1"), "{before:?}");
+    let message = &first["recent"][0];
+    assert!(message["error"] == true && message["time"].as_u64().unwrap() > 1_700_000_000 && message["at"].as_str().unwrap().len() == 16, "{message}");
+
+    // With a window: the answer is only shown.
+    window.send(&nothing("Nothing2")).unwrap();
+    assert!(toast(&window).contains("Nothing2"));
+    assert_eq!(texts(&toolbox.recent()["messages"]), before);
+    // A failed start is shown and kept; the same text moves up instead of standing there twice.
+    window.send(&nothing("Nothing3")).unwrap();
+    window.send(&failed_start).unwrap();
+    assert!(toast(&window).contains("Nothing3"));
+    assert_eq!(toast(&window), before[0]);
+    assert_eq!(toasts_so_far(&window, 1.5), [""; 0]);
+    assert_eq!(texts(&toolbox.recent()["messages"]), before);
+
+    // A crash: without "Restart after a crash" it is only kept, and its time is noted.
+    window.send(&json!({"type": "remove", "stored": r"..\Plain"})).unwrap();
+    let link = add_played(&toolbox, &window, &program);
+    program_status(&link, true);
+    library(&window, RUNNING);
+    drop(link);
+    let (told, toasts) = library_and_toasts(&window, |l| l["crashes"]["fake_kit"]["time"].is_u64());
+    assert_eq!((texts(&told["recent"])[0], toasts), ("Fake crashed.", vec![]));
+    assert_eq!(told["programs"][0]["run"]["crashed"], true);
+    assert!(toolbox.log().contains(&"fake_kit ended without saying bye (exit code not known)".to_string()), "{:?}", toolbox.log());
+
+    window.send(&json!({"type": "clear_recent"})).unwrap();
+    let cleared = library(&window, |l| l["recent"] == json!([]));
+    assert_eq!(cleared["crashes"], told["crashes"]);
+    assert_eq!((&toolbox.recent()["messages"], &toolbox.recent()["crashes"]), (&json!([]), &told["crashes"]));
+
+    // Off the list, its crash and its switch go: added again one day, it starts from scratch.
+    window.send(&json!({"type": "restart_after_crash", "id": "fake_kit", "on": true})).unwrap();
+    library(&window, |l| l["settings"]["restart_after_crash"] == json!(["fake_kit"]));
+    window.send(&json!({"type": "remove", "stored": r"..\Fake"})).unwrap();
+    let removed = library(&window, |l| l["programs"] == json!([]));
+    assert_eq!((&removed["crashes"], &removed["settings"]["restart_after_crash"]), (&json!({}), &json!([])));
+    assert_eq!((&toolbox.recent()["crashes"], &toolbox.settings()["restart_after_crash"]), (&json!({}), &json!([])));
+}
+
+/// The recent messages outlive the agent – as does the crash of a program whose folder is not there at the start, and
+/// when the list is read again. What is older than 14 days does not.
+#[test]
+fn messages_survive_a_restart() {
+    let _turn = turn();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let old = now - 15 * 24 * 60 * 60;
+    let mut toolbox = Toolbox::start_with("survive", |root| {
+        let file = json!({
+            "messages": [{"time": now, "at": "a", "text": "new", "error": false}, {"time": old, "at": "b", "text": "old", "error": false}],
+            "crashes": {"away": {"time": now, "at": "a"}, "long_ago": {"time": old, "at": "b"}},
+        });
+        std::fs::write(root.join("Toolbox/data/recent.json"), file.to_string()).unwrap();
+        std::fs::write(root.join("Toolbox/data/settings.json"), r#"{"language": "en", "programs": ["..\\Away"]}"#).unwrap();
+    });
+    let as_expected = |l: &Value| {
+        assert_eq!((&l["missing"][0]["stored"], &l["crashes"]), (&json!(r"..\Away"), &json!({"away": {"time": now, "at": "a"}})), "{l}");
+    };
+    let (window, first) = toolbox.window();
+    as_expected(&first);
+    assert_eq!(texts(&first["recent"]), ["new"]);
+    // The list is read again, and something is written.
+    toolbox.write("Plain/program.json", r#"{"id":"plain","name":"Plain","exe":"Plain.exe"}"#);
+    window.send(&json!({"type": "add", "folder": toolbox.root.join("Plain")})).unwrap();
+    window.send(&json!({"type": "start", "id": "plain"})).unwrap();
+    let said = library(&window, |l| l["recent"].as_array().unwrap().len() == 2);
+    as_expected(&said);
+    drop(window);
+    toolbox.again();
+    let (_, after) = toolbox.window();
+    as_expected(&after);
+    assert_eq!(after["recent"], said["recent"]);
+}
+
+/// What a program answers on the agent's own connection – after an entry of the tray menu – reaches the window.
+#[test]
+fn a_program_s_answer_reaches_the_window() {
+    let _turn = turn();
+    let program = ipc::Server::bind("fake_kit").unwrap();
+    let toolbox = Toolbox::start("answer");
+    let (window, _) = toolbox.window();
+    let link = add_played(&toolbox, &window, &program);
+    link.send(&State::Toast { text: String::new(), error: false }).unwrap();
+    link.send(&State::Toast { text: "3 games added".into(), error: false }).unwrap();
+    let told = until(&window, |told| (told["type"] == "toast").then(|| told.clone()));
+    assert_eq!(told, json!({"type": "toast", "text": "Fake: 3 games added", "error": false}));
+    link.send(&State::Bye).unwrap();
+}
+
+/// The pipe closes without `bye` after a click on Restart: that is what was asked for. No crash, no message, and "Restart
+/// after a crash" does nothing on top – the program is started once.
+#[test]
+fn an_end_that_was_asked_for_is_no_crash() {
+    let _turn = turn();
+    let program = ipc::Server::bind("fake_kit").unwrap();
+    let toolbox = Toolbox::start("wanted");
+    let (window, _) = toolbox.window();
+    let link = add_played(&toolbox, &window, &program);
+    note_starts(&toolbox);
+    toolbox.write("Fake/program.json", &FAKE.replace("Fake.exe", "Fake.cmd"));
+    window.send(&json!({"type": "add", "folder": toolbox.root.join("Fake")})).unwrap();
+    library(&window, |l| l["programs"][0]["manifest"]["exe"] == "Fake.cmd");
+    program_status(&link, true);
+    window.send(&json!({"type": "restart_after_crash", "id": "fake_kit", "on": true})).unwrap();
+    library(&window, |l| RUNNING(l) && l["settings"]["restart_after_crash"] == json!(["fake_kit"]));
+    window.send(&json!({"type": "restart", "id": "fake_kit"})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Quit));
+    drop(link);
+    drop(program);
+    let after = library(&window, NOT_RUNNING);
+    assert_eq!(after["programs"][0]["run"]["crashed"], false);
+    // Longer than the agent takes to decide about a crash.
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(starts(&toolbox), ["--by toolbox"]);
+    let (after, toasts) = {
+        window.send(&json!({"type": "look", "language": "en", "theme": "dark", "zoom": 1.5})).unwrap();
+        library_and_toasts(&window, |l| l["settings"]["zoom"] == 1.5)
+    };
+    assert_eq!((&after["recent"], &after["crashes"], toasts), (&json!([]), &json!({}), vec![]));
+    assert_eq!(after["programs"][0]["run"]["crashed"], false);
+    assert!(toolbox.log().contains(&"fake_kit ended as asked".to_string()), "{:?}", toolbox.log());
+}
+
+/// The program's "exe" as a script: it notes the arguments of each start, opens no pipe and runs for a while. It ends when
+/// its folder is deleted at the end of the test.
+fn note_starts(toolbox: &Toolbox) {
+    let script = ["@echo off", "echo %*>>started.txt", r#"cd /d "%SystemRoot%""#, "set n=0", ":wait", "set /a n+=1", "if %n% geq 40 exit", "ping -n 2 127.0.0.1 >nul", "goto wait", ""];
+    toolbox.write("Fake/Fake.cmd", &script.join("\r\n"));
+}
+
+fn starts(toolbox: &Toolbox) -> Vec<String> {
+    std::fs::read_to_string(toolbox.root.join("Fake/started.txt")).unwrap_or_default().lines().map(|l| l.trim().to_string()).collect()
+}
+
+/// A program that ends at once says so, with its exit code.
+#[test]
+fn a_program_that_ends_at_once() {
+    let _turn = turn();
+    let toolbox = Toolbox::start("endsatonce");
+    let _ = fake_exe(&toolbox, false);
+    toolbox.write("Fake/program.json", FAKE);
+    let (window, _) = toolbox.window();
+    window.send(&json!({"type": "add", "folder": toolbox.root.join("Fake")})).unwrap();
+    window.send(&json!({"type": "start", "id": "fake_kit"})).unwrap();
+    // PING.EXE does not know the arguments it gets.
+    let text = "Fake could not be started: it ended again at once (code 1). Its log may say more.";
+    assert_eq!(until_within(&window, START, |told| (told["type"] == "toast").then(|| told["text"].clone())), text);
+    let kept = library(&window, |l| l["recent"] != json!([]));
+    assert_eq!((texts(&kept["recent"]), &kept["programs"][0]["run"]["crashed"]), (vec![text], &json!(false)));
+}
+
+/// A program that runs but opens no pipe: after 20 seconds that is said once. A second click meanwhile starts nothing.
+#[test]
+fn a_program_that_never_answers() {
+    let _turn = turn();
+    let toolbox = Toolbox::start("noanswer");
+    note_starts(&toolbox);
+    toolbox.write("Fake/program.json", &FAKE.replace("Fake.exe", "Fake.cmd"));
+    let (window, _) = toolbox.window();
+    window.send(&json!({"type": "add", "folder": toolbox.root.join("Fake")})).unwrap();
+    for _ in 0..3 {
+        window.send(&json!({"type": "start", "id": "fake_kit"})).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let text = until_within(&window, Duration::from_secs(30), |told| (told["type"] == "toast").then(|| told["text"].clone()));
+    assert_eq!(text, "Fake could not be started: it does not answer.");
+    assert_eq!((starts(&toolbox), toasts_so_far(&window, 1.5)), (vec!["--by toolbox".to_string()], vec![]));
+}
+
+/// The process is there, with its workers off, and does not switch them on.
+#[test]
+fn a_process_that_does_not_switch_on() {
+    let _turn = turn();
+    let program = ipc::Server::bind("fake_kit").unwrap();
+    let toolbox = Toolbox::start("switchon");
+    let (window, _) = toolbox.window();
+    let link = add_played(&toolbox, &window, &program);
+    program_hello(&link, std::process::id());
+    program_status(&link, false);
+    for _ in 0..2 {
+        window.send(&json!({"type": "start", "id": "fake_kit"})).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    assert_eq!(link.read::<Command>(), Some(Command::Start));
+    assert_eq!(toast(&window), "Fake could not be started: it does not answer.");
+    window.send(&json!({"type": "open", "id": "fake_kit"})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Show), "the second click has sent nothing");
+
+    window.send(&json!({"type": "start", "id": "fake_kit"})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Start));
+    // Stop meanwhile: nobody waits for that start any more, and the next one is free.
+    window.send(&json!({"type": "stop", "id": "fake_kit"})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Stop));
+    window.send(&json!({"type": "start", "id": "fake_kit"})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Start));
+    // It ends instead. This test goes on, so there is no exit code.
+    drop(link);
+    drop(program);
+    assert_eq!(toast(&window), "Fake could not be started: it ended again at once (code ?). Its log may say more.");
+    assert_eq!(toasts_so_far(&window, 1.5), [""; 0]);
+}
+
+/// An older build that does nothing right now has to end before Start can load the new one. If it does not, that is said, and
+/// nothing is started.
+#[test]
+fn an_older_build_that_does_not_make_way() {
+    let _turn = turn();
+    let program = ipc::Server::bind("fake_kit").unwrap();
+    let toolbox = Toolbox::start("noway");
+    let _ = fake_exe(&toolbox, false);
+    let mut older = running_copy(&toolbox, "Fake/Fake.1.old.exe");
+    let (window, _) = toolbox.window();
+    let link = add_played(&toolbox, &window, &program);
+    program_hello(&link, older.id());
+    program_status(&link, false);
+    window.send(&json!({"type": "start", "id": "fake_kit"})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Quit));
+    let (_, toasts) = library_and_toasts(&window, |l| l["stuck"] == json!(["fake_kit"]));
+    assert_eq!(toasts, ["Fake could not be stopped."]);
+    // The next click is heard.
+    window.send(&json!({"type": "start", "id": "fake_kit"})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Quit));
+    let _ = older.kill();
+    let _ = older.wait();
+}
+
+/// A program that does not stop, and then does not quit: one message each, however often one clicks. Late, it does stop:
+/// that ends the first. Nothing but its end ends the second.
+#[test]
+fn a_program_that_does_not_end_is_stuck() {
+    let _turn = turn();
+    let program = ipc::Server::bind("fake_kit").unwrap();
+    let toolbox = Toolbox::start("stuck");
+    let (window, _) = toolbox.window();
+    let link = add_played(&toolbox, &window, &program);
+    program_status(&link, true);
+    library(&window, RUNNING);
+    let (stuck, free) = (|l: &Value| l["stuck"] == json!(["fake_kit"]), |l: &Value| l["stuck"] == json!([]));
+    let text = "Fake could not be stopped.";
+
+    window.send(&json!({"type": "stop", "id": "fake_kit"})).unwrap();
+    window.send(&json!({"type": "stop", "id": "fake_kit"})).unwrap();
+    assert_eq!([link.read::<Command>(), link.read::<Command>()], [Some(Command::Stop), Some(Command::Stop)]);
+    let (_, toasts) = library_and_toasts(&window, stuck);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!([toasts, toasts_so_far(&window, 1.25)].concat(), [text]);
+    program_status(&link, false);
+    library(&window, |l| free(l) && NOT_RUNNING(l));
+
+    program_status(&link, true);
+    library(&window, RUNNING);
+    window.send(&json!({"type": "restart", "id": "fake_kit"})).unwrap();
+    window.send(&json!({"type": "restart", "id": "fake_kit"})).unwrap();
+    // The look was changed above.
+    hello_of(&link);
+    assert_eq!(link.read::<Command>(), Some(Command::Quit));
+    let (_, toasts) = library_and_toasts(&window, stuck);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!([toasts, toasts_so_far(&window, 1.5)].concat(), [text]);
+    program_status(&link, false);
+    let off = library(&window, NOT_RUNNING);
+    assert!(stuck(&off), "a process that only serves its page says that too");
+    drop(link);
+    let gone = library(&window, free);
+    assert_eq!((&gone["programs"][0]["run"]["crashed"], texts(&gone["recent"])), (&json!(false), vec![text]));
+}
+
+/// What says hello is not what holds the pipe: neither of the two is ended.
+#[test]
+fn a_mismatch_is_not_ended_by_force() {
+    let _turn = turn();
+    let program = ipc::Server::bind("fake_kit").unwrap();
+    let toolbox = Toolbox::start("mismatch");
+    let (window, _) = toolbox.window();
+    // It even runs from the listed exe.
+    let (_, named) = fake_exe(&toolbox, true);
+    let mut named = named.unwrap();
+    let link = add_played(&toolbox, &window, &program);
+    program_hello(&link, named.id());
+    program_status(&link, true);
+    library(&window, RUNNING);
+    // Not stuck yet: nothing happens at all.
+    window.send(&json!({"type": "force_end", "id": "fake_kit"})).unwrap();
+    window.send(&json!({"type": "restart", "id": "fake_kit"})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Quit));
+    let (_, toasts) = library_and_toasts(&window, |l| l["stuck"] == json!(["fake_kit"]));
+    assert_eq!(toasts, ["Fake could not be stopped."]);
+    window.send(&json!({"type": "force_end", "id": "fake_kit"})).unwrap();
+    assert!(toast(&window).starts_with("Fake could not be ended this way either."));
+    assert!(named.try_wait().unwrap().is_none(), "the one that was named still runs");
+    window.send(&json!({"type": "open", "id": "fake_kit"})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Show), "and so does the one with the pipe, this test");
+    let _ = named.kill();
+    let _ = named.wait();
+}
+
+/// No test of its own: the program of the next test. A copy of this exe runs it as `Fake.exe`: it holds the pipe, says that
+/// it runs, and does nothing it is asked – but to `show` it ends like after a panic.
+#[test]
+#[ignore = "played by a copy of this exe, started by another test"]
+fn a_program_that_hears_nothing() {
+    let Ok(id) = std::env::var("AGENT_TEST_PLAYS") else { return };
+    assert!(!ipc::sandbox().is_empty(), "never a real pipe");
+    // Should the test that started it fail: not for ever.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(60));
+        std::process::exit(4);
+    });
+    let program = ipc::Server::bind(&id).unwrap();
+    loop {
+        let conn = program.accept().unwrap();
+        std::thread::spawn(move || {
+            hello_of(&conn);
+            program_hello(&conn, std::process::id());
+            program_status(&conn, true);
+            while let Some(cmd) = conn.read::<Command>() {
+                if cmd == Command::Show {
+                    std::process::exit(101);
+                }
+            }
+        });
+    }
+}
+
+/// Starts it, puts it on the list and switches "Restart after a crash" on. Started by the agent, the copy knows neither the
+/// arguments nor what to play, and ends at once.
+fn add_a_program_that_hears_nothing(toolbox: &Toolbox, window: &Conn) -> Child {
+    let exe = toolbox.root.join("Fake").join("Fake.exe");
+    toolbox.write("Fake/program.json", FAKE);
+    std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+    let child = Process::new(&exe).args(["--exact", "a_program_that_hears_nothing", "--ignored"]).env("AGENT_TEST_PLAYS", "fake_kit").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    let t = Instant::now();
+    while !ipc::exists("fake_kit") {
+        assert!(t.elapsed() < START, "the program never opened its pipe");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    window.send(&json!({"type": "add", "folder": toolbox.root.join("Fake")})).unwrap();
+    window.send(&json!({"type": "restart_after_crash", "id": "fake_kit", "on": true})).unwrap();
+    library(window, |l| RUNNING(l) && l["settings"]["restart_after_crash"] == json!(["fake_kit"]));
+    child
+}
+
+/// "End by force" for a program that does not react to Quit: its process ends, and that counts as wanted.
+#[test]
+fn a_program_is_ended_by_force() {
+    let _turn = turn();
+    let toolbox = Toolbox::start("force");
+    let (window, _) = toolbox.window();
+    let mut child = add_a_program_that_hears_nothing(&toolbox, &window);
+    window.send(&json!({"type": "restart", "id": "fake_kit"})).unwrap();
+    library(&window, |l| l["stuck"] == json!(["fake_kit"]));
+    assert!(child.try_wait().unwrap().is_none());
+    window.send(&json!({"type": "force_end", "id": "fake_kit"})).unwrap();
+    let (ended, _) = library_and_toasts(&window, |l| l["stuck"] == json!([]) && l["recent"].as_array().unwrap().len() == 2);
+    assert_eq!(texts(&ended["recent"]), ["Fake was ended by force.", "Fake could not be stopped."]);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+    // No restart, although the switch is on.
+    std::thread::sleep(Duration::from_millis(3500));
+    assert_eq!(toasts_so_far(&window, 1.5), [""; 0]);
+    let (_, last) = toolbox.window();
+    assert_eq!((&last["crashes"], &last["programs"][0]["run"]["crashed"], &last["recent"]), (&json!({}), &json!(false), &ended["recent"]));
+}
+
+/// A real process that panics: the log says so, and "Restart after a crash" starts it again – which this copy does not
+/// survive, and that is said too.
+#[test]
+fn a_real_crash() {
+    let _turn = turn();
+    let toolbox = Toolbox::start("crash");
+    let (window, _) = toolbox.window();
+    let mut child = add_a_program_that_hears_nothing(&toolbox, &window);
+    window.send(&json!({"type": "open", "id": "fake_kit"})).unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(101));
+    let since = Instant::now();
+    assert_eq!(toast(&window), "Fake crashed and was started again (1 of 3).");
+    assert!(since.elapsed() > Duration::from_millis(1700), "decided after {:?}", since.elapsed());
+    assert_eq!(toast(&window), "Fake could not be started: it ended again at once (code 101). Its log may say more.");
+    let after = library(&window, |l| l["recent"].as_array().unwrap().len() == 2);
+    assert!(after["crashes"]["fake_kit"]["time"].is_u64() && after["programs"][0]["run"]["crashed"] == true, "{after}");
+    assert!(toolbox.log().contains(&"fake_kit ended without saying bye (panic)".to_string()), "{:?}", toolbox.log());
+}
+
+/// The life of the agent in its log: one line for the start and one for the end, with the reason.
+#[test]
+fn the_log_tells_the_agent_s_life() {
+    let _turn = turn();
+    let mut toolbox = Toolbox::start("life");
+    let first = toolbox.child.lock().unwrap().id();
+    // Not as a window: none opens after the restart.
+    ipc::connect_wait(ipc::TOOLBOX, START).unwrap().send(&json!({"type": "restart_toolbox"})).unwrap();
+    toolbox.wait_exit();
+    let (window, library) = toolbox.window();
+    let second = library["pid"].as_u64().unwrap();
+    assert_ne!(second, first as u64);
+    window.send(&json!({"type": "quit"})).unwrap();
+    until(&window, |told| (told["type"] == "bye").then_some(()));
+    assert!(kit::process::wait_exit(second as u32, Duration::from_secs(5)));
+    let life: Vec<String> = toolbox.log().into_iter().filter(|l| l.starts_with("start ") || l.starts_with("end: ")).collect();
+    let start = |pid: u64, how: &str| format!("start v{}, pid {pid} ({how})", env!("CARGO_PKG_VERSION"));
+    assert_eq!(life, [start(first as u64, "by hand"), "end: restart".into(), start(second, "new version or restart"), "end: asked to quit".into()]);
 }
 
 /// "Start with Windows" for a background kit program: switched on and off from the window, an entry of another copy

@@ -3,17 +3,17 @@
 use super::*;
 
 /// "Export all settings" (DESIGN.md 8): the Toolbox's `settings.json` and every program's `data\` (no logs), in one
-/// zip.
+/// zip. The files are read and written with the lock free: the zip may go to a drive that takes its time.
 pub(super) fn export(shared: &Shared, file: PathBuf) {
-    let mut a = lock(shared);
-    a.save();
-    let result = backup::export(&a.settings.path, &a.programs, crate::META.version).and_then(|(bytes, count)| {
-        std::fs::write(&file, bytes).map_err(|e| format!("{}: {e}", file.display()))?;
-        Ok(count)
-    });
+    let (settings, programs) = {
+        let mut a = lock(shared);
+        a.save();
+        (a.settings.path.clone(), a.programs.clone())
+    };
+    let result = backup::export(&settings, &programs, crate::META.version).and_then(|(bytes, count)| backup::write_file(&file, &bytes).map(|()| count));
     match result {
-        Ok(count) => a.toast(t!("toast.exported", count = count, file = file.display()), false),
-        Err(why) => a.toast(t!("toast.export_failed", why = why), true),
+        Ok(count) => lock(shared).toast(t!("toast.exported", count = count, file = file.display()), false),
+        Err(why) => lock(shared).toast(t!("toast.export_failed", why = why), true),
     }
 }
 

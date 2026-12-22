@@ -106,7 +106,8 @@ pub(super) fn build_menu(a: &mut Agent) -> Vec<Item> {
 /// Ends the agent's work: with `all`, every background program is asked to quit first.
 pub(super) fn quit_now(a: &mut Agent, all: bool) {
     if all {
-        for link in a.links.values() {
+        for link in a.links.values_mut() {
+            link.quit_asked = true;
             let _ = link.conn.send(&Command::Quit);
         }
     }
@@ -147,10 +148,12 @@ pub(super) fn chosen(shared: &Shared, tray: &mut Tray, choice: Choice) {
             }
         }
         Choice::Quit { all } => {
+            note_end("Quit in the menu");
             quit_now(&mut lock(shared), all);
             tray.quit();
         }
         Choice::RestartToolbox => {
+            note_end("restart");
             let mut a = lock(shared);
             quit_now(&mut a, false);
             relaunch(&a);
