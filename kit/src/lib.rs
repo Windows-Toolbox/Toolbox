@@ -53,7 +53,7 @@ pub const UPDATE_KEY: &str = "03P/g6dXQTOEWT4LCAhPitblYen9X+e3RW/UTLgHheM=";
 /// (`kit::build::manifest()`): `const META: kit::Meta = kit::meta!();`
 #[derive(Debug, Clone, Copy)]
 pub struct Meta {
-    /// `[package.metadata.toolbox] id` – pipe, task, autostart and job names derive from it.
+    /// `[package.metadata.toolbox] id` – pipe, task and autostart names derive from it.
     pub id: &'static str,
     /// `[package] version`
     pub version: &'static str,

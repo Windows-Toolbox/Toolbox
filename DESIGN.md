@@ -15,7 +15,7 @@ Decisions taken:
 - **The Toolbox's tray icon** holds every program's menu and status; a running program shows icons of its own next to
   it (section 6).
 - **Install = unpack the release zip.** No setup program (section 9).
-- **Every program and script is its own git project** with its settings in its own folder. This repo holds only
+- **Every program is its own git project** with its settings in its own folder. This repo holds only
   the Toolbox and the shared library, so it stays small (section 3).
 - **A small C# bridge** is the one piece of own code that is not Rust (section 10).
 - **The folder is tidy**: sources and generated files never mix; a handful of files per program (section 3).
@@ -97,9 +97,9 @@ Section 11 lists them in order.
                          added program folder              status · page · set · action · tray · quit
                                                                      ▲
         ┌──────────────────────┬─────────────────────┬───────────────┴──────┬──────────────────────┐
-        │ HardwareMonitor.exe  │ DiscordPlus.exe     │ CubeGame.exe         │ LastBastion.exe      │ rayman_borderless.ps1
-        │ kit program          │ kit program         │ kit program          │ external exe         │ script
-        │ background + window  │ background + window │ just a game          │ no kit               │ no code of ours
+        │ HardwareMonitor.exe  │ DiscordPlus.exe     │ CubeGame.exe         │ LastBastion.exe      │
+        │ kit program          │ kit program         │ kit program          │ external exe         │
+        │ background + window  │ background + window │ just a game          │ no kit               │
         └──────────────────────┴─────────────────────┴──────────────────────┴──────────────────────┘
                                    each one its own folder and git repo, anywhere on disk
 ```
@@ -110,7 +110,7 @@ Three rules keep every folder tidy:
 
 1. **This repo is only the Toolbox and the shared library.** No program lives here. It stays small no matter how
    many programs exist.
-2. **Every program and script is a git repo of its own**, and all of them look the same: a handful of entries.
+2. **Every program is a git repo of its own**, and all of them look the same: a handful of entries.
 3. **A repo contains only what you write.** Everything a build or a running program creates goes to that repo's
    `dist\` (ignored by git) – that folder *is* the installed program.
 
@@ -126,7 +126,7 @@ Toolbox/                        this repo (GitHub: Windows-Toolbox/Toolbox)
 ├─ toolbox/                     the Toolbox → Toolbox.exe   (src\, assets\: icon and i18n.json, compiled in)
 ├─ demo/                        Kit Demo: the smallest kit program – the kit's tests talk to it (section 13)
 ├─ sign/                        the signing tool behind every release.ps1 (15.6)
-├─ template/                    copy a folder from here to start a new program (script: there; kit program: section 11)
+├─ template/                    copy `kit-program\` from here to start a new program
 └─ dist/                        (ignored) Toolbox.exe + data\ with its settings.json, window.json and log.txt
 ```
 
@@ -155,14 +155,13 @@ Windows Toolbox/                just a folder, not a repo
 ├─ Last Bastion/                an external exe: its build writes a program.json into its dist\
 ├─ Screen Zones/                same shape as Hardware Monitor
 ├─ Steam Shortcuts/             same shape
-├─ Multiclaude/                 same shape
-└─ <a script>/                  program.json + the .ps1 – two files, nothing to build (+ .gitignore for data\)
+└─ Multiclaude/                 same shape
 ```
 
 **Names** (decided 2026-11-16): the folder carries the program's name; the GitHub repo the same with `-` for the
 space (GitHub allows no spaces); the exe has no space (one program starting another never trips over quoting –
 Task Manager and taskbar still show the name with space, from the compiled-in resource); the `id` stays lower case
-with `_`; pipe, task, autostart entry and job are derived from it.
+with `_`; pipe, task and autostart entry are derived from it.
 
 | Program | Folder | GitHub | Exe | `id` |
 |---|---|---|---|---|
@@ -252,7 +251,7 @@ JSON, one small file per program:
 }
 ```
 
-**Written by hand only for scripts and external `.exe`.** A kit program has no `program.json` among its sources:
+**Written by hand only for an external `.exe`.** A kit program has no `program.json` among its sources:
 name, version, description and repository already stand in `[package]` of its `Cargo.toml`, the rest (`id`,
 `category`, `background`, texts per language) in `[package.metadata.toolbox]` right below. The kit's build helper
 compiles that into the exe and writes `program.json` from it; `build.ps1` puts the file into `dist\`. So the
@@ -260,11 +259,10 @@ version exists once, and `protocol` is filled in by the kit that was compiled in
 
 | Field | Meaning |
 |---|---|
-| `id`, `name`, `version`, `category`, `description` | who it is and which group it stands in (section 8). A text can be a string or one per language: `"name": { "de": "…", "en": "…" }` – so a script needs no `i18n.json` (its `hint`, button and option labels work the same way) |
+| `id`, `name`, `version`, `category`, `description` | who it is and which group it stands in (section 8). A text can be a string or one per language: `"name": { "de": "…", "en": "…" }`; the label of the start button (`button`, 15.3) works the same way |
 | `exe` | what "Start"/"Play" runs – an `.exe` relative to the manifest |
-| `run`, `launch`, `options` | scripts: a script without window, then a URL/program, with choice buttons |
 | `protocol` | the program serves its pipe, and this is the newest protocol version it speaks (4.3). Without it the Toolbox only knows "process running or not". |
-| `repository` | `owner/name` on GitHub. With it the Toolbox can update the program – any of the three kinds (section 9). |
+| `repository` | `owner/name` on GitHub. With it the Toolbox can update the program and download it again – both kinds (section 9). |
 | `update_key` | the public key its releases are signed with. An update is only installed if its signature fits the key of the version already installed (section 9). |
 | `background` | keeps running without a window → the Toolbox's tray icon carries its menu (section 6); included in "quit/restart all programs" |
 
@@ -272,18 +270,17 @@ Derived from `id`, never written down: pipe name `\\.\pipe\windows-toolbox.<id>`
 `WindowsToolbox\<id>`, autostart entry `WindowsToolbox.<id>`, settings file `data\settings.json` in the program's
 folder.
 
-### 4.2 Three kinds of programs
+### 4.2 Two kinds of programs
 
 | Kind | What you write | What the Toolbox can do | Example |
 |---|---|---|---|
-| **Script** | `program.json` with `run` + the script | start hidden, show "running", stop, options as buttons | `template\script\` |
-| **External exe** | `program.json` with `exe`, placed **in the other repo** | start, show "running" (by process), open folder | Last Bastion |
+| **External exe** | `program.json` with `exe`, placed **in the other repo** | start, show "running" (by process), open folder, update | Last Bastion |
 | **Kit program** | a crate using `toolbox-kit` | all of the above + its full settings page inside the Toolbox, live status, clean stop, language, install steps | Hardware Monitor, Discord Plus, Screen Zones, Steam Shortcuts, Multiclaude, Cube Game |
 
 Where manifests are found: only in the folders added with the button **Add program…** – one folder, one program
 (folder picker; the list is stored in the Toolbox's `data\settings.json`, relative where possible so that moving
 everything together keeps working). The Toolbox reads `dist\program.json` in the chosen folder if there is one (a
-built program), otherwise `program.json` in the folder itself (a script, or a program unpacked from its release
+built program), otherwise `program.json` in the folder itself (a program unpacked from its release
 zip). **Remove** on a program's page takes it off the list again; its folder is not touched.
 
 - **A folder of programs.** If the chosen folder holds no manifest itself, the Toolbox looks one level below it
@@ -291,16 +288,18 @@ zip). **Remove** on a program's page takes it off the list again; its folder is 
   program.
 - **One `id`, one entry.** Two copies of the same program share pipe name and autostart entry, so only one can be
   on the list. Adding the second one asks which of the two to keep.
-- **Scripts belong to the agent.** The Toolbox window is a short-lived process, so the agent (section 8) starts
-  scripts and puts each one into a named Windows job object (`WindowsToolbox.<id>`). "Running" is then "the job
-  has processes" – still true after the window or the agent was restarted – and Stop ends the script together
-  with everything it started.
-  M0 found the catch: a job's **name exists only while somebody holds a handle to it** – processes inside the job
-  do not count. When the agent ended, the script ran on but could no longer be found. Fix (tested): the script is
-  started suspended, put into the job, and **inherits one handle to its own job** (and only that one, through a
-  handle list); then it runs. The job stays findable as long as the script's first process runs. If that process
-  ends while something it started still runs, the leftovers are no longer found – acceptable for scripts that
-  stay in the foreground of their own work, as the Rayman script does.
+
+**Scripts were a third kind until 2026-12-22.** The Toolbox started a `.ps1` (`run` in the manifest), showed its options and
+ended it with everything it had started. The user decided to take this kind out for now; the one example, the script for Rayman
+Legends, had already been replaced by Screen Zones. An old list may still hold one, and nothing of it is touched:
+
+- Its folder stands under "Needs attention" on the Overview and under Settings → For developers with the reason "the
+  Toolbox can no longer start the script “…”; its folder stays as it is", and a ✕ that takes the line off the list.
+  It is no program: no page, no id that is taken, no entry in the tray menu.
+- **Add program…** does not take one and says so; what else the folder holds is added.
+- Its `data\` is no longer part of an export, and the one in an older export is left out at an import (15.8).
+
+How such a file is read: 15.3.
 
 An external exe such as Last Bastion only needs one `program.json` that its `build.ps1` writes into `dist\` (its
 DESIGN.md 12.7).
@@ -421,8 +420,6 @@ How: a page is *described* with building blocks (section, text, choice, switch, 
   `window` and without a `show` of its own, a program still does nothing. The program only knows that a Toolbox runs, not
   whether it is on that Toolbox's list: if it is not, the Toolbox comes to the front on its Overview and says so (1.0.1: with
   some other program).
-- **Scripts** keep `options` in the manifest; the Toolbox turns them into the same page data itself and writes
-  the file the script reads.
 
 **The frame around the page** (2026-12-22, `kit\src\ui\frame.rs`) is the same for every program, in the Toolbox (`Host::Toolbox`)
 and in a program's own window (`Host::Alone`). It is plain facts in (`Facts`), a description out (`describe`, a pure
@@ -440,9 +437,9 @@ nothing itself.
   |---|---|
   | an update is under way | its step instead of a button |
   | runs, has a window of its own (`window`, 15.3) | **Open** |
-  | runs, kit program or script | **Stop** |
+  | runs, kit program | **Stop** |
   | runs, plain exe | none: nobody can stop it but itself |
-  | the start file (exe or script) is not there | none, a notice instead |
+  | the start file is not there | none, a notice instead |
   | crashed, or crashed too often | **Restart** |
   | stopped | the manifest's `button`, else **Start** |
 
@@ -451,10 +448,13 @@ nothing itself.
   offered while the background process runs the very exe the window runs (15.1) – or the line that the copy is built here,
   and last, in red, "Remove from the list …"\*, the one entry that asks: the program leaves the list and no longer starts
   with Windows, its folder and settings stay, and if it runs it keeps running. (\* only in the Toolbox.)
-- **Notices**: the start file is missing · crashed, with "Open log" · crashed three times in ten minutes · switched off by
+- **Notices**, the most urgent first: it did not end when it was asked to, with the red button "End by force"\* – also while it
+  is shown as not running (section 8) · the start file is missing: "A virus scanner may have removed it." and "Download
+  again"\*, if the manifest names a repository and a key (section 9) · crashed, with "Open log" · crashed three times in ten minutes · switched off by
   Windows · another copy starts with Windows · the page did not come, with why Windows did not start the program if
   that was it (`Facts::page_error`), the way to the log if there is one, and "Try again". A program that starts to run is
   asked for its page again by itself.
+- **"Last crash: 2026-12-22 19:31"**\*, a grey line below the status, for 14 days after a crash (section 8).
 - **Switches** of a program with `background`: "Start with Windows" and, only in the Toolbox, "Restart after a crash"
   (section 8). They never stand inside a notice (contrast, section 7).
 
@@ -471,7 +471,8 @@ Toolbox changes meanwhile the program passes on to it (`look`, 15.1), so the row
 the Toolbox in daily use only: next to a preview alone (section 13) the row stays.
 
 In the Toolbox the line at the bottom says which folder or file an entry of the menu opens, and "Update" is grey while another
-program is being updated (`Facts::paths`, `Facts::update_waits`).
+program is being updated (`Facts::paths`, `Facts::update_waits`). "Download again" waits in the same way (`Facts::fetch_waits`);
+while it runs the step stands where the main button would be, and the notice keeps its height without the button.
 
 Set up and Uninstall per program (section 9) are entries of the program's own page, not of the frame.
 
@@ -509,8 +510,8 @@ One crate, modules by task, compiled into every exe. The public functions are li
 
 | Module | What it does |
 |---|---|
-| `app` | `app::run(program, worker)`: decides the role (background/window), single instance, pipe server, logging, panic → log file |
-| `file` | read and write the user's files so that none is lost: written aside and renamed, an unreadable one put aside |
+| `app` | `app::run(program, worker)`: decides the role (background/window), single instance, pipe server, the log, a panic in it, and the order of the end with its guard (below) |
+| `file` | read and write the user's files so that none is lost: written aside and renamed – tried again for up to 2 s while something else holds the file –, an unreadable one put aside |
 | `settings` | `Settings<T>`: load/save a `#[derive(Serialize, Deserialize, Default)]` struct with `#[serde(default)]`; unknown keys are kept; invalid values fall back per field |
 | `page` | describe a page as data: sections and building blocks bound to settings fields; turn `set`/`action` back into changes (4.4) |
 | `ui` | the look and what windows are built from (section 7), and the renderer that draws a described page with egui – used by the Toolbox and by a program's own settings window. Its files are listed below |
@@ -520,11 +521,12 @@ One crate, modules by task, compiled into every exe. The public functions are li
 | `ipc`, `proto` | pipe server/client; the messages (15.1) |
 | `tray` | describe status line, menu and live displays; hand them to the Toolbox for its menu, and show them in the program's own icons (section 6); icons drawn from text (temperature numbers, via GDI) |
 | `autostart` | Run key – direct API calls, name derived from `id`; also reads whether Windows has the entry disabled (Task Manager → Startup, section 8) |
-| `process` | start hidden, run a helper elevated through its scheduled task (no prompt), wait for exit, job objects for scripts, efficiency mode (EcoQoS) |
-| `update` | one function for every kind of program and the Toolbox itself: look for a release, download, check its signature, swap files; the same code installs a program from "Get programs" (section 9) |
+| `process` | start without a console, hold a process (wait for it, its exit code, end it), run a helper elevated through its scheduled task (no prompt), is Windows ending the session, efficiency mode (EcoQoS) |
+| `update` | one function for both kinds of programs and the Toolbox itself: look for a release, download, check its signature, swap files; the same code installs a program from "Get programs" (section 9) |
 | `http` | GET and POST over `https://`, through WinHTTP |
 | `setup` | idempotent steps a program declares: download + SHA-256 + unzip, winget package, copy into the protected folder, task (section 9) |
-| `manifest` | read `program.json` (the Toolbox); build helper that generates it from `Cargo.toml` and embeds it (`build`, for programs, 4.1) |
+| `manifest` | read `program.json` (the Toolbox) |
+| `build` | for a program's `build.rs`: generates `program.json` from `Cargo.toml` and embeds it (4.1), and has the linker write a map of a release build (below) |
 
 **`kit::ui` in files** (2026-12-22). Everything is reached as `kit::ui::…`; which file it lives in is nobody else's
 business (`ui.rs` only passes the names on):
@@ -608,6 +610,46 @@ construction. Confirmed in M0 (release build, glow):
 
 The window's memory is given back completely when it closes – the reason for the split. A single process that
 creates and destroys its window was therefore not pursued.
+
+### The log
+
+`data\log.txt`, the same for every kit program and the Toolbox (2026-12-22). At 1 MB it is set aside as `log.old.txt`.
+
+- **A line for the start and one for the end** of every background process whose workers ran:
+  `start v1.0.3, pid 1234 (by hand)` – or `autostart`, `Toolbox`, `Toolbox, after a crash`, `a program, for its settings`,
+  `new version or restart` – and `end: asked to quit`, `Quit in its own menu`, `Windows shuts down`, `update`, `nobody needs it
+  any more`; the agent has `Quit in the menu`, `restart` and `uninstall` as well. Whoever starts a program says who he is with the internal
+  argument `--by`. A process that only served its page, a settings window and a second start write neither line. A start without an
+  end was a crash, or the power went.
+- **The same message again** within 2 minutes is only counted. The count is written at 10, 100, 1000 … and before
+  the next other message: `(the same 41 more times, last at 19:31:07)`.
+- **A panic** writes a block: `PANIC in thread "worker" (v1.0.3, pid 1234): …`, then up to 32 lines
+  `  HardwareMonitor.exe+0x1a2b3c` – where the program was, innermost first. The threads have names for that (`worker`,
+  `housekeeping`, `icon`, `pipe`, `guard`; in the agent also `follow <id>`, `watch`, `update`). The process ends with code 101.
+
+**From a panic to a function: the map.** The exes hold no names (`strip`), so the linker writes a list of all functions beside each
+release build: `target\release\deps\<name>.map` (`/MAP`). `kit::build::manifest()` asks for it, so every program gets one with its next
+release build. To use it: add 0x140000000 to the number from the log and look in the column `Rva+Base` for the greatest address
+that is not above the sum, also under "Static symbols"; that line names the function. The map fits only the
+build it was written with, and the next one overwrites it: whoever wants to read crashes of a release keeps its map. It
+is neither installed nor part of a release.
+
+### How a program ends
+
+One order for every reason to end (`finish` in `kit\src\app.rs`, 2026-12-22); only the first call counts:
+
+1. the guard starts (below), and the end's line goes to the log;
+2. the workers are switched off and get up to 3 s to put their work away;
+3. the settings are saved if something is due;
+4. `bye` to every connection, each on a thread of its own, so that one that does not read holds up nobody;
+5. `Program::shutdown()`, then the tray icons go;
+6. it waits for the byes, at most 500 ms from when they were sent, and ends with code 0.
+
+**The guard** is a thread that ends the process if this takes too long: after 4.5 s, but not before 1.5 s have passed since the save
+came back, and after 8 s in any case. It writes `the program did not end in time` and ends with code 0, too. (Windows gives a
+program about 5 s at a shutdown.) So a program may live for up to 8 s after it was asked to end, also after its `bye`.
+
+A save that fails while the program runs is tried again after a minute.
 
 ---
 
@@ -801,14 +843,32 @@ through macroquad instead, which redraws every frame – right for a game, wrong
 
 **Agent (background)** – started by the first double-click, or with Windows if that is switched on (Run key):
 the one tray icon with every program's menu and status (section 6), pipe `windows-toolbox.toolbox`
-(`show [id]`, `quit`, starting and stopping scripts – 4.2). It sleeps until a click or a message from a program
-arrives. Kit programs push their status. What cannot report by itself – a script (its job), a plain exe (its
-process) – is looked at when it is needed: when the tray menu opens, and once a
-second while a window is open. With the window closed there is no timer at all.
+(`show [id]`, `quit`, 15.1). It sleeps until a click or a message from a program
+arrives. Kit programs push their status. A plain exe cannot report by itself; its process is looked at when it is needed:
+when the tray menu opens, and once a second while a window is open. With the window closed there is no timer at all.
 
-**What was started is followed** (2026-12-22). A program announces itself to the Toolbox in daily use only (`started`, 15.1), so
-a preview (section 13) would go on calling it stopped. After Start the agent therefore waits for the program's pipe itself, on a
-thread of its own: for at most 20 s, and only until the program is followed, has ended or has left the list.
+**A start is followed to its end** (2026-12-22). A program announces itself to the Toolbox in daily use only (`started`, 15.1), so
+a preview (section 13) would go on calling it stopped. After Start the agent therefore holds the process and waits for its pipe itself,
+on a thread of its own: at most 20 s, then 10 s for its `hello`. If it does not come up, the message says why: "X could not be started: it ended
+again at once (code 0xC0000005)" or "it does not answer". A second click on Start meanwhile does nothing. Of a plain exe only the
+error Windows itself reports is known.
+
+**Whose process is it?** A pipe belongs to an id, not to a folder, so what answers need not be the program on the list. The
+agent compares the file it runs from with the listed one:
+
+| It runs from | Then |
+|---|---|
+| the listed exe | an ordinary program |
+| an exe a build or an update put aside (`<name>.<time>.old.exe` in the same folder) | started again from the new one, "new version loaded" (section 5) |
+| another folder: a second copy | it is followed like the listed one and left alone, with a line in the log. "Start" ends it only if it merely serves its page; "Restart" changes to the listed copy |
+
+**A stop is followed as well.** Stop, Restart and Quit wait 10 s. Then "X could not be stopped." is said and the program counts as **stuck**
+(`Library::stuck`) until its connection ends or it leaves the list. A program that hangs only while serving its page is stuck too,
+although it is shown as not running. The Overview names it under "Needs attention", and its page has the red button **End
+by force**. That ends the process itself, and what the program has not saved is lost. It is only done to a process that is certain: the one the agent
+holds, the one at the other end of the pipe and the one named in its `hello` must be the same, and it must run
+from the listed exe or from one put aside. A process is never looked up by the name of its exe. If it is still there after 5 s, the
+message names Task Manager.
 
 **The files** of the programs – is the start file there, a log, a settings file, a README, which exe, is it built here, does
 Windows start another copy – are looked at in the same rhythm, once a second and only while a window is open. A drive that is
@@ -817,27 +877,56 @@ ends with the look, and not asked again before it has answered. The window asks 
 agent has seen (`library::Files`). The start file counts as missing only if its folder can be reached.
 
 **Crashes.** The agent is connected to every running kit program anyway. If such a pipe closes without a `bye`
-(4.3), the program did not end on purpose: its entry shows "crashed" with a link to its `log.txt` (the kit writes
-a panic there), in the menu and on its page. "Restart after a crash" is a switch per background program, off by
+(4.3), the program did not end on purpose, and its entry shows "crashed" at once, in the menu and on its page, with a link to its
+`log.txt` (the kit writes a panic there, section 5). What follows is decided 2 s later (2026-12-22), when the exit code is known:
+
+- Windows is ending the session, or the end was asked for (Stop, Quit, End by force): no crash.
+- Else a line in the Toolbox's log, `<id> ended without saying bye (panic)` – or `(crash 0xC0000005)`, `(exit code 1)`,
+  `(exit code not known)`. If the workers ran, the time is kept for "Last crash" and the crash stands under Recently. A process that only served its
+  page has nothing to restart and is not counted.
+
+"Restart after a crash" is a switch per background program, off by
 default; switched on, the agent starts the program again – at most three times in ten minutes, then it gives up
-and says so (a message, the log, and "gave up" on its page until the program runs again). Only a program whose
-workers ran is started again: a process that only served its page has nothing to restart. The switch is stored in
+and says so (a message, the log, and "gave up" on its page until the program runs again). It does not start one that is back
+already or is just being updated. The switch is stored in
 the Toolbox's settings (`restart_after_crash`, a list of ids), next to "Start with Windows" on the program's page.
+
+**Messages are not lost** (2026-12-22). The line at the bottom shows a message for seconds and only while the window is open. So
+the agent keeps what somebody may have missed in `data\recent.json`, and the Overview shows it as **Recently**: the answer to a
+click when no window was there to take it, and always what happened by itself – a crash, a restart after one, giving up, a start or stop
+that failed, End by force, an update of the Toolbox. At most 10, each for 14 days and cut at 300 characters, the newest first; the same
+text again moves up instead of standing there twice. Old ones go when the agent starts and when one is added, never by a timer.
+"Clear" empties the list. The last crash of each program lies in the same file and stays until its 14 days are over or the program leaves the list. The
+file is no setting: it is not exported.
+
+**A second copy of the Toolbox** (2026-12-22). Only one Toolbox can run. A double-click on `Toolbox.exe` in another folder than
+the running one's used to open the running one's window without a word. Now a message box says first which folder and version runs
+and which was clicked, and how to change over. A second start from the same folder, the start with
+Windows and the preview (section 13) say nothing.
 
 **Window** – opened by icon click, double-click on `Toolbox.exe`, or `show`. It has four kinds of places (rebuilt 2026-12-22, variant
 A of the drafts), reached through the side bar (section 7). It opens on the Overview, or on the program `show` names; an id
 that is not on the list leads to the Overview with a message. `show` without an id only brings it to the front.
 
 - **Overview**: how many programs run, then **Needs attention** – only if something does, in this order: a second copy of a
-  listed program was added (keep or replace), a folder on the list that shows no program, crashed, crashed too often, the
+  listed program was added (keep or replace), a folder on the list that shows no program (or holds a script, 4.2), could not
+  be stopped, crashed, crashed too often, the
   start file is missing, not well, a warning that has lasted 5 s without a break (a short peak of the temperature would
   make the page jump). A program is there once, with the most urgent. That Windows does not start it is no reason. Then a card
-  per program: icon, name, status, the main button of its page (4.4), "Page ›". With no program on the list the welcome
-  stands there instead of the cards, below what needs attention.
+  per program: icon, name, status, the main button of its page (4.4), "Page ›". Below them **Recently** with "Clear", if there is
+  anything; a message that stands under "Needs attention" word for word is not repeated. With no program on the list a
+  text on how to get one stands there instead of the cards.
+- **The welcome** (2026-12-22) is part of the Overview when the Toolbox runs for the first time – when it had no settings file (key
+  `_welcome` in it). It says what the Toolbox is, with "Get programs …" as the main button, and has small cards: *Next to the clock* (where
+  the icon is, with the button for the Windows settings), *Closing ends nothing*, and only where it applies *A folder that
+  stays*: the Toolbox lies in Downloads, in Documents, on the desktop or in a OneDrive folder (section 9). It
+  stays, also below the cards of the first programs, until **Got it** is clicked, and never comes back. Whoever has
+  settings already never sees it.
 - **A program**: its page inside the frame (4.4). Only the visible page is connected to its program, and only while the window
   is open.
 - **Get programs** (section 9): the signed list, loaded when the page is opened by a click and never by itself, in the same
-  groups as the side bar; "Get", the step under way, or "on the list". One at a time: while something is got or updated the other
+  groups as the side bar; under its description what a program needs, before it is got ("needs Steam", "asks once for admin rights …", 15.5);
+  "Get", the step under way, or "on the list". One at a time: while something is got or updated the other
   buttons are grey and say why. **Update all** stands on top if something can be updated.
 - **Settings**, in sections: look and language (sent to every running kit program with `hello`) · start and updates (start
   with Windows, Start menu, the Toolbox's own update, making the tray icon visible, section 6) · back up (**export / import all
@@ -850,8 +939,8 @@ category are Tools. The English text of a category decides, so the grouping is t
 
 **The bridge table** (`toolbox\src\known.rs`, 2026-12-22) fills in what the manifests of our 1.0.x programs do not say yet: the
 Hardware Monitor and Cube Game have a window of their own (→ Open), Discord Plus and Multiclaude stand under Extras while
-their manifest says General, and an offer of "Get programs", which has no manifest, gets its group. What a manifest says comes
-first. **It goes after T10**, the step of the rebuild in which the programs get `window` and their category themselves.
+their manifest says General, and an offer of "Get programs", which has no manifest, gets its group and what it needs – as long as the signed list does not say so
+itself (`needs`, 15.5). What a manifest or the list says comes first. **It goes after T10**, the step of the rebuild in which the programs get `window` and their category themselves.
 
 **An older agent.** `build.ps1` and an update put the running exe aside: the old agent runs on, and the next window it opens
 is of the new build. The window sees that with the first library (`Library::pid`: 0 or missing = from before this field,
@@ -906,7 +995,9 @@ that list.
 **The two classic mistakes are caught.** If `Toolbox.exe` (or any kit program) is started from inside the zip
 preview – Windows then runs it from a temporary folder – or from a folder it cannot write to, it would lose its
 settings. The kit notices both at start and says what to do ("unpack the zip first", "move the folder out of
-Program Files") instead of running half-working.
+Program Files", for example to `C:\Tools`) instead of running half-working. A third place works but is a bad one:
+Downloads, Documents, the desktop, a OneDrive folder – they get cleaned up or copied to the cloud. The welcome says so once
+(section 8), with the way out: quit, move the whole folder, start again.
 
 **A hint where the download is.** The `.exe` files are not signed (signing costs money). Windows SmartScreen can
 therefore warn once at the first start of a downloaded program ("Windows protected your PC" → *More info → Run
@@ -948,8 +1039,8 @@ a newer bridge): "Set up" replaces it. What is pending runs in two parts:
 
 "Set up" in the Toolbox just asks the program to do this and shows the result on its page; a program started alone
 with missing requirements shows the same button itself – for now as an entry of its tray menu (the Hardware
-Monitor: "Set up …" while it is not set up, 2026-11-27); the result comes as a message box when no page is open. Programs that need nothing (Cube Game, Discord Plus,
-scripts) have no such button. Built in M4, step 1 (2026-11-24), and tested by hand: one prompt, every step green
+Monitor: "Set up …" while it is not set up, 2026-11-27); the result comes as a message box when no page is open. Programs that need nothing (Cube Game, Discord Plus)
+have no such button. Built in M4, step 1 (2026-11-24), and tested by hand: one prompt, every step green
 afterwards, the bridge started by the task with admin rights, Uninstall with one prompt.
 
 ### Building (developer PC)
@@ -971,6 +1062,14 @@ Two settings are the same in every repo and come with `template\`:
 - **A release profile** in `Cargo.toml`: `lto = true`, `strip = true`, `codegen-units = 1`. Result in M0: the
   Toolbox with egui 7.6 MB, a program without window (background role only) ~0.6 MB.
 
+**No user name in the exe** (2026-12-22, so far only in this repo's `build.ps1`; the programs' own follow with T10). Rust writes the
+paths of the sources into an exe, and those of the crates lie below `C:\Users\<name>`. The build passes
+`--remap-path-prefix`, which turns that into `~` – through `--config`, because the variable `RUSTFLAGS` would switch off
+`crt-static`. Afterwards it searches the exe for the user folder. A hit is a warning; for a release (`build.ps1 -ForRelease`, which `release.ps1`
+uses) it is the end, before anything is installed, packed or signed. One thing the remap does not reach: the kit compiles in where
+`dist\` lies. **So a release is made from a clone outside the user folder.** If the path of the user folder holds a `'`, there is no remap, and the build
+says so.
+
 **A release** is made by the second file, `release.ps1`: it runs `build.ps1`, zips `dist\` without `data\`,
 **signs the zip**, and publishes zip and signature as GitHub release `v<version>` (`gh release create`), the
 version taken from `Cargo.toml`. It refuses if that version was already released or the repo has uncommitted
@@ -989,12 +1088,17 @@ A user PC has no source, so:
   "run `build.ps1`".
 
 An update is the same for every kind of program – load the zip, replace everything except `data\`, start again –
-so it is **one function, `kit::update`, for all three kinds** and for the Toolbox itself: a script or an external
-`.exe` only needs `repository` in its manifest. The Toolbox calls it for the programs on its list ("Update" on a
+so it is **one function, `kit::update`, for both kinds** and for the Toolbox itself: an external
+`.exe` only needs `repository` and `update_key` in its manifest. The Toolbox calls it for the programs on its list ("Update" on a
 program's page, "Update all" under "Get programs"); a kit program calls the same function itself when it runs without
 a Toolbox (**Check for updates** in its own tray menu, 2026-11-27, and in the ⋯ menu of its own window, 2026-12-22: it asks before installing, then starts the new
 exe with `--after <pid>` – the new one waits until the old one has ended and given up the pipe – and ends; a
 developer copy is told to run `build.ps1`). Every program is updated on its own, each with its own version.
+
+**Download again** (2026-12-22) is for a program whose exe is gone, most likely because a virus scanner took it. The button stands
+beside "… is missing" on its page (4.4). It is the same way as an update, with the same check of the signature, only that the version already
+installed is allowed (`update::reinstall`); an older one is refused. `data\` stays as it is. Not for the Toolbox itself, and only
+for a program whose manifest names a repository and a key.
 
 If an update brings a new bridge or a new LibreHardwareMonitor version, the copy in the protected folder is older
 than the one the program expects: its page shows "Set up" again, and that asks for admin rights once.
@@ -1316,7 +1420,7 @@ parts that matter are data:
 - **A window's place** is arithmetic over a list of screens, tested for 100 %, 150 % and two screens with different
   scales. Whether Windows does the same on two real screens stays a hand test.
 - **A sandbox for everything that starts a process**: the internal environment variable `TOOLBOX_SANDBOX` gives
-  every name Windows knows (pipes, jobs) a suffix, shows no tray icon and no message box, and puts a window off
+  every name Windows knows (pipes, scheduled tasks) a suffix, shows no tray icon and no message box, and puts a window off
   the screen; `TOOLBOX_DATA_DIR_<ID>` gives one program another data folder. So a test never meets the Toolbox or
   the programs that are really in use. A test that waits for an answer has a time limit – a wrong expectation
   must fail, not hang.
@@ -1329,6 +1433,13 @@ parts that matter are data:
   environment variable `TOOLBOX_OFFSCREEN`, the window lies at −20000/−20000, without taskbar entry and never
   activated; `PrintWindow` captures it. Scaling is not trustworthy there (no monitor) – a drawing check at real
   scale stays a hand test.
+- **A program's life and its log** (2026-12-22, `demo\tests\chain.rs`): the lines of start and end, the order of the end, a
+  `shutdown` that hangs, a client that does not read, a panic with its code 101. Kit Demo does such things only in the sandbox, when a variable
+  of the test asks for it.
+- **The agent and programs that misbehave** (2026-12-22, `toolbox\tests\agent.rs`): one that ends at once, one that never
+  answers, one that does not end, one that crashes; a second copy; messages that no window took; a list with a script on it. A
+  process is ended by force only if the test itself has started it. **No test sends a message of Windows' shutdown**: it would reach
+  the programs in use. What a kit program and the agent do then is a hand test.
 - **Setup steps**: each step's "already done?" check runs without changing anything.
 - **The drawing itself**: egui draws into memory instead of a window. That catches a crash in drawing code and checks what
   the window chooses by itself (place, tab). (Mouse messages posted to an off-screen window do not arrive as clicks –
@@ -1350,6 +1461,11 @@ parts that matter are data:
   reacts to a click has a name, no two different buttons have the same one, nothing stands beside the page and
   nothing over something else. The same again with nothing but Tab and Enter: everything is reached, and the focus is never
   out of sight.
+- **The whole way** (2026-12-22, `tests\whole_way.rs`): one story from the first start to an empty Overview – the welcome and "Got it", "Get programs"
+  with what a program needs, one that is stuck although it is shown as not running, a missing exe and "Download again", a script's
+  folder and its ✕, Recently and "Clear". Every button is pressed with the mouse and again with Tab and Enter, in three sizes, in
+  English and in German; the test answers as the agent does. That the Overview and a program's page agree about a stuck
+  program is a table of its own (`tests\home.rs`).
 - **Texts nobody uses**: every id in the Toolbox's `i18n.json` stands somewhere in its code (`every_text_is_used`).
 - **Never the programs in use**: a window in a test looks for programs by their ids. So the Toolbox's test exe enters a
   sandbox of its own before `main` (`SANDBOX` in `tests\mod.rs`), however it is started. Before, on 2026-12-22, tests with the
@@ -1358,6 +1474,9 @@ parts that matter are data:
   to the one in daily use – its pipe (`toolbox_next`), autostart entry, shortcut and settings are its own. It follows
   the same programs and never starts one a second time. Clean up and Uninstall all are refused there. Both tell a
   program language and look; the last one to say so wins.
+
+- **By hand** stay: Windows' shutdown, "Get" and "Download again" with GitHub, the message box of a second copy, and reading a
+  crash with the map (section 5).
 
 All of it runs with `cargo test`, without admin rights and without a window.
 
@@ -1580,43 +1699,37 @@ A program that already asks by itself in `action` (a message box) sends no `conf
 
 | Field | Type | Kinds | Notes |
 |---|---|---|---|
-| `id` | string `[a-z0-9_]+` | all | pipe, task, autostart, job names derive from it (4.1) |
+| `id` | string `[a-z0-9_]+` | all | pipe, task and autostart names derive from it (4.1) |
 | `name`, `description`, `category` | text | all | text = a string or `{"de": "…", "en": "…"}`; a missing language falls back to `en`, then to the first one |
 | `version` | string | all | |
-| `exe` | path relative to the manifest | external exe, kit program | what Start/Play runs |
-| `run` | path of a `.ps1` relative to the manifest | script | started hidden by the agent: `powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File <run>`, in its job (4.2), in the manifest's folder. Other script types are refused with a message. |
-| `launch` | URL or path | script | opened after `run` was started (the Rayman script: `uplay://…`) |
-| `options` | `{"<name>": {"values": [...], "default": …, "label": text, "value_labels": {"<value>": text}}}` | script | shown as `choice` blocks; written to the script's `data\settings.json` as `{"<name>": value}`, which the script reads |
-| `hint` | text | script | explanation above the options |
-| `button` | text | all | label of the start button (default "Start"; Rayman and Last Bastion: "Play") |
-| `protocol` | number | kit program | newest protocol it speaks |
+| `exe` | path relative to the manifest | all | what Start/Play runs. A file without it is refused (one with `run`: below) |
+| `button` | text | all | label of the start button (default "Start"; Last Bastion: "Play") |
+| `protocol` | number | kit program | newest protocol it speaks. With it the manifest is that of a kit program, without it that of an external exe |
 | `background` | bool | kit program | has a background role (tray, "quit all") |
 | `window` | bool, missing = false | kit program | `show` opens or brings forward a window of the program's own while it runs (the Hardware Monitor's details, a game) – not the kit's settings window, and not the kit's feature `window`. The Toolbox then offers Open instead of Stop (4.4). Left out when false (added 2026-12-22; until our programs set it, the bridge table of section 8 does) |
 | `repository` | `"owner/name"` | all, optional | updates (section 9) |
 | `update_key` | base64, 32 bytes | all with `repository` | Ed25519 public key (15.6) |
 
-Kit programs never write it by hand (15.4). Example, the script in `template\script\`:
+Kit programs never write it by hand (15.4). Example, an external exe:
 
 ```json
 {
-  "id": "rayman_legends",
-  "name": "Rayman Legends",
-  "version": "1.1",
+  "id": "last_bastion",
+  "name": "Last Bastion",
+  "version": "1.0",
   "category": { "de": "Spiele", "en": "Games" },
-  "description": { "de": "Startet Rayman Legends rahmenlos …", "en": "Starts Rayman Legends borderless …" },
-  "run": "rayman_borderless.ps1",
-  "launch": "uplay://launch/410/0",
-  "button": { "de": "Spielen", "en": "Play" },
-  "options": {
-    "Pos": {
-      "values": ["Left", "Center", "Right"],
-      "default": "Center",
-      "label": { "de": "Position", "en": "Position" },
-      "value_labels": { "Left": { "de": "Links", "en": "Left" }, "Center": { "de": "Mitte", "en": "Center" } }
-    }
-  }
+  "description": { "de": "Echtzeit-Strategiespiel …", "en": "Real-time strategy game …" },
+  "exe": "LastBastion.exe",
+  "button": { "de": "Spielen", "en": "Play" }
 }
 ```
+
+**An old file with `run`** (2026-12-22). Until then `run`, `launch`, `options` and `hint` described a script (4.2). Such a file can still be
+read, and `run` alone decides: if it is there and not null, the manifest is a script's, also if it names an `exe`
+(`Manifest::is_script`). It is then never started and never put on the list; a list that holds it already shows its folder with the reason (4.2). `run`,
+`launch`, `options` and `hint` are fields like any other the kit does not know: kept, and written back unchanged. A
+file with neither `run` nor `exe` is refused, as before. These four names are not used for anything else, because a Toolbox 1.0.x still
+starts what they say.
 
 ### 15.4 `[package.metadata.toolbox]` (kit programs)
 
@@ -1668,11 +1781,16 @@ Entries whose id is no `[a-z0-9_]+` and the Toolbox itself are left out, too.
       "name": { "de": "Discord Plus", "en": "Discord Plus" },
       "description": { "de": "…", "en": "…" },
       "repository": "Windows-Toolbox/Discord-Plus",
-      "update_key": "<base64>"
+      "update_key": "<base64>",
+      "needs": [{ "de": "braucht Discord auf diesem PC", "en": "needs Discord on this PC" }]
     }
   ]
 }
 ```
+
+`needs` (optional, 2026-12-22) says what a program needs, before it is got: a list of texts, each shown as a line under the
+description. If it is there it counts, and an empty list means "nothing"; empty texts are left out. If it is missing, the bridge table
+fills in (section 8). The list in this repo does not have the field yet. 1.0.x ignores it.
 
 ### 15.6 Signed releases
 
@@ -1697,23 +1815,23 @@ Every module below exists in `kit\src\` in this form.
 | Module | Public functions |
 |---|---|
 | `lib` | `PROTOCOL` · `UPDATE_KEY` (15.6) · `Meta { id, version, dist, manifest }` · `meta!()` – the program's facts from its `Cargo.toml`, through its build script |
-| `app` | `trait Program { type Settings; const META; fn page(&self, &mut page::Builder, &Settings); fn status(&self, running: bool) -> Status; fn tray(&self) -> Tray; fn applied(&mut self, &Settings); fn action(&mut self, &str, &mut Settings) -> Option<String> – may change settings, which are then applied and saved like after a `set`; fn arranged(&mut self, order: &[usize], &mut Settings) – the live displays were dragged, `order` left to right, may change settings the same way; fn show(&mut self) – a second start, a click on a live display; without one of its own the settings: `open_in_toolbox`, else the own window (4.4); called with the runtime locked, so it must neither use the `Runtime` nor wait for the user; fn shutdown(&mut self) }` · `run(program, worker)` – role, single instance, pipe, settings, delayed saving, the program's **own tray icons** while its workers run, with and without a Toolbox (section 6: the line, its live displays, its menu, Settings – the page in the running Toolbox, else in the own window (4.4) –, Start with Windows, Check for updates, Quit), `autostart::repair` and `update::clean_up` at start, `AFTER` (`--after <pid>`: wait for the old version first) · `Runtime::{changed, running, wait_running, with, update, look}` · `Runtime::page_shown()` – is the page shown somewhere; if not, say a result with `tell` · `Runtime::stop()` – the worker ends its work itself (a game whose window was closed): workers off, and the program ends once nobody looks at its page · `Runtime::sleep(time)` – a worker's pause that a `set`, an action, Start or Stop end at once · `Runtime::nudge()` ends it from another thread · `Runtime::news() -> News`, `News::wait(time)` – the same news for a thread that is not the worker · `open_in_toolbox(id) -> bool` – whether a Toolbox was told, not whether it knows the program · `init(&meta)` – first thing in every exe: application id, data folder, panic → log, and the two classic mistakes (`wrong_place(folder, data)`: zip preview, no write access – a message and exit) · `data_dir()` · `program_dir()` · `log(msg)` · `message_box(title, text, error)` · `tell(title, text, error)` – the same on a thread of its own · `confirm(title, text) -> bool` (Yes/No) · `Look { language, theme, zoom }` · `WORKERS_OFF`, `PAGE_WINDOW` · `data_dir_variable(id)` for tests |
-| `file` | `read(path)` – tries a locked file again for up to 2 s · `write(path, bytes)` – written aside, on the disk, then renamed · `put_aside(path, why)` – an unreadable file becomes `<name>.broken-<time>.json` |
+| `app` | `trait Program { type Settings; const META; fn page(&self, &mut page::Builder, &Settings); fn status(&self, running: bool) -> Status; fn tray(&self) -> Tray; fn applied(&mut self, &Settings); fn action(&mut self, &str, &mut Settings) -> Option<String> – may change settings, which are then applied and saved like after a `set`; fn arranged(&mut self, order: &[usize], &mut Settings) – the live displays were dragged, `order` left to right, may change settings the same way; fn show(&mut self) – a second start, a click on a live display; without one of its own the settings: `open_in_toolbox`, else the own window (4.4); called with the runtime locked, so it must neither use the `Runtime` nor wait for the user; fn shutdown(&mut self) }` · `run(program, worker)` – role, single instance, pipe, settings, delayed saving, the program's **own tray icons** while its workers run, with and without a Toolbox (section 6: the line, its live displays, its menu, Settings – the page in the running Toolbox, else in the own window (4.4) –, Start with Windows, Check for updates, Quit), `autostart::repair` and `update::clean_up` at start, `AFTER` (`--after <pid>`: wait for the old version first) · `Runtime::{changed, running, wait_running, with, update, look}` · `Runtime::page_shown()` – is the page shown somewhere; if not, say a result with `tell` · `Runtime::stop()` – the worker ends its work itself (a game whose window was closed): workers off, and the program ends once nobody looks at its page · `Runtime::sleep(time)` – a worker's pause that a `set`, an action, Start or Stop end at once · `Runtime::nudge()` ends it from another thread · `Runtime::news() -> News`, `News::wait(time)` – the same news for a thread that is not the worker · `open_in_toolbox(id) -> bool` – whether a Toolbox was told, not whether it knows the program · `init(&meta)` – first thing in every exe: application id, data folder, a panic → a block in the log (section 5), and the two classic mistakes (`wrong_place(folder, data)`: zip preview, no write access – a message and exit) · `data_dir()` · `program_dir()` · `log(msg)` · `message_box(title, text, error)` · `tell(title, text, error)` – the same on a thread of its own · `confirm(title, text) -> bool` (Yes/No) · `Look { language, theme, zoom }` · `thread(name, f)` – a thread with a name, which the log gives with a panic · `BY` (`--by toolbox`, `crash`, `program`: who starts it), `how_started(args)` – for the line of the start · `WORKERS_OFF`, `PAGE_WINDOW` · `data_dir_variable(id)` for tests |
+| `file` | `read(path)` – tries a locked file again for up to 2 s · `write(path, bytes)` – written aside, on the disk, then renamed; that is tried again for up to 2 s while something holds the file · `put_aside(path, why)` – an unreadable file becomes `<name>.broken-<time>.json` · `local_time()` – `2026-12-22 19:31` |
 | `settings` | `Settings::<T>::load(path)` – missing fields default, invalid ones fall back one by one, unknown ones kept; a file that cannot be read gives the defaults and is put aside by the next `.save()`, never overwritten · `.value` · `.existed` · `.save()` (`file::write`) · `extra(key)` / `set_extra(key, value)` – a value next to the struct's fields |
 | `page` | `Page { blocks }` · `Block` (15.2) · `ActionButton`, `ButtonLook` – the buttons of the block `buttons`, `Button` – that of an entry's row · `Builder::{section, section_closed, tab, text, status, switch, slider, choice, choice_marked, choice_pictures, entry, secret, buttons, tiles, screen, list, finish}` · `ListBuilder::{group, sort, empty, add, item, item_renamed}` · `ButtonRow::{button, primary, danger, link, ask}` – `danger` and `ask` with a question · `apply_set(&settings, key, value) -> Result<T, String>` · `lookup(&value, key)` – a key may be a path (`games.0.zone`, 15.2) · `check_keys::<Settings>(page)` for the test, `check_keys_with(&settings, page)` for a page whose keys point into a list |
 | `proto` | `Command`, `State`, `Status`, `Health`, `Tray`, `MenuEntry`, `Live`, `ToolboxHello`, `Want`, `AgentCommand`, `PROTOCOL`, `KIT_UPDATE` (`kit.update`, 15.1) – the messages of 15.1 as serde types |
-| `ipc` | `pipe_name(id)` · `Server::bind(id)` (`AlreadyExists` = runs already) · `Server::accept()` · `connect(id)` · `connect_wait(id, timeout)` · `exists(id)` · `Conn::{send, send_line, read, read_line, close}` · `TOOLBOX` · `sandbox()` |
-| `ui` | **Look**: `theme(ctx, theme, zoom)` · `theme_with(ctx, theme, zoom, Density)` · `THEMES` · `ACCENT`, `GOOD`, `WARN`, `BAD`, for a light ground `ACCENT_ON_LIGHT`, `GOOD_ON_LIGHT`, `WARN_ON_LIGHT`, `BAD_ON_LIGHT` · `accent(ui)`, `good`, `warn`, `bad`, `muted`, `health_color(ui, Health)` · the grounds `card_fill(ui)`, `side_fill`, `chosen_fill`, `notice_bad_fill`, `notice_info_fill`, `notice_warn_fill`, `primary_fill`, `primary_hover_fill`, `danger_fill`, `danger_hover_fill`, `danger_border`, `switch_off_fill`, `switch_on_fill` · **Widgets** (section 7): `toggle(ui, &mut on, label)` · `button(ui, label, Rank)` · `status_line(ui, Shape, Tone, text)` · `notice(ui, Tone, text, add)` · `more_menu(ui, add)` · `ask(ctx, &Question) -> Option<bool>` – call it in every frame until it answers · `tab_bar(ui, labels, chosen)` · `segmented(ui, salt, choices, chosen)` · `section(ui, title, salt, add)` / `section_folded(…, open, add)` · `bar_button(ui, text, chosen)` (unused, section 7) · `heading(ui, text)`, `hint(ui, text)`, `caption(ui, text)` / `caption_galley` · `program_icon_tile(ui, id, name, exe, stamp, side)` – reads the icon on a thread of its own; `load_icons_directly(ctx)` for tests · **Keyboard**: `focus_frame(ctx)` · `page_scroll(ui, add)` · **Frame** (4.4; under its own name `ui::frame::…`): `describe(&Facts, Host) -> Frame` – what is to be shown, as data · `show(ui, &Facts, Host) -> Vec<Event>` – draws it and says what the user wants; `Remove` comes after yes · `Facts` (`Default`: a stopped kit program), `Paths`, `Host`, `Kind`, `Run`, `Autostart`, `PageState`, `Event`; `Frame { status, main, menu, notices, switches }` with `Status::line()` · **Page**: `PageView::show(ui, &Page) -> Vec<Command>` – inside `push_id(<the program's id>)` · `PageView::leave() -> Vec<Command>` – before another page is shown or the window closes: what was typed and not sent yet · **Messages**: `Toast::{show, ui}` · `link_target(&response, target)` / `hovered_target(ctx)` – the bottom bar · **Window**: `viewport(title)` – how every window starts out · `viewport_remembered(title, size, file) -> (ViewportBuilder, WindowPlace)` – where it was closed, else in the corner · `WindowPlace::settle(ctx)` once it exists, `::note(ctx)` in every `App::logic`, `::write()` in `App::on_exit` · `viewport_in_corner(title, size)` / `bottom_right(size)` – at the bottom right of the screen the mouse is on · `system_scale()` · `work_area(x, y)` · `use_program_icon()` · `no_window(title, error)` – the message when OpenGL is missing |
+| `ipc` | `pipe_name(id)` · `Server::bind(id)` (`AlreadyExists` = runs already) · `Server::accept()` · `connect(id)` · `connect_wait(id, timeout)` · `exists(id)` · `Conn::{send, send_line, read, read_line, server_pid, close}` – `server_pid`: which process serves the pipe, as Windows knows it · `TOOLBOX` · `sandbox()` |
+| `ui` | **Look**: `theme(ctx, theme, zoom)` · `theme_with(ctx, theme, zoom, Density)` · `THEMES` · `ACCENT`, `GOOD`, `WARN`, `BAD`, for a light ground `ACCENT_ON_LIGHT`, `GOOD_ON_LIGHT`, `WARN_ON_LIGHT`, `BAD_ON_LIGHT` · `accent(ui)`, `good`, `warn`, `bad`, `muted`, `health_color(ui, Health)` · the grounds `card_fill(ui)`, `side_fill`, `chosen_fill`, `notice_bad_fill`, `notice_info_fill`, `notice_warn_fill`, `primary_fill`, `primary_hover_fill`, `danger_fill`, `danger_hover_fill`, `danger_border`, `switch_off_fill`, `switch_on_fill` · **Widgets** (section 7): `toggle(ui, &mut on, label)` · `button(ui, label, Rank)` · `status_line(ui, Shape, Tone, text)` · `notice(ui, Tone, text, add)` · `more_menu(ui, add)` · `ask(ctx, &Question) -> Option<bool>` – call it in every frame until it answers · `tab_bar(ui, labels, chosen)` · `segmented(ui, salt, choices, chosen)` · `section(ui, title, salt, add)` / `section_folded(…, open, add)` · `bar_button(ui, text, chosen)` (unused, section 7) · `heading(ui, text)`, `hint(ui, text)`, `caption(ui, text)` / `caption_galley` · `program_icon_tile(ui, id, name, exe, stamp, side)` – reads the icon on a thread of its own; `load_icons_directly(ctx)` for tests · **Keyboard**: `focus_frame(ctx)` · `page_scroll(ui, add)` · **Frame** (4.4; under its own name `ui::frame::…`): `describe(&Facts, Host) -> Frame` – what is to be shown, as data · `show(ui, &Facts, Host) -> Vec<Event>` – draws it and says what the user wants; `Remove` comes after yes · `Facts` (`Default`: a stopped kit program), `Paths`, `Host`, `Kind`, `Run`, `Autostart`, `PageState`, `Event`; `Frame { status, note, main, menu, notices, switches }` with `Status::line()` · **Page**: `PageView::show(ui, &Page) -> Vec<Command>` – inside `push_id(<the program's id>)` · `PageView::leave() -> Vec<Command>` – before another page is shown or the window closes: what was typed and not sent yet · **Messages**: `Toast::{show, ui}` · `link_target(&response, target)` / `hovered_target(ctx)` – the bottom bar · **Window**: `viewport(title)` – how every window starts out · `viewport_remembered(title, size, file) -> (ViewportBuilder, WindowPlace)` – where it was closed, else in the corner · `WindowPlace::settle(ctx)` once it exists, `::note(ctx)` in every `App::logic`, `::write()` in `App::on_exit` · `viewport_in_corner(title, size)` / `bottom_right(size)` – at the bottom right of the screen the mouse is on · `system_scale()` · `work_area(x, y)` · `use_program_icon()` · `no_window(title, error)` – the message when OpenGL is missing |
 | `icon` | `exe_icon(path, px) -> Option<Vec<u8>>` – the icon in an exe as `px`×`px` RGBA, `None` if it has none; the exe is only mapped as data, a damaged file does no harm. Reads the file, so not for the thread that draws |
 | `tray` | `create(handler) -> Waker` · `run_loop()` · `Tray::{set_icon(uid, Icon, tip), remove_icon, quit}` – setting what an icon shows already costs nothing · `Tray::left(uid)` – where an icon stands in the taskbar (`None` in the overflow) · `Icon::{Program, Text(text, color, stripe), Logo(text, color)}` · `program_icon(size)` · `text_icon(text, color, stripe)` · `logo_icon(text, color)` – the program's icon small with one character beside it · `health_color(Health)` – the colour of a live display (not that of `ui`) · `Event::{LeftClick(uid), Menu, Chosen, Wake, EndSession}` (Windows ends the session – save now), `Item` · `forget(uid)` – removes an icon at once from any thread, for a process about to end (otherwise it stays until the mouse passes over it) |
-| `process` | `Job::{create, open, spawn, active_processes, terminate}` · `job_name(id)` · `spawn(exe, args)` – without a console window · `open(target)` – a file, a folder, an address · `copy_text(text)` – the clipboard, for a page's "Copy" button · `wait_exit(pid, timeout)` · `running(exe) -> pids` · `runs_from(pid, exe) -> Option<bool>` – does it run from this file, or from one that was renamed aside (section 5); a junction on the way does not count · `quote(arg)` · `run_task(name)` – a scheduled task, through `schtasks /run` (M4) · `efficiency_mode(on)` – Windows 11's efficiency mode and idle priority for this process (M4) |
+| `process` | `Process::{open(pid), pid, wait(timeout), exit_code, exe, end}` – a process that is held, so its id cannot pass to another one · `start(exe, args) -> Process` / `spawn(exe, args) -> pid` – without a console window · `windows_ends()` – Windows is shutting down or logging off · `open(target)` – a file, a folder, an address · `copy_text(text)` – the clipboard, for a page's "Copy" button · `wait_exit(pid, timeout)` · `running(exe) -> pids` · `runs_from(pid, exe) -> Option<bool>` – does it run from this file, or from one that was renamed aside (section 5); a junction on the way does not count · `quote(arg)` · `run_task(name)` – a scheduled task, through `schtasks /run` (M4) · `efficiency_mode(on)` – Windows 11's efficiency mode and idle priority for this process (M4) |
 | `i18n` | `t!("id")`, `t!("id", name = value)` · `texts!()` – loads the program's `assets\i18n.json` · `LANGUAGES` · `set_language(lang)` · `language()` · `system_language()` · `check_ids(crate_dir)` for the test |
-| `manifest` | `Manifest::parse(json)` · `Manifest::read(folder)` (`dist\program.json`, else `program.json`) · `Manifest::find(folder)` – the folder or one level below it · `Manifest::kind() -> Script/Kit/Exe` (a manifest without `run` and `exe` is refused) · `Text::{get(lang), key()}` · `ScriptOption` |
-| `build` | `build::manifest()` for `build.rs` (15.4): `program.json`, the facts for `meta!()`, and the resource with icon, name and version – written by hand as a `.res` file, so no resource compiler has to be installed |
+| `manifest` | `Manifest::parse(json)` · `Manifest::read(folder)` (`dist\program.json`, else `program.json`) · `Manifest::find(folder)` – the folder or one level below it · `Manifest::kind() -> Kit/Exe` · `Manifest::is_script()` – an old file with `run` (15.3) · `Text::{get(lang), key(), is_empty()}` |
+| `build` | `build::manifest()` for `build.rs` (15.4): `program.json`, the facts for `meta!()`, and the resource with icon, name and version – written by hand as a `.res` file, so no resource compiler has to be installed; in a release build also the map of the exe (section 5) |
 | `autostart` | `read(id) -> Entry { state, target }` · `state(id) -> Off/On/DisabledByWindows` – also reads Windows' "switched off" note · `set(id, Some(exe) / None)` – `Some` switches a disabled entry back on · `repair(id, exe)` – re-points an entry whose exe no longer exists (moved folder), leaves one whose exe exists alone · `all()` – the ids of every `WindowsToolbox.<id>` entry (Clean up) · `ARGUMENT` (`--autostart`: started by Windows, no window) · direct registry calls in HKCU, no PowerShell |
 | `http` | `get(url, headers, limit)` · `post_form(url, fields, limit)` · `Response::{status, body, ok(), text()}` · `encode(s)` – through WinHTTP (part of Windows: no crate, the PC's proxy and certificates); `https://` only, fixed user agent `windows-toolbox`, nothing about the user or the PC sent along |
 | `window` | (feature `window`) `run(&Meta, &Look)` – the program's settings page in a window of its own, in the frame of 4.4 (`Host::Alone`), a second process started with `app::PAGE_WINDOW`; it remembers its place in `data\window.json` (section 7) |
-| `update` | `latest(repository, id) -> Option<Release { version, zip: Option, signature: Option }>` – a release without our two files still tells its version · `download(release, key)` – checks the signature before anything else · `install(zip, folder, id, newer_than) -> Manifest` – the manifest inside the signed zip must name `id` and a newer version; names outside the folder or in `data\` refused; unpacked aside first, files in use put aside, a failed swap undone · `clean_up(folder)` – what an update put aside · `developer_copy(home)` – own builds are not updated · `verify`, `compare_versions`, `base64_encode/decode`, `zip::{write, read}` (stored + deflate, `miniz_oxide`) · `KEY` |
+| `update` | `latest(repository, id) -> Option<Release { version, zip: Option, signature: Option }>` – a release without our two files still tells its version · `download(release, key)` – checks the signature before anything else · `install(zip, folder, id, newer_than) -> Manifest` – the manifest inside the signed zip must name `id` and a newer version; names outside the folder or in `data\` refused; unpacked aside first, files in use put aside, a failed swap undone · `reinstall(zip, folder, id, installed)` – the same for "Download again": the installed version is allowed once more, an older one is not · `clean_up(folder)` – what an update put aside · `developer_copy(home)` – own builds are not updated · `verify`, `compare_versions`, `base64_encode/decode`, `zip::{write, read}` (stored + deflate, `miniz_oxide`) · `KEY` |
 | `setup` | `Step::{Winget { id, name, service }, Download { name, version, url, sha256, into }, Copy { file, into }, Task { run }}` · `Step::name()` · `done(id, &step) -> Done::{Yes, No, Outdated}` · `pending(id, &steps)` · `present(id)` – task or protected folder there · `run(id, &steps, description)` – downloads, then one admin prompt · `remove(id, &steps, with_winget)` · `remove_all(&ids)` – Clean up / Uninstall all · `installed() -> ids` · `protected_root()`, `protected_dir(id)`, `task_name(id)` · `service_exists(name)` · `HELPER` (`--kit-setup`) · `ROOT_VARIABLE` for tests (section 9) |
 
 **Crates used in M0** (looked up 2026-11-15): `eframe` / `egui` 0.37.0 (features in section 7),
@@ -1733,8 +1851,7 @@ One zip, written by Settings → Export (`toolbox\src\backup.rs`), read by Setti
 ```
 windows-toolbox-settings.json      {"version": "<Toolbox version>", "programs": [{"id": "screen_zones", "name": {…}}]}
 toolbox/settings.json              the Toolbox's data\settings.json as it was saved
-programs/<id>/<path>               every file in each listed program's data\ (a kit program's and an exe's next to
-                                   its exe, a script's next to its manifest), subfolders kept – without logs
+programs/<id>/<path>               every file in each listed program's data\ (next to its exe), subfolders kept – without logs
                                    (log.txt, log.old.txt, *.log) and *.tmp; only programs whose data\ holds a file
 ```
 
@@ -1744,7 +1861,8 @@ file is put back only if that program is on the list (after that addition) – b
 folder lies. A program's files are written into its `data\` (each aside first, then renamed); files there that are not
 in the zip stay. Ids outside `[a-z0-9_]+`, a `settings.json` that is no JSON object and zips without the index are
 refused; a path with `..`, `\`, `:` or an empty part is skipped. A zip of 2.1.0 (only `settings.json` per program) has
-the same layout and is read as before. The zip holds logins (Discord Plus) – the settings say not to pass it on. Until
+the same layout and is read as before. What an older zip holds of a script is left out, as of every program that is not on the
+list (4.2). `data\recent.json` and `data\window.json` of the Toolbox are not in the zip. The zip holds logins (Discord Plus) – the settings say not to pass it on. Until
 2.1.0 only `settings.json` went along; looking at a reinstall on 2026-11-22 showed what that would lose: Steam
 Shortcuts' backups, the Hardware Monitor's fan curves and energy history, Discord Plus' login, Cube Game's profile.
 

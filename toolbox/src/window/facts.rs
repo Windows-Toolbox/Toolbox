@@ -188,13 +188,13 @@ impl App {
 }
 
 #[cfg(not(test))]
-fn open(path: PathBuf) {
+pub(super) fn open(path: PathBuf) {
     process::open(&path.to_string_lossy());
 }
 
 /// A test opens nothing on the PC it runs on; it asks what would have been opened (`OPENED`).
 #[cfg(test)]
-fn open(path: PathBuf) {
+pub(super) fn open(path: PathBuf) {
     OPENED.with_borrow_mut(|o| o.push(path));
 }
 

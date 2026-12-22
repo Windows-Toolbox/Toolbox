@@ -149,7 +149,7 @@ fn open_button(ui: &mut egui::Ui, label: String, target: &str) {
     let button = ui.button(label);
     ui::link_target(&button, target);
     if button.clicked() {
-        process::open(target);
+        facts::open(target.into());
     }
 }
 

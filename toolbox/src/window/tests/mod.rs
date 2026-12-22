@@ -8,6 +8,7 @@ use egui::Role;
 
 use super::*;
 use crate::library::{Missing, Run, Settings};
+use crate::recent::{Crash, Message};
 use kit::manifest::Manifest;
 use kit::page::Block;
 
@@ -16,6 +17,7 @@ mod get;
 mod home;
 mod program;
 mod settings;
+mod whole_way;
 
 type Window = Harness<'static, App>;
 
@@ -546,10 +548,14 @@ const PAGE: &str = r#"{"blocks":[
     ]}
 ]}"#;
 
-/// So many programs: first one of every kind in a state of its own, then plain ones. None: the welcome.
+/// So many programs: first one of every kind in a state of its own, then plain ones. In a Toolbox that is started for the
+/// first time, lies in a bad place and has something to tell.
 fn mixed(count: usize) -> Library {
+    let message = |text: &str, error| Message { time: 1, at: "2026-12-22 19:31".into(), text: text.into(), error };
+    let recent = vec![message("Whole was ended by force. Then came a sentence that is too long for one line of a small window.", true), message("Tired crashed and was started again (1 of 3).", false)];
+    let news = Library { welcome: true, awkward_place: true, recent, ..library(vec![]) };
     if count == 0 {
-        return library(vec![]);
+        return news;
     }
     let kit = |id: &str, name: &str, background: bool, run: Run, start_missing: bool| {
         let json = format!(
@@ -565,15 +571,21 @@ fn mixed(count: usize) -> Library {
     programs.push(kit("window_tired", "Tired", true, Run { running: Some(false), crashed: true, gave_up: true, ..Default::default() }, false));
     programs.push(kit("window_lost", "Lost", false, Run { running: Some(false), ..Default::default() }, true));
     programs.extend(many(count.saturating_sub(programs.len())));
-    let missing = vec![Missing { stored: "..\\Gone".into(), folder: "C:\\Gone".into(), problem: Problem::NotFound }];
-    Library { missing, ..library(programs) }
+    let missing = vec![
+        Missing { stored: "..\\Gone".into(), folder: "C:\\Gone".into(), problem: Problem::NotFound },
+        Missing { stored: "..\\Old".into(), folder: "C:\\Old".into(), problem: Problem::Script("Old script".into()) },
+    ];
+    // One that runs and one that is shown as not running did not end when they were asked to.
+    let stuck = ["window_whole".to_string(), "window_tired".to_string()].into();
+    let crashes = [("window_tired".to_string(), Crash { time: 1, at: "2026-12-22 19:31".into() })].into();
+    Library { programs, missing, stuck, crashes, ..news }
 }
 
 /// Fills the place that is shown with everything it can hold.
 fn fill(h: &mut Window) {
     match h.state().place.clone() {
         Place::Overview => h.state_mut().home.conflicts = vec![conflict(), Conflict { new: "D:\\Other\\Game".into(), ..conflict() }],
-        Place::Get => lock(&h.state().shared).catalog = Some(Ok(vec![offer("game", "Game"), offer("new_one", "New one"), offer("cube_game", "Cube Game")])),
+        Place::Get => lock(&h.state().shared).catalog = Some(Ok(vec![offer("game", "Game"), offer("new_one", "New one"), offer("cube_game", "Cube Game"), offer("hardware_monitor", "Hardware Monitor"), offer("discord_plus", "Discord Plus")])),
         Place::Settings => {
             h.state_mut().import.plan = Some(Ok(Plan { file: "C:\\Nowhere\\Backup.zip".into(), toolbox: true, programs: vec!["Game".into()], skipped: vec!["Gone".into()] }));
             h.state_mut().settings.traces = Some((true, vec![Trace::Shortcut { path: "C:\\Nowhere\\S.lnk".into(), target: None }]));
@@ -818,16 +830,6 @@ fn the_way_back_onto_the_list_is_named() {
     }
 }
 
-/// Texts that are there before the code that shows them (2026-12-22): their packages do not touch `i18n.json`. One that is
-/// used meanwhile is no failure; the last package empties this list and takes it away.
-const PENDING: &[&str] = &[
-    "toast.why.ended", "toast.why.no_answer", "toast.forced", "toast.force_failed", "toast.fetched", "update.older",
-    "home.recent", "home.recent.clear", "welcome.first.title", "welcome.first.text", "welcome.clock.title",
-    "welcome.clock.text", "welcome.close.title", "welcome.close.text", "welcome.place.title", "welcome.place.text",
-    "welcome.done", "second.text", "second.version", "need.admin", "need.steam", "need.discord", "need.setup",
-    "need.claude",
-];
-
 /// No text without a use: every id in the Toolbox's own `i18n.json` stands somewhere in its code. (`check_ids` finds the
 /// opposite: an id without a text.)
 #[test]
@@ -847,8 +849,6 @@ fn every_text_is_used() {
     let mut code = String::new();
     read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut code);
     let texts: std::collections::BTreeMap<String, serde_json::Value> = serde_json::from_str(include_str!("../../../assets/i18n.json")).unwrap();
-    let unused: Vec<_> = texts.keys().filter(|id| !code.contains(&format!("\"{id}\"")) && !PENDING.contains(&id.as_str())).collect();
+    let unused: Vec<_> = texts.keys().filter(|id| !code.contains(&format!("\"{id}\""))).collect();
     assert!(unused.is_empty(), "{unused:?}");
-    let gone: Vec<_> = PENDING.iter().filter(|id| !texts.contains_key(**id)).collect();
-    assert!(gone.is_empty(), "no such text: {gone:?}");
 }
