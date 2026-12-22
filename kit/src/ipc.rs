@@ -275,10 +275,13 @@ impl Server {
             match overlapped(h, |ov| unsafe { ConnectNamedPipe(h, ov) }) {
                 Ok(_) => break,
                 Err(e) if e.raw_os_error() == Some(ERROR_PIPE_CONNECTED as i32) => break,
-                // A client came and went before we looked (a program killed while it connected): the instance
-                // is still taken by that dead connection. Without freeing it, every further attempt fails the
-                // same way – the Toolbox stopped taking connections for good (found 2026-11-24).
-                Err(e) if e.raw_os_error() == Some(ERROR_NO_DATA as i32) || e.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32) => {
+                // A client came and went before we looked. What it wrote is still there: `started` and `show` are
+                // sent and the connection closed at once. Thrown away here, a `show` that came together with a
+                // `started` was often lost (found 2026-12-22). One that wrote nothing just reads as closed.
+                Err(e) if e.raw_os_error() == Some(ERROR_NO_DATA as i32) => break,
+                // The instance is still taken by a dead connection. Without freeing it, every further attempt fails
+                // the same way – the Toolbox stopped taking connections for good (found 2026-11-24).
+                Err(e) if e.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32) => {
                     unsafe { DisconnectNamedPipe(h) };
                 }
                 Err(e) => return Err(e),
@@ -358,6 +361,18 @@ mod tests {
         let client = connect(&id).unwrap();
         client.send_line("hello").unwrap();
         assert_eq!(accepted.join().unwrap(), "hello");
+    }
+
+    /// Said and gone before the server looks: heard all the same, and the next one too.
+    #[test]
+    fn the_message_of_a_client_already_gone_is_read() {
+        let id = format!("kit-test-said-{}", std::process::id());
+        let server = Server::bind(&id).unwrap();
+        for line in ["show", "started"] {
+            connect(&id).unwrap().send_line(line).unwrap();
+            let conn = server.accept().unwrap();
+            assert_eq!((conn.read_line().as_deref(), conn.read_line()), (Some(line), None));
+        }
     }
 
     #[test]

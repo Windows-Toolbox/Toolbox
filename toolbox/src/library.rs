@@ -37,6 +37,16 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The settings the Toolbox starts with, from its file. Only a new one, without a file, follows Windows (`system`);
+    /// a missing or invalid theme in a file that is there means `dark`, as ever.
+    pub fn at_start(self, existed: bool) -> Self {
+        let mut settings = self.checked();
+        if !existed {
+            settings.theme = "system".into();
+        }
+        settings
+    }
+
     /// Anything invalid gets its default.
     pub fn checked(mut self) -> Self {
         let default = Settings::default();
@@ -456,6 +466,34 @@ mod tests {
     fn write(file: PathBuf, text: &str) {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, text).unwrap();
+    }
+
+    #[test]
+    fn only_a_new_toolbox_follows_windows() {
+        assert_eq!(Settings::default().theme, "dark");
+        let dir = temp("theme");
+        let start = |file: Option<&str>| {
+            let path = dir.join("settings.json");
+            let _ = std::fs::remove_file(&path);
+            if let Some(text) = file {
+                write(path.clone(), text);
+            }
+            let loaded = kit::settings::Settings::<Settings>::load(&path);
+            loaded.value.at_start(loaded.existed)
+        };
+        assert_eq!(start(None), Settings { theme: "system".into(), ..Settings::default() });
+        for (file, theme) in [
+            (r#"{"theme": "dark"}"#, "dark"),
+            (r#"{"theme": "light"}"#, "light"),
+            (r#"{"theme": "system"}"#, "system"),
+            (r#"{"language": "en"}"#, "dark"),
+            (r#"{"theme": "pink"}"#, "dark"),
+            (r#"{"theme": 5}"#, "dark"),
+            ("{ not json", "dark"),
+        ] {
+            assert_eq!(start(Some(file)).theme, theme, "{file}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// "Start with Windows" is on only for an entry that starts this copy (or an exe that is gone – a moved
