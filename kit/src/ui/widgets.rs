@@ -334,10 +334,9 @@ pub fn segmented(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug
     (clicked, hovered)
 }
 
-/// Draws widgets without a window and looks at what came out – for the tests in this folder (the kit has no
-/// egui_kittest).
+/// Draws widgets without a window and looks at what came out – for the tests of the kit (it has no egui_kittest).
 #[cfg(test)]
-pub(super) mod testing {
+pub(crate) mod testing {
     use egui::accesskit::Node;
     use egui::{Color32, Event, FullOutput, Key, Modifiers, PointerButton, Pos2, Rect, Role, Shape};
 

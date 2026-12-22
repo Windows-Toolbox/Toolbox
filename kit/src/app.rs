@@ -17,7 +17,7 @@ use crate::proto::{AgentCommand, Command, PROTOCOL, State, Status, ToolboxHello,
 use crate::settings::Settings;
 use crate::{Meta, i18n, tray};
 
-mod icon;
+pub(crate) mod icon;
 mod message;
 mod place;
 mod serve;
@@ -470,9 +470,7 @@ pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'sta
         {
             let look = remembered_look(&mut Settings::<P::Settings>::load(data_dir().join("settings.json")));
             i18n::set_language(&look.language);
-            let manifest = crate::manifest::Manifest::parse(P::META.manifest).ok();
-            let name = manifest.map(|m| m.name.get(&look.language).to_string()).unwrap_or_else(|| id.to_string());
-            crate::window::run(id, &name, &look);
+            crate::window::run(&P::META, &look);
         }
         return;
     }

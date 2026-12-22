@@ -182,23 +182,23 @@ pub fn repair(id: &str, exe: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// These tests write to the registry – below a key of their own, never where Windows looks.
-    fn sandboxed() -> std::sync::MutexGuard<'static, ()> {
+    pub(crate) fn sandboxed() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         assert!(key_path(RUN).starts_with(r"Software\WindowsToolbox\Sandbox."));
         guard
     }
 
-    fn forget() {
+    pub(crate) fn forget() {
         let path = wide(&format!(r"Software\WindowsToolbox\Sandbox{}", sandbox()));
         unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, path.as_ptr()) };
     }
 
-    fn note(id: &str, first_byte: u8) {
+    pub(crate) fn note(id: &str, first_byte: u8) {
         let key = open(&key_path(APPROVED), true).unwrap();
         let data = [first_byte, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         check(unsafe { RegSetValueExW(key.0, wide(&value_name(id)).as_ptr(), 0, REG_BINARY, data.as_ptr(), 12) }).unwrap();
