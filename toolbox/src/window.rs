@@ -16,7 +16,7 @@ use kit::ipc::{self, Conn};
 use kit::manifest::Kind;
 use kit::page::Page;
 use kit::proto::{Command, PROTOCOL, State, ToolboxHello, Want};
-use kit::ui::{self, PageView, Toast};
+use kit::ui::{self, PageView, Toast, WindowPlace};
 use kit::{app, i18n, process, t};
 
 use crate::backup::Plan;
@@ -371,13 +371,37 @@ impl App {
     }
 }
 
+/// The app as eframe runs it: it also remembers the window's place, in `data\window.json`. That file is the window's
+/// alone; `settings.json` belongs to the agent.
+struct Placed {
+    app: App,
+    place: WindowPlace,
+}
+
+impl eframe::App for Placed {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.place.note(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.app.ui(ui, frame);
+    }
+
+    /// The window closes, also because the agent has ended.
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        self.app.on_exit(gl);
+        self.place.write();
+    }
+}
+
 /// Runs the window until it is closed. `wanted`: the program whose page it opens on.
 pub fn run(wanted: Option<String>) {
     // The window lives on what the agent tells it; the agent started it.
     let Ok(agent) = ipc::connect(crate::PIPE) else {
         return app::log("the window was started without an agent");
     };
-    let viewport = ui::viewport_in_corner(TITLE, [980.0, 640.0]).with_min_inner_size([640.0, 400.0]);
+    let (viewport, place) = ui::viewport_remembered(TITLE, [980.0, 640.0], &app::data_dir().join("window.json"));
+    let viewport = viewport.with_min_inner_size([640.0, 400.0]);
 
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
     let result = eframe::run_native(
@@ -385,6 +409,7 @@ pub fn run(wanted: Option<String>) {
         options,
         Box::new(move |cc| {
             let ctx = cc.egui_ctx.clone();
+            place.settle(&ctx);
             let shared = Arc::new(Mutex::new(Shared::default()));
             let (first, has_first) = std::sync::mpsc::channel::<()>();
             let _ = agent.send(&Ask::Window);
@@ -440,7 +465,7 @@ pub fn run(wanted: Option<String>) {
                 traces: None,
                 first_frame: true,
             };
-            Ok(Box::new(app))
+            Ok(Box::new(Placed { app, place }))
         }),
     );
     if let Err(e) = result {

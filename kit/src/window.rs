@@ -13,10 +13,11 @@ use crate::app::{self, Look};
 use crate::ipc::{self, Conn};
 use crate::page::Page;
 use crate::proto::{Command, PROTOCOL, State, Status, ToolboxHello, Want};
-use crate::ui::{self, PageView, Toast};
+use crate::ui::{self, PageView, Toast, WindowPlace};
 use crate::t;
 
-/// How large the window opens (points), at the bottom right over the tray (`ui::viewport_in_corner`).
+/// How large the window opens (points), at the bottom right over the tray, until it remembers a place of its own
+/// (`ui::viewport_remembered`).
 const SIZE: [f32; 2] = [560.0, 640.0];
 
 /// What the background has said, collected by the reading thread.
@@ -42,17 +43,19 @@ pub fn run(id: &str, name: &str, look: &Look) {
     if conn.send(&Command::Hello(hello)).is_err() {
         return;
     }
-    let viewport = ui::viewport_in_corner(&title, SIZE).with_min_inner_size([360.0, 280.0]);
+    let (viewport, place) = ui::viewport_remembered(&title, SIZE, &app::data_dir().join("window.json"));
+    let viewport = viewport.with_min_inner_size([360.0, 280.0]);
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
     let (id, name, look) = (id.to_string(), name.to_string(), look.clone());
     let result = eframe::run_native(
         &title,
         options,
         Box::new(move |cc| {
+            place.settle(&cc.egui_ctx);
             ui::theme(&cc.egui_ctx, &look.theme, look.zoom);
             let news = Arc::new(Mutex::new(News::default()));
             follow(conn.clone(), news.clone(), cc.egui_ctx.clone());
-            Ok(Box::new(PageWindow::new(id, name, conn, news)))
+            Ok(Box::new(PageWindow { place, ..PageWindow::new(id, name, conn, news) }))
         }),
     );
     if let Err(e) = result {
@@ -91,12 +94,13 @@ struct PageWindow {
     news: Arc<Mutex<News>>,
     view: PageView,
     toast: Toast,
+    place: WindowPlace,
     first_frame: bool,
 }
 
 impl PageWindow {
     fn new(id: String, name: String, conn: Arc<Conn>, news: Arc<Mutex<News>>) -> Self {
-        Self { id, name, conn, news, view: PageView::default(), toast: Toast::default(), first_frame: true }
+        Self { id, name, conn, news, view: PageView::default(), toast: Toast::default(), place: WindowPlace::default(), first_frame: true }
     }
 
     /// One frame. Needs no window – a test draws it into memory.
@@ -146,14 +150,20 @@ impl PageWindow {
 }
 
 impl eframe::App for PageWindow {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.place.note(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.frame(ui);
     }
 
-    /// The window closes: what is still being typed goes to the program.
+    /// The window closes, also because the program has ended: what is still being typed goes to the program, and the
+    /// place is remembered.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         let typed = self.view.leave();
         self.send(typed);
+        self.place.write();
     }
 }
 
