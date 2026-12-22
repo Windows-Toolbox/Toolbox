@@ -40,8 +40,7 @@ fn the_tests_are_in_a_sandbox() {
 pub(super) fn entry(folder: &str, json: &str, run: Run) -> Entry {
     let manifest = Manifest::parse(json).unwrap();
     let kind = manifest.kind();
-    let options = manifest.options.iter().map(|(name, option)| (name.clone(), option.default.clone())).collect();
-    Entry { stored: folder.into(), folder: folder.into(), home: folder.into(), manifest, kind, options, run, autostart: None, files: Default::default() }
+    Entry { stored: folder.into(), folder: folder.into(), home: folder.into(), manifest, kind, run, autostart: None, files: Default::default() }
 }
 
 /// A library with these programs. Every path in it is made up, so the pictures are the same in every run.
@@ -49,12 +48,10 @@ pub(super) fn library(programs: Vec<Entry>) -> Library {
     Library {
         settings: Settings { language: "en".into(), theme: "dark".into(), zoom: 1.0, ..Default::default() },
         programs,
-        missing: vec![],
         folder: "C:\\Nowhere\\Toolbox".into(),
         data: "C:\\Nowhere\\Toolbox\\data".into(),
-        updating: Default::default(),
-        own: Default::default(),
         pid: std::process::id(),
+        ..Default::default()
     }
 }
 
@@ -154,7 +151,7 @@ fn click_slowly(h: &mut Window, name: &str, last: bool) {
 }
 
 fn offer(id: &str, name: &str) -> Offer {
-    Offer { id: id.into(), name: name.into(), description: "What it does".into(), repository: "o/r".into(), update_key: kit::update::KEY.into() }
+    Offer { id: id.into(), name: name.into(), description: "What it does".into(), repository: "o/r".into(), update_key: kit::update::KEY.into(), needs: None }
 }
 
 /// Programs without a page of their own – a kit program's would show a spinner, and every picture would differ.
@@ -163,7 +160,7 @@ fn collection() -> Vec<Entry> {
     vec![
         entry("C:\\Nowhere\\Game", r#"{"id":"game","name":"Game","version":"1.2","description":"A plain exe","exe":"G.exe"}"#, Run { running: Some(true), ..Default::default() }),
         entry("C:\\Nowhere\\Broken", r#"{"id":"broken","name":"Broken","exe":"B.exe"}"#, Run { crashed: true, ..stopped.clone() }),
-        entry("C:\\Nowhere\\Rayman", r#"{"id":"rayman","name":"Rayman","category":"Games","run":"r.ps1","hint":"Set the game to windowed mode first.","button":{"de":"Spielen","en":"Play"},"options":{"Pos":{"values":["Left","Center"],"default":"Center"}}}"#, stopped),
+        entry("C:\\Nowhere\\Rayman", r#"{"id":"rayman","name":"Rayman","category":"Games","exe":"r.exe","button":{"de":"Spielen","en":"Play"}}"#, stopped),
     ]
 }
 
@@ -259,6 +256,26 @@ fn a_conflict_is_asked_about_on_the_overview() {
     h.run_steps(4);
     assert_eq!(h.state().place, Place::Overview);
     assert!(says(&h, "Use D:\\Copy\\Game instead?"));
+}
+
+/// Scripts cannot be started any more. Whatever else "Add program…" did is said in the same message.
+#[test]
+fn what_adding_a_script_says() {
+    let (mut h, _agent) = open("added_script", SIZE, library(collection()), None);
+    go(&mut h, "Settings");
+    let scripts = || vec!["Rayman (script)".into(), "Other".into()];
+    let sentence = "The Toolbox can no longer start scripts: Rayman (script), Other";
+    for (added, text) in [
+        (Added { scripts: scripts(), ..Default::default() }, sentence.to_string()),
+        (Added { added: vec!["Game".into()], scripts: scripts(), ..Default::default() }, format!("Added: Game · {sentence}")),
+        (Added { known: 1, scripts: scripts(), ..Default::default() }, format!("Already on the list. · {sentence}")),
+        (Added::default(), "There is no program in this folder or one level below it (no program.json).".into()),
+    ] {
+        lock(&h.state().shared).added = Some(added);
+        h.run_steps(2);
+        assert!(h.query_by_label(&text).is_some(), "{text}");
+    }
+    assert_eq!(h.state().place, Place::Settings);
 }
 
 fn conflict() -> Conflict {
@@ -506,7 +523,7 @@ fn the_footer_shows_the_target_or_the_last_message() {
     assert!(says(&h, "Saved"));
     h.get_by_role_and_label(Role::Button, "Play").hover();
     h.run_steps(3);
-    assert!(says(&h, "C:\\Nowhere\\Rayman\\r.ps1") && !says(&h, "Saved"));
+    assert!(says(&h, "C:\\Nowhere\\Rayman\\r.exe") && !says(&h, "Saved"));
     assert_eq!(h.get_by_role_and_label(Role::Tab, "Settings").rect(), settings);
 }
 
@@ -801,6 +818,16 @@ fn the_way_back_onto_the_list_is_named() {
     }
 }
 
+/// Texts that are there before the code that shows them (2026-12-22): their packages do not touch `i18n.json`. One that is
+/// used meanwhile is no failure; the last package empties this list and takes it away.
+const PENDING: &[&str] = &[
+    "toast.why.ended", "toast.why.no_answer", "toast.forced", "toast.force_failed", "toast.fetched", "update.older",
+    "home.recent", "home.recent.clear", "welcome.first.title", "welcome.first.text", "welcome.clock.title",
+    "welcome.clock.text", "welcome.close.title", "welcome.close.text", "welcome.place.title", "welcome.place.text",
+    "welcome.done", "second.text", "second.version", "need.admin", "need.steam", "need.discord", "need.setup",
+    "need.claude",
+];
+
 /// No text without a use: every id in the Toolbox's own `i18n.json` stands somewhere in its code. (`check_ids` finds the
 /// opposite: an id without a text.)
 #[test]
@@ -820,6 +847,8 @@ fn every_text_is_used() {
     let mut code = String::new();
     read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut code);
     let texts: std::collections::BTreeMap<String, serde_json::Value> = serde_json::from_str(include_str!("../../../assets/i18n.json")).unwrap();
-    let unused: Vec<_> = texts.keys().filter(|id| !code.contains(&format!("\"{id}\""))).collect();
+    let unused: Vec<_> = texts.keys().filter(|id| !code.contains(&format!("\"{id}\"")) && !PENDING.contains(&id.as_str())).collect();
     assert!(unused.is_empty(), "{unused:?}");
+    let gone: Vec<_> = PENDING.iter().filter(|id| !texts.contains_key(**id)).collect();
+    assert!(gone.is_empty(), "no such text: {gone:?}");
 }

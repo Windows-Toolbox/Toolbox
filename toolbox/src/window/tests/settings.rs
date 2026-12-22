@@ -335,13 +335,14 @@ fn the_folders_of_the_list() {
     let mut built = entry("C:\\Nowhere\\Built\\dist", json, Run { running: Some(false), ..Default::default() });
     (built.files.looked, built.files.built) = (true, true);
     let lost = |folder: &str, problem| Missing { stored: folder.into(), folder: folder.into(), problem };
-    let missing = vec![lost("C:\\Gone", Problem::NotFound), lost("C:\\Bad", Problem::Broken("line 3".into())), lost("C:\\Twice", Problem::SameId("Game".into()))];
+    let missing = vec![lost("C:\\Gone", Problem::NotFound), lost("C:\\Bad", Problem::Broken("line 3".into())), lost("C:\\Twice", Problem::SameId("Game".into())), lost("C:\\Script", Problem::Script("Old".into()))];
     let (mut h, _agent) = settings("settings_folders", Library { missing, ..library([collection(), vec![built]].concat()) });
     for text in [
         "C:\\Nowhere\\Rayman",
         "C:\\Gone – folder or program.json not found",
         "C:\\Bad – program.json cannot be read: line 3",
         "C:\\Twice – the same program as “Game”, which is on the list already",
+        "C:\\Script – the Toolbox can no longer start the script “Old”; its folder stays as it is",
     ] {
         assert!(says(&h, text), "{text}");
     }

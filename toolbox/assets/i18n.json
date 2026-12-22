@@ -83,6 +83,42 @@
     "de": "Wähle den Ordner eines Programms – oder einen Ordner, in dem mehrere Programme liegen; dann kommen alle auf einmal dazu.",
     "en": "Choose a program's folder – or a folder that holds several programs; then all of them are added at once."
   },
+  "welcome.first.title": {
+    "de": "Willkommen bei der Windows Toolbox",
+    "en": "Welcome to the Windows Toolbox"
+  },
+  "welcome.first.text": {
+    "de": "Kleine Werkzeuge für Windows an einem Ort: holen, starten, aktualisieren. Alles bleibt in diesem Ordner. Ohne deinen Klick geht nichts ins Netz.",
+    "en": "Small tools for Windows in one place: get, start, update. Everything stays in this folder. Nothing goes online without your click."
+  },
+  "welcome.clock.title": {
+    "de": "Neben der Uhr",
+    "en": "Next to the clock"
+  },
+  "welcome.clock.text": {
+    "de": "Dort sitzt das Symbol der Toolbox. Windows 11 versteckt neue Symbole erst hinter dem Pfeil ^. Ziehe es von dort in die Taskleiste, oder schalte es in den Windows-Einstellungen unter „Weitere Taskleistensymbole“ ein.",
+    "en": "The Toolbox's icon sits there. Windows 11 first hides new icons behind the arrow ^. Drag it from there into the taskbar, or switch it on in the Windows settings under “Other system tray icons”."
+  },
+  "welcome.close.title": {
+    "de": "Schließen beendet nichts",
+    "en": "Closing ends nothing"
+  },
+  "welcome.close.text": {
+    "de": "Wenn du dieses Fenster schließt, laufen die Toolbox und deine Programme weiter. Alles beenden: Rechtsklick auf das Symbol neben der Uhr → Beenden → „Toolbox und alle Programme“.",
+    "en": "When you close this window, the Toolbox and your programs keep running. To quit everything: right-click the icon next to the clock → Quit → “Toolbox and all programs”."
+  },
+  "welcome.place.title": {
+    "de": "Ein fester Ordner",
+    "en": "A folder that stays"
+  },
+  "welcome.place.text": {
+    "de": "Die Toolbox liegt gerade in {folder}. Dort wird oft aufgeräumt oder in die Cloud kopiert. Besser ist ein eigener Ordner, zum Beispiel C:\\Tools: Toolbox beenden, den ganzen Ordner verschieben, neu starten.",
+    "en": "The Toolbox is in {folder} right now. That is a place that often gets cleaned up or copied to the cloud. A folder of its own is better, for example C:\\Tools: quit the Toolbox, move the whole folder, start it again."
+  },
+  "welcome.done": {
+    "de": "Verstanden",
+    "en": "Got it"
+  },
 
   "gear.title": {
     "de": "Einstellungen der Toolbox",
@@ -160,6 +196,10 @@
     "de": "dasselbe Programm wie „{name}“, das schon auf der Liste steht",
     "en": "the same program as “{name}”, which is on the list already"
   },
+  "gear.problem.script": {
+    "de": "das Skript „{name}“ kann die Toolbox nicht mehr starten; der Ordner bleibt, wie er ist",
+    "en": "the Toolbox can no longer start the script “{name}”; its folder stays as it is"
+  },
   "gear.tray": {
     "de": "Symbol in der Taskleiste",
     "en": "Icon in the taskbar"
@@ -213,9 +253,21 @@
     "de": "Nicht lesbar: {why}",
     "en": "Cannot be read: {why}"
   },
+  "toast.script": {
+    "de": "Skripte kann die Toolbox nicht mehr starten: {names}",
+    "en": "The Toolbox can no longer start scripts: {names}"
+  },
   "toast.did_not_start": {
     "de": "{name} konnte nicht gestartet werden: {why}",
     "en": "{name} could not be started: {why}"
+  },
+  "toast.why.ended": {
+    "de": "es hat sich gleich wieder beendet (Code {code}). Mehr steht vielleicht in seinem Protokoll.",
+    "en": "it ended again at once (code {code}). Its log may say more."
+  },
+  "toast.why.no_answer": {
+    "de": "es antwortet nicht.",
+    "en": "it does not answer."
   },
   "toast.autostart_failed": {
     "de": "{name}: „Mit Windows starten“ ließ sich nicht ändern – {why}",
@@ -228,6 +280,14 @@
   "toast.did_not_stop": {
     "de": "{name} hat sich nicht beenden lassen.",
     "en": "{name} could not be stopped."
+  },
+  "toast.forced": {
+    "de": "{name} wurde zwangsweise beendet.",
+    "en": "{name} was ended by force."
+  },
+  "toast.force_failed": {
+    "de": "{name} ließ sich auch so nicht beenden. Öffne den Task-Manager (Strg+Umschalt+Esc) und beende es dort.",
+    "en": "{name} could not be ended this way either. Open Task Manager (Ctrl+Shift+Esc) and end it there."
   },
 
   "update.button.hint": {
@@ -261,6 +321,10 @@
   "update.not_possible": {
     "de": "das Programm nennt kein Repository oder keinen Schlüssel für Updates",
     "en": "the program names no repository or no key for updates"
+  },
+  "update.older": {
+    "de": "auf GitHub liegt nur Version {version}, hier war schon {installed}",
+    "en": "GitHub only has version {version}, here it was {installed} already"
   },
   "toast.update.updated": {
     "de": "{name} ist jetzt auf Version {version}.",
@@ -329,6 +393,10 @@
   "toast.get.failed": {
     "de": "{name} ließ sich nicht holen: {why}",
     "en": "{name} could not be got: {why}"
+  },
+  "toast.fetched": {
+    "de": "{name} {version} ist wieder vollständig da.",
+    "en": "{name} {version} is complete again."
   },
   "toast.get.listed": {
     "de": "{name} steht schon auf der Liste.",
@@ -566,6 +634,14 @@
     "de": "{name} meldet eine Warnung.",
     "en": "{name} reports a warning."
   },
+  "home.recent": {
+    "de": "Zuletzt",
+    "en": "Recently"
+  },
+  "home.recent.clear": {
+    "de": "Leeren",
+    "en": "Clear"
+  },
 
   "get.empty": {
     "de": "Die Liste ist leer.",
@@ -604,5 +680,35 @@
   "note.new_build": {
     "de": "Es ist schon eine neue Version der Toolbox da. Starte die Toolbox neu, damit alles funktioniert. Die Programme laufen weiter.",
     "en": "A new version of the Toolbox is already here. Restart the Toolbox so that everything works. The programs keep running."
+  },
+
+  "second.text": {
+    "de": "Es läuft schon eine Toolbox aus einem anderen Ordner:\n{running}\n\nDiese hier liegt in:\n{own}\n\nEs kann nur eine laufen. Nach OK öffnet sich das Fenster der laufenden.\n\nDu willst lieber diese hier? Dann klicke in der laufenden auf Einstellungen → „Toolbox beenden“ und starte diese noch einmal. Sie hat ihre eigene Liste und ihre eigenen Einstellungen.",
+    "en": "A Toolbox from another folder is running already:\n{running}\n\nThis one is in:\n{own}\n\nOnly one can run. After OK, the window of the running one opens.\n\nYou would rather use this one? Then click Settings → “Quit the Toolbox” in the running one and start this one again. It has its own list and its own settings."
+  },
+  "second.version": {
+    "de": "{folder} (Version {version})",
+    "en": "{folder} (version {version})"
+  },
+
+  "need.admin": {
+    "de": "fragt einmal nach Admin-Rechten (für den Treiber PawnIO)",
+    "en": "asks once for admin rights (for the driver PawnIO)"
+  },
+  "need.steam": {
+    "de": "braucht Steam",
+    "en": "needs Steam"
+  },
+  "need.discord": {
+    "de": "braucht Discord auf diesem PC",
+    "en": "needs Discord on this PC"
+  },
+  "need.setup": {
+    "de": "einmal einrichten, etwa 3 Minuten",
+    "en": "has to be set up once, about 3 minutes"
+  },
+  "need.claude": {
+    "de": "braucht Claude Code und zwei Claude-Abos",
+    "en": "needs Claude Code and two Claude subscriptions"
   }
 }

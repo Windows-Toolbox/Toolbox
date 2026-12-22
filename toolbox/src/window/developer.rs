@@ -1,5 +1,6 @@
 //! For developers: "Add program…", the folders on the list, which copies are built here.
 
+use kit::manifest::Text;
 use kit::ui::Question;
 
 use super::*;
@@ -25,6 +26,7 @@ pub(super) fn problem(lost: &Missing) -> String {
         Problem::NotFound => t!("gear.problem.not_found"),
         Problem::Broken(why) => t!("gear.problem.broken", why = why),
         Problem::SameId(name) => t!("gear.problem.same_id", name = name),
+        Problem::Script(name) => t!("gear.problem.script", name = name.get(&i18n::language())),
     };
     format!("{} – {why}", lost.folder.display())
 }
@@ -107,17 +109,27 @@ impl App {
     /// What "Add program…" did, as a message – and the questions it left: they are asked on the Overview.
     pub(super) fn added(&mut self, added: Added) {
         let language = i18n::language();
-        if !added.added.is_empty() {
-            let names: Vec<&str> = added.added.iter().map(|n| n.get(&language)).collect();
-            self.toast.show(t!("toast.added", names = names.join(", ")), false);
+        let names = |list: &[Text]| list.iter().map(|n| n.get(&language)).collect::<Vec<_>>().join(", ");
+        let mut said = if !added.added.is_empty() {
+            Some((t!("toast.added", names = names(&added.added)), false))
         } else if let Some(why) = added.broken.first() {
-            self.toast.show(t!("toast.broken", why = why), true);
+            Some((t!("toast.broken", why = why), true))
         } else if !added.conflicts.is_empty() {
-            self.toast.show(t!("toast.conflict"), false);
+            Some((t!("toast.conflict"), false))
         } else if added.known > 0 {
-            self.toast.show(t!("toast.known"), false);
+            Some((t!("toast.known"), false))
+        } else if added.scripts.is_empty() {
+            Some((t!("toast.nothing_found"), true))
         } else {
-            self.toast.show(t!("toast.nothing_found"), true);
+            None
+        };
+        if !added.scripts.is_empty() {
+            let scripts = t!("toast.script", names = names(&added.scripts));
+            // Both in one message: a second one would take the place of the first.
+            said = Some(said.map_or_else(|| (scripts.clone(), true), |(text, error)| (format!("{text} · {scripts}"), error)));
+        }
+        if let Some((text, error)) = said {
+            self.toast.show(text, error);
         }
         if !added.conflicts.is_empty() {
             self.home.conflicts = added.conflicts;

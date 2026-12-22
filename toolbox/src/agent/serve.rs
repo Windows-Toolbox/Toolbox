@@ -247,15 +247,6 @@ pub(super) fn handle(shared: &Shared, ask: Ask) {
             a.last_sent.clear();
             a.changed();
         }
-        Ask::SetOption { id, name, value } => {
-            let mut a = lock(shared);
-            if let Some(Err(e)) = a.entry_mut(&id).map(|e| e.set_option(&name, value)) {
-                a.toast(e, true);
-            }
-            // Also after a refusal: the window then shows the value that still holds.
-            a.last_sent.clear();
-            a.changed();
-        }
         Ask::Update { id } => update_program(shared, id),
         Ask::UpdateAll => update_all(shared),
         Ask::Catalog => load_catalog(shared),
@@ -282,6 +273,8 @@ pub(super) fn handle(shared: &Shared, ask: Ask) {
         Ask::Traces { everything } => find_traces(shared, everything),
         Ask::CleanUp { traces } => clean_up(shared, traces),
         Ask::Uninstall => uninstall(shared),
+        // Nothing sends these yet.
+        Ask::ForceEnd { .. } | Ask::ClearRecent | Ask::Welcomed | Ask::Fetch { .. } => {}
         Ask::Window | Ask::Unknown => {}
     }
 }

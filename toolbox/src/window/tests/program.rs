@@ -86,7 +86,7 @@ fn typed() -> Option<Command> {
 }
 
 /// The agent shows another program while somebody types – no click takes the focus out of the field. The text goes to
-/// the program it was typed for, before its connection is closed, and not to the script shown next.
+/// the program it was typed for, before its connection is closed, and not to the one shown next.
 #[test]
 fn typed_text_is_sent_when_another_program_is_shown() {
     let (mut h, agent, program) = typing("typed_change");
@@ -135,7 +135,7 @@ fn typed_text_is_sent_when_another_place_is_shown() {
 fn only_a_program_s_page_has_a_connection() {
     let id = format!("window_only_{}", std::process::id());
     let programs = [vec![demo(&id)], collection()].concat();
-    for (name, place) in [("only_overview", "Overview"), ("only_get", "Get programs"), ("only_settings", "Settings"), ("only_script", "Rayman"), ("only_exe", "Game")] {
+    for (name, place) in [("only_overview", "Overview"), ("only_get", "Get programs"), ("only_settings", "Settings"), ("only_exe", "Rayman"), ("only_exe_runs", "Game")] {
         let (mut h, _agent) = open_page(name, SIZE, library(programs.clone()), tabbed());
         let (window, program) = page_conn(&format!("{id}_{name}"));
         lock(&h.state().shared).page.conn = Some(window);
@@ -159,14 +159,6 @@ fn typed_text_is_sent_when_the_window_closes() {
     eframe::App::on_exit(h.state_mut(), None);
     drop(h);
     assert_eq!((program.read::<Command>(), program.read::<Command>()), (typed(), None));
-}
-
-/// A script's page has no text field today; if it gets one, its text is an option to save.
-#[test]
-fn what_a_scripts_page_sends_is_an_option() {
-    let (h, agent) = open("option", SIZE, library(collection()), None);
-    h.state().send_from_page("rayman", Kind::Script, vec![Command::Set { key: "Pos".into(), value: "Left".into() }]);
-    assert_eq!(agent.read::<Ask>(), Some(Ask::SetOption { id: "rayman".into(), name: "Pos".into(), value: "Left".into() }));
 }
 
 /// The question of a danger button, with the mouse: nothing reaches the program before yes.
@@ -348,22 +340,18 @@ fn a_program_with_a_window_of_its_own_is_opened() {
     assert_eq!(agent.read::<Ask>(), Some(Ask::Start { id: "cube_game".into() }));
 }
 
-/// A script: its own word for Start with what it opens at the bottom, its note, its options. A plain exe has no page.
+/// A plain exe: its own word for Start. It has no page, and once it runs there is nothing to click.
 #[test]
-fn a_script_and_a_plain_exe() {
-    let (mut h, agent) = open("script", SIZE, library(collection()), Some("rayman"));
-    assert!(says(&h, "Set the game to windowed mode first."));
-    h.get_by_label("Left").click();
-    h.run_steps(4);
-    assert_eq!(agent.read::<Ask>(), Some(Ask::SetOption { id: "rayman".into(), name: "Pos".into(), value: "Left".into() }));
+fn a_plain_exe() {
+    let (mut h, agent) = open("plain", SIZE, library(collection()), Some("rayman"));
+    click(&mut h, Role::Button, "Play");
+    assert_eq!(agent.read::<Ask>(), Some(Ask::Start { id: "rayman".into() }));
     change(&mut h, |l| l.programs[2].run = running(""));
-    assert_eq!(menu(&mut h)[0], "Restart");
-    click(&mut h, Role::Button, "Stop");
-    assert_eq!(agent.read::<Ask>(), Some(Ask::Stop { id: "rayman".into() }));
-
-    go(&mut h, "Game");
-    assert_eq!(menu(&mut h), ["Open folder", "Remove from the list …"], "nobody can stop it");
-    assert!(["Stop", "Start", "Open"].iter().all(|b| h.query_by_role_and_label(Role::Button, b).is_none()));
+    for name in ["Rayman", "Game"] {
+        go(&mut h, name);
+        assert_eq!(menu(&mut h), ["Open folder", "Remove from the list …"], "{name}: nobody can stop it");
+        assert!(["Stop", "Start", "Play", "Open"].iter().all(|b| h.query_by_role_and_label(Role::Button, b).is_none()), "{name}");
+    }
     // Neither is ever looked for.
     assert_eq!(lock(&h.state().shared).page.serial, 0, "no connection was ever tried");
 }

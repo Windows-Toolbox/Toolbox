@@ -1,7 +1,6 @@
 //! The agent role (DESIGN.md 8): the one tray icon with every program's menu and status, the list of programs,
 //! and the pipe `windows-toolbox.toolbox`. It sleeps in the Windows message loop until a click or a message
-//! arrives; only while a window is open it looks once a second at what cannot report by itself (scripts and plain
-//! exes).
+//! arrives; only while a window is open it looks once a second at what cannot report by itself (plain exes).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -13,7 +12,7 @@ use std::time::{Duration, Instant};
 use kit::ipc::{self, Conn};
 use kit::autostart;
 use kit::manifest::Kind;
-use kit::process::{self, Job};
+use kit::process;
 use kit::proto::{Command, PROTOCOL, State, ToolboxHello, Tray as ProgramTray, Want};
 use kit::settings::Settings;
 use kit::tray::{self, Event, Icon, Item, Tray, Waker};
@@ -23,6 +22,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 use crate::backup::{self, Plan};
 use crate::catalog::{self, Offer};
 use crate::library::{self, Entry, Files, Library, Missing, Run, Target, Updatable, Updating};
+use crate::recent;
 use crate::system::{self, Own, Trace};
 use crate::talk::{Ask, Tell};
 
@@ -85,6 +85,8 @@ struct Agent {
     /// This is the developer's preview (`crate::NEXT`); a test says so without being built as one.
     next: bool,
     settings: Settings<library::Settings>,
+    /// What was said lately, and the last crashes (`data\recent.json`). Nothing writes it yet.
+    recent: Settings<recent::File>,
     /// The Toolbox's folder; stored program folders are relative to it.
     base: PathBuf,
     programs: Vec<Entry>,
@@ -104,7 +106,7 @@ struct Agent {
     waker: Option<Waker>,
     /// The library as it was last sent to the window – unchanged, it is not sent again.
     last_sent: String,
-    /// The thread that looks at scripts and plain exes once a second runs (only while a window is open).
+    /// The thread that looks at plain exes once a second runs (only while a window is open).
     watching: bool,
     /// The drives whose programs are being looked at (`look_at_files`), each on a thread of its own.
     looking: BTreeSet<Drives>,
@@ -144,7 +146,19 @@ impl Agent {
     }
 
     fn library(&self) -> Library {
-        Library { settings: self.settings.value.clone(), programs: self.programs.clone(), missing: self.missing.clone(), folder: self.base.clone(), data: app::data_dir(), updating: self.updating.clone(), own: self.own.clone(), pid: std::process::id() }
+        Library {
+            settings: self.settings.value.clone(),
+            programs: self.programs.clone(),
+            missing: self.missing.clone(),
+            folder: self.base.clone(),
+            data: app::data_dir(),
+            updating: self.updating.clone(),
+            own: self.own.clone(),
+            pid: std::process::id(),
+            recent: self.recent.value.messages.clone(),
+            crashes: self.recent.value.crashes.clone(),
+            ..Default::default()
+        }
     }
 
     fn tell(&self, msg: &Tell) {
@@ -200,7 +214,7 @@ impl Agent {
         }
     }
 
-    /// Looks at what does not report by itself: scripts (their job), plain exes (their process), and "Start with
+    /// Looks at what does not report by itself: plain exes (their process), and "Start with
     /// Windows" – Task Manager can switch it off at any time. Kit programs push their status. `true` if something
     /// changed. It also runs for the tray menu, without a window: the programs' files are looked at elsewhere
     /// (`look_at_files`).
@@ -215,7 +229,6 @@ impl Agent {
                 // Followed: its status is pushed. Not followed: its workers do not run.
                 Kind::Kit if self.links.contains_key(e.id()) => continue,
                 Kind::Kit => Some(false),
-                Kind::Script => Some(script_running(e.id())),
                 Kind::Exe => Some(e.exe().is_some_and(|exe| !process::running(&exe).is_empty())),
             };
             if e.run.running != running {
@@ -275,6 +288,7 @@ pub fn run(open: bool) {
     let agent = Agent {
         next: crate::NEXT,
         settings,
+        recent: Settings::load(app::data_dir().join("recent.json")),
         base,
         programs,
         missing,
@@ -408,7 +422,7 @@ mod tests {
     fn entry(json: &str, running: Option<bool>) -> Entry {
         let manifest = Manifest::parse(json).unwrap();
         let kind = manifest.kind();
-        Entry { stored: manifest.id.clone(), folder: PathBuf::new(), home: PathBuf::new(), manifest, kind, options: Default::default(), run: Run { running, ..Default::default() }, autostart: None, files: Files::default() }
+        Entry { stored: manifest.id.clone(), folder: PathBuf::new(), home: PathBuf::new(), manifest, kind, run: Run { running, ..Default::default() }, autostart: None, files: Files::default() }
     }
 
     fn agent(programs: Vec<Entry>) -> Agent {
@@ -417,6 +431,7 @@ mod tests {
         Agent {
             next: false,
             settings: Settings::load(std::env::temp_dir().join("toolbox-agent-test-none.json")),
+            recent: Settings::load(std::env::temp_dir().join("toolbox-agent-test-no-recent.json")),
             base: PathBuf::new(),
             programs,
             missing: vec![],
@@ -455,7 +470,7 @@ mod tests {
     fn the_tray_menu() {
         let mut a = agent(vec![
             entry(r#"{"id":"monitor","name":"Monitor","exe":"M.exe","protocol":1,"background":true}"#, Some(true)),
-            entry(r#"{"id":"rayman","name":"Rayman","run":"r.ps1","button":{"de":"Spielen","en":"Play"}}"#, Some(false)),
+            entry(r#"{"id":"rayman","name":"Rayman","exe":"r.exe","button":{"de":"Spielen","en":"Play"}}"#, Some(false)),
             entry(r#"{"id":"game","name":"Game","exe":"G.exe"}"#, Some(true)),
         ]);
         a.programs[0].run.text = "52 °C".into();

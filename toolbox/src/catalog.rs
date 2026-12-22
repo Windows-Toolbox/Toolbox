@@ -23,6 +23,10 @@ pub struct Offer {
     pub repository: String,
     /// The key its releases are signed with (base64, 32 bytes).
     pub update_key: String,
+    /// What the program needs, in short words – one badge each. `None`: the list does not say. Added 2026-12-22; an
+    /// older Toolbox ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<Vec<Text>>,
 }
 
 #[derive(Deserialize)]
@@ -109,6 +113,16 @@ mod tests {
         let no_list = br#"{"programs":{}}"#;
         let signature = update::base64_encode(&secret.sign(no_list).to_bytes());
         assert!(parse(no_list, &signature, &key).unwrap_err().contains("cannot be read"));
+    }
+
+    /// Whether the list says nothing about what a program needs, or that it needs nothing, is not the same.
+    #[test]
+    fn what_a_program_needs_is_optional() {
+        let read = |needs: &str| serde_json::from_str::<Offer>(&format!(r#"{{"id":"a","name":"A","repository":"o/r","update_key":"k"{needs}}}"#)).unwrap();
+        assert_eq!([read("").needs, read(r#","needs":null"#).needs, read(r#","needs":[]"#).needs], [None, None, Some(vec![])]);
+        let needs = read(r#","needs":["Steam",{"de":"braucht Discord","en":"needs Discord"}]"#).needs.unwrap();
+        assert_eq!(needs.iter().map(|n| n.get("de")).collect::<Vec<_>>(), ["Steam", "braucht Discord"]);
+        assert!(!serde_json::to_string(&read("")).unwrap().contains("needs"), "what is not said is not written");
     }
 
     /// The list in this repo is what the Toolbox will load: it must be signed with the key compiled in, and name

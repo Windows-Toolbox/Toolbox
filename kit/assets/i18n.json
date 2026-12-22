@@ -4,8 +4,8 @@
     "en": "{name} was started straight from the zip file. Windows then runs it from a temporary folder – your settings would be lost.\n\nUnpack the zip file first (right-click → Extract All …) and start {exe} from the unpacked folder."
   },
   "kit.start.read_only": {
-    "de": "{name} kann nicht in seinen Ordner schreiben:\n{folder}\n\nDie Einstellungen liegen neben dem Programm – es braucht darum einen eigenen Ordner, in den du schreiben darfst, also nicht unter „Programme“. Verschiebe den Ordner (zum Beispiel nach „Dokumente“) und starte es noch einmal.",
-    "en": "{name} cannot write to its folder:\n{folder}\n\nIts settings are kept next to the program, so it needs a folder of its own that you can write to – not inside Program Files. Move the folder (for example to Documents) and start it again."
+    "de": "{name} kann nicht in seinen Ordner schreiben:\n{folder}\n\nDie Einstellungen liegen neben dem Programm – es braucht darum einen eigenen Ordner, in den du schreiben darfst, also nicht unter „Programme“. Verschiebe den Ordner (zum Beispiel nach C:\\Tools) und starte es noch einmal.",
+    "en": "{name} cannot write to its folder:\n{folder}\n\nIts settings are kept next to the program, so it needs a folder of its own that you can write to – not inside Program Files. Move the folder (for example to C:\\Tools) and start it again."
   },
   "kit.page.newer_toolbox": {
     "de": "Dieser Teil der Seite braucht eine neuere Toolbox.",
@@ -255,13 +255,37 @@
     "de": "{file} fehlt.",
     "en": "{file} is missing."
   },
+  "kit.frame.missing.why": {
+    "de": "Vielleicht hat ein Virenscanner sie entfernt.",
+    "en": "A virus scanner may have removed it."
+  },
+  "kit.frame.fetch": {
+    "de": "Neu herunterladen",
+    "en": "Download again"
+  },
+  "kit.frame.fetch.hint": {
+    "de": "Lädt das Programm noch einmal von GitHub. Deine Einstellungen (data\\) bleiben, wie sie sind.",
+    "en": "Downloads the program from GitHub again. Your settings (data\\) stay as they are."
+  },
   "kit.frame.crashed.note": {
     "de": "Das Programm ist abgestürzt.",
     "en": "The program crashed."
   },
+  "kit.frame.last_crash": {
+    "de": "Zuletzt abgestürzt: {at}",
+    "en": "Last crash: {at}"
+  },
   "kit.frame.gave_up.note": {
     "de": "Dreimal in zehn Minuten abgestürzt – die Toolbox startet es nicht mehr von selbst.",
     "en": "Crashed three times in ten minutes – the Toolbox no longer starts it by itself."
+  },
+  "kit.frame.stuck": {
+    "de": "{name} reagiert nicht aufs Beenden. Mit „Beenden erzwingen“ geht verloren, was noch nicht gespeichert ist.",
+    "en": "{name} does not react to being stopped. With “End by force”, whatever is not saved yet is lost."
+  },
+  "kit.frame.force": {
+    "de": "Beenden erzwingen",
+    "en": "End by force"
   },
   "kit.frame.autostart_off": {
     "de": "In Windows abgeschaltet (Task-Manager → Autostart) – es startet nicht mit. Einschalten erlaubt es wieder.",

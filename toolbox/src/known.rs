@@ -56,7 +56,7 @@ mod tests {
 
     fn entry(json: &str) -> Entry {
         let manifest = Manifest::parse(json).unwrap();
-        Entry { stored: String::new(), folder: Default::default(), home: Default::default(), kind: manifest.kind(), manifest, options: Default::default(), run: Default::default(), autostart: None, files: Default::default() }
+        Entry { stored: String::new(), folder: Default::default(), home: Default::default(), kind: manifest.kind(), manifest, run: Default::default(), autostart: None, files: Default::default() }
     }
 
     fn general(id: &str) -> Entry {

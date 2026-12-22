@@ -25,8 +25,8 @@ pub(super) fn target_of(a: &Agent, id: &str) -> Option<Target> {
 }
 
 /// Before the files are swapped, a kit program ends – the page-only process too, so the window reconnects to the
-/// new exe. Scripts and plain exes are left alone: a running file is put aside and keeps running, the new one
-/// counts from their next start (a script is only read when it starts). `true` if its workers ran.
+/// new exe. A plain exe is left alone: the running file is put aside and keeps running, the new one counts from its
+/// next start. `true` if its workers ran.
 pub(super) fn make_way(shared: &Shared, id: &str) -> bool {
     let Some(entry) = lock(shared).entry(id).cloned() else { return false };
     if entry.kind != Kind::Kit || !ipc::exists(id) {

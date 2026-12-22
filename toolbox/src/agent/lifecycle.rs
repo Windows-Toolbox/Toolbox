@@ -2,10 +2,6 @@
 
 use super::*;
 
-pub(super) fn script_running(id: &str) -> bool {
-    Job::open(id).is_some_and(|job| job.active_processes() > 0)
-}
-
 /// Connects to a kit program and follows its status and tray data on a thread of its own. If the agent follows it
 /// already, only `first` is sent.
 pub(super) fn follow(shared: &Shared, id: &str, first: Option<Command>) {
@@ -241,22 +237,6 @@ pub(super) fn start(shared: &Shared, id: &str) {
                 failed(e.to_string());
             }
         }
-        Kind::Script => {
-            if !script_running(id) {
-                let started = library::script_command(&entry).and_then(|cmd| {
-                    let job = Job::create(id).map_err(|e| e.to_string())?;
-                    job.spawn(&cmd, Some(&entry.home)).map_err(|e| e.to_string())
-                });
-                if let Err(e) = started {
-                    return failed(e);
-                }
-            }
-            if let Some(launch) = &entry.manifest.launch {
-                if !process::open(launch) {
-                    failed(launch.clone());
-                }
-            }
-        }
     }
 }
 
@@ -288,12 +268,6 @@ pub(super) fn stop(shared: &Shared, id: &str) {
                 let _ = link.conn.send(&Command::Stop);
             }
         }
-        // The script together with everything it started.
-        Kind::Script => {
-            if let Some(job) = Job::open(id) {
-                job.terminate();
-            }
-        }
         Kind::Exe => {}
     }
 }
@@ -311,15 +285,10 @@ pub(super) fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> b
 
 pub(super) fn restart(shared: &Shared, id: &str) {
     let Some(entry) = lock(shared).entry(id).cloned() else { return };
-    let ended = match entry.kind {
-        Kind::Kit => quit_program(shared, id),
-        Kind::Script => {
-            stop(shared, id);
-            wait_until(Duration::from_secs(5), || !script_running(id))
-        }
-        Kind::Exe => return,
-    };
-    if ended {
+    if entry.kind != Kind::Kit {
+        return;
+    }
+    if quit_program(shared, id) {
         start(shared, id);
     } else {
         lock(shared).toast(t!("toast.did_not_stop", name = name_of(&entry)), true);

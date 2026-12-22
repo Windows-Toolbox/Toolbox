@@ -73,9 +73,6 @@ pub(super) fn build_menu(a: &mut Agent) -> Vec<Item> {
                     sub.push(entry(t!("page.stop"), Choice::Stop(id.clone())));
                 }
             }
-            Kind::Script => {
-                sub.push(if running { entry(t!("page.stop"), Choice::Stop(id.clone())) } else { entry(start_label, Choice::Start(id.clone())) });
-            }
             Kind::Exe => {
                 sub.push(if running { Item::info(t!("status.running")) } else { entry(start_label, Choice::Start(id.clone())) });
             }

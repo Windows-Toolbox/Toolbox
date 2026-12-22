@@ -52,7 +52,8 @@ pub(super) fn get_program(shared: &Shared, id: String) {
             a.reload();
             a.refresh();
             a.changed();
-            if added.added.is_empty() {
+            // Its folder may stand on the list already: deleted by hand, and loaded again now.
+            if added.added.is_empty() && added.known == 0 {
                 return Err(added.broken.first().cloned().unwrap_or_else(|| t!("get.not_added")));
             }
             Ok(installed.version)
