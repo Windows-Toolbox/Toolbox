@@ -26,10 +26,21 @@ pub(super) fn target_of(a: &Agent, id: &str) -> Option<Target> {
 
 /// Before the files are swapped, a kit program ends – the page-only process too, so the window reconnects to the
 /// new exe. A plain exe is left alone: the running file is put aside and keeps running, the new one counts from its
-/// next start. `true` if its workers ran.
+/// next start. So is a process of another copy: it uses neither these files nor the `data\` beside them. `true` if its
+/// workers ran and it is to be started again.
 pub(super) fn make_way(shared: &Shared, id: &str) -> bool {
     let Some(entry) = lock(shared).entry(id).cloned() else { return false };
     if entry.kind != Kind::Kit || !ipc::exists(id) {
+        return false;
+    }
+    let linked = lock(shared).links.get(id).map(|l| (l.conn.clone(), l.pid));
+    let pid = match linked {
+        Some((conn, pid)) => pid.or_else(|| conn.server_pid()),
+        // A short connection, only to ask Windows who is behind the pipe.
+        None => ipc::connect(id).ok().and_then(|conn| conn.server_pid()),
+    };
+    if entry.exe().and_then(|exe| whose_process(pid?, &exe)) == Some(Whose::OtherCopy) {
+        app::log(&format!("{id} runs from another folder – it is left alone"));
         return false;
     }
     let ran = entry.run.running == Some(true);
@@ -96,18 +107,19 @@ pub(super) fn outcome_text(target: &Target, outcome: &Outcome) -> (String, bool)
 
 /// The Toolbox was updated: it ends and the new version starts (the window too, if one is open).
 pub(super) fn restart_updated(shared: &Shared) {
-    let mut a = lock(shared);
-    a.quit = Some(false);
-    a.relaunch = true;
-    if let Some(waker) = a.waker {
-        waker.wake();
-    }
+    lock(shared).ask_to_quit(Quit { all: false, relaunch: true, reason: "update" });
+}
+
+/// Is this the outcome of an update of the Toolbox itself? Then its message is kept (`Agent::report`): the window closes
+/// right after it. A look that found nothing new is no update.
+pub(super) fn own_update(target: &Target, outcome: &Outcome) -> bool {
+    target.id == library::OWN_ID && matches!(outcome, Outcome::Updated(_) | Outcome::Failed(_))
 }
 
 /// "Update" on a page, on a thread of its own: it waits for GitHub.
 pub(super) fn update_program(shared: &Shared, id: String) {
     let target = {
-        let a = lock(shared);
+        let mut a = lock(shared);
         if !a.updating.is_empty() {
             return a.toast(t!("toast.update.busy"), false);
         }
@@ -117,10 +129,14 @@ pub(super) fn update_program(shared: &Shared, id: String) {
         }
     };
     let shared = shared.clone();
-    std::thread::spawn(move || {
+    app::thread("update", move || {
         let outcome = update_one(&shared, &target);
         let (text, error) = outcome_text(&target, &outcome);
-        lock(&shared).toast(text, error);
+        if own_update(&target, &outcome) {
+            lock(&shared).report(text, error);
+        } else {
+            lock(&shared).toast(text, error);
+        }
         if target.id == library::OWN_ID && matches!(outcome, Outcome::Updated(_)) {
             restart_updated(&shared);
         }
@@ -130,7 +146,7 @@ pub(super) fn update_program(shared: &Shared, id: String) {
 /// "Update all": one program after the other, the Toolbox last (it restarts afterwards). One message at the end.
 pub(super) fn update_all(shared: &Shared) {
     let targets: Vec<Target> = {
-        let a = lock(shared);
+        let mut a = lock(shared);
         if !a.updating.is_empty() {
             return a.toast(t!("toast.update.busy"), false);
         }
@@ -140,10 +156,11 @@ pub(super) fn update_all(shared: &Shared) {
         return lock(shared).toast(t!("toast.update.nothing"), false);
     }
     let shared = shared.clone();
-    std::thread::spawn(move || {
-        let (mut updated, mut current, mut problems, mut restart) = (0, 0, vec![], false);
+    app::thread("update", move || {
+        let (mut updated, mut current, mut problems, mut restart, mut own) = (0, 0, vec![], false, false);
         for target in &targets {
             let outcome = update_one(&shared, target);
+            own |= own_update(target, &outcome);
             match &outcome {
                 Outcome::Updated(_) => {
                     updated += 1;
@@ -157,7 +174,11 @@ pub(super) fn update_all(shared: &Shared) {
         if !problems.is_empty() {
             text = format!("{text} {}", problems.join(" · "));
         }
-        lock(&shared).toast(text, !problems.is_empty());
+        if own {
+            lock(&shared).report(text, !problems.is_empty());
+        } else {
+            lock(&shared).toast(text, !problems.is_empty());
+        }
         if restart {
             restart_updated(&shared);
         }

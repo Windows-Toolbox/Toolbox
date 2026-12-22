@@ -5,6 +5,13 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+/// So many messages are kept at most …
+pub const MOST: usize = 10;
+/// … and for so long, the crashes too: 14 days, in seconds.
+pub const KEPT: u64 = 14 * 24 * 60 * 60;
+/// The most characters of one message.
+pub const LONGEST: usize = 300;
+
 /// `data\recent.json`, held by `kit::settings::Settings`: a broken file is put aside, unknown keys are kept.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(default)]
@@ -37,10 +44,104 @@ pub struct Crash {
     pub at: String,
 }
 
+/// Now, as `Message` and `Crash` write it down.
+pub fn now() -> (u64, String) {
+    let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    (time, kit::file::local_time())
+}
+
+impl File {
+    /// Puts a message at the top. The same text again moves up with its new time instead of standing there twice.
+    pub fn say(&mut self, message: Message) {
+        let message = Message { text: cut(&message.text), ..message };
+        let now = message.time;
+        self.messages.retain(|m| m.text != message.text);
+        self.messages.insert(0, message);
+        self.prune(now);
+    }
+
+    /// Takes away what is too old or too much. Called at the start and with every change, never by a timer.
+    pub fn prune(&mut self, now: u64) {
+        let kept = |time: u64| now.saturating_sub(time) <= KEPT;
+        self.messages.retain(|m| kept(m.time));
+        self.messages.truncate(MOST);
+        self.crashes.retain(|_, c| kept(c.time));
+    }
+}
+
+/// At most `LONGEST` characters, the "…" at a cut included.
+fn cut(text: &str) -> String {
+    if text.chars().count() <= LONGEST {
+        return text.to_string();
+    }
+    text.chars().take(LONGEST - 1).chain(['…']).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use kit::settings::Settings;
+
+    fn message(time: u64, text: &str) -> Message {
+        Message { time, at: format!("at {time}"), text: text.into(), error: false }
+    }
+
+    fn texts(file: &File) -> Vec<&str> {
+        file.messages.iter().map(|m| m.text.as_str()).collect()
+    }
+
+    #[test]
+    fn ten_messages_the_newest_first() {
+        let mut file = File::default();
+        for n in 1..=12 {
+            file.say(message(n, &n.to_string()));
+        }
+        assert_eq!(texts(&file), ["12", "11", "10", "9", "8", "7", "6", "5", "4", "3"]);
+    }
+
+    #[test]
+    fn the_same_text_again_moves_up() {
+        let mut file = File::default();
+        for (time, text) in [(1, "a"), (2, "b"), (3, "a")] {
+            file.say(message(time, text));
+        }
+        assert_eq!(texts(&file), ["a", "b"]);
+        assert_eq!((file.messages[0].time, file.messages[0].at.as_str()), (3, "at 3"));
+        // Also one that is cut.
+        let long = "x".repeat(LONGEST + 1);
+        file.say(message(4, &long));
+        file.say(message(5, &long));
+        assert_eq!(file.messages.len(), 3);
+    }
+
+    #[test]
+    fn after_fourteen_days_it_is_gone() {
+        let start = 1_000_000;
+        let crash = |time| Crash { time, at: String::new() };
+        let mut file = File { crashes: [("old".to_string(), crash(start)), ("new".to_string(), crash(start + 1))].into(), ..Default::default() };
+        file.say(message(start, "old"));
+        file.say(message(start + 1, "new"));
+        file.prune(start + KEPT);
+        assert_eq!((texts(&file).len(), file.crashes.len()), (2, 2), "to the second");
+        file.prune(start + KEPT + 1);
+        assert_eq!((texts(&file), file.crashes.keys().map(String::as_str).collect::<Vec<_>>()), (vec!["new"], vec!["new"]));
+        // A new message takes the old ones along.
+        file.say(message(start + 2 * KEPT, "later"));
+        assert_eq!((texts(&file), file.crashes.len()), (vec!["later"], 0));
+        // The clock was set back: nothing is lost by it.
+        file.prune(5);
+        assert_eq!(texts(&file), ["later"]);
+    }
+
+    #[test]
+    fn three_hundred_characters() {
+        let mut file = File::default();
+        let fits = "ü".repeat(300);
+        file.say(message(1, &fits));
+        assert_eq!(file.messages[0].text, fits);
+        file.say(message(2, &format!("{fits}!")));
+        assert_eq!(file.messages[0].text, format!("{}…", "ü".repeat(299)));
+    }
 
     /// The file as the agent holds it: a field that does not fit takes only itself away, a file that cannot be read is put
     /// aside before anything is written, and what a newer Toolbox wrote stays.

@@ -20,7 +20,8 @@ pub(super) fn open_window(a: &mut Agent, id: Option<String>) {
     // come to the front for it.
     unsafe { AllowSetForegroundWindow(ANY_PROCESS) };
     if !a.windows.is_empty() {
-        return a.tell(&Tell::Show { id });
+        a.tell(&Tell::Show { id });
+        return;
     }
     if a.window_started.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
         // It is starting: it gets this as soon as it has connected.
@@ -42,7 +43,7 @@ pub(super) fn open_window(a: &mut Agent, id: Option<String>) {
 /// the last window. The first round comes at once.
 pub(super) fn watch(shared: &Shared) {
     let shared = shared.clone();
-    std::thread::spawn(move || {
+    app::thread("watch", move || {
         loop {
             {
                 let mut a = lock(&shared);
@@ -153,20 +154,9 @@ pub(super) fn handle(shared: &Shared, ask: Ask) {
         Ask::Show { id } => open_window(&mut lock(shared), id),
         Ask::Started { id } => follow(shared, &id, None),
         Ask::Quit { all } => {
-            let mut a = lock(shared);
-            a.quit = Some(all);
-            if let Some(waker) = a.waker {
-                waker.wake();
-            }
+            lock(shared).ask_to_quit(Quit { all, relaunch: false, reason: "asked to quit" });
         }
-        Ask::RestartToolbox => {
-            let mut a = lock(shared);
-            a.quit = Some(false);
-            a.relaunch = true;
-            if let Some(waker) = a.waker {
-                waker.wake();
-            }
-        }
+        Ask::RestartToolbox => lock(shared).ask_to_quit(Quit { all: false, relaunch: true, reason: "restart" }),
         Ask::Look { language, theme, zoom } => {
             let mut a = lock(shared);
             let new = with_look(&a.settings.value, language, theme, zoom);
@@ -217,6 +207,14 @@ pub(super) fn handle(shared: &Shared, ask: Ask) {
             if let Some(entry) = a.programs.iter().find(|e| e.stored == stored).filter(|e| e.autostart_is_mine()) {
                 if let Err(e) = autostart::set(entry.id(), None) {
                     app::log(&format!("the autostart entry of {} could not be removed: {e}", entry.id()));
+                }
+            }
+            // … and its other traces go: added again one day, it would silently have the switch on.
+            if let Some(id) = a.programs.iter().find(|e| e.stored == stored).map(|e| e.id().to_string()) {
+                a.settings.value.restart_after_crash.retain(|i| i != &id);
+                a.restarts.remove(&id);
+                if a.recent.value.crashes.remove(&id).is_some() {
+                    a.save_recent();
                 }
             }
             a.settings.value.programs.retain(|s| s != &stored);
@@ -273,8 +271,15 @@ pub(super) fn handle(shared: &Shared, ask: Ask) {
         Ask::Traces { everything } => find_traces(shared, everything),
         Ask::CleanUp { traces } => clean_up(shared, traces),
         Ask::Uninstall => uninstall(shared),
+        Ask::ForceEnd { id } => act(shared, force_end, id),
+        Ask::ClearRecent => {
+            let mut a = lock(shared);
+            a.recent.value.messages.clear();
+            a.save_recent();
+            a.changed();
+        }
         // Nothing sends these yet.
-        Ask::ForceEnd { .. } | Ask::ClearRecent | Ask::Welcomed | Ask::Fetch { .. } => {}
+        Ask::Welcomed | Ask::Fetch { .. } => {}
         Ask::Window | Ask::Unknown => {}
     }
 }

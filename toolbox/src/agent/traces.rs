@@ -103,16 +103,13 @@ pub(super) fn uninstall(shared: &Shared) {
         }
     }
     a.uninstalled = Some(folders);
-    a.quit = Some(true);
-    if let Some(waker) = a.waker {
-        waker.wake();
-    }
+    a.ask_to_quit(Quit { all: true, relaunch: false, reason: "uninstall" });
 }
 
 /// The preview (`Agent::next`) leaves Clean up and Uninstall all to the Toolbox in daily use: what they would remove
 /// belongs to that one.
 fn refused(shared: &Shared) -> bool {
-    let a = lock(shared);
+    let mut a = lock(shared);
     if a.next {
         a.toast(t!("toast.next.not_here"), false);
     }

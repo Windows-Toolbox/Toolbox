@@ -22,12 +22,12 @@ pub(super) fn load_catalog(shared: &Shared) {
 /// `programs\<id>\` next to the Toolbox and put on the list – then its page is shown.
 pub(super) fn get_program(shared: &Shared, id: String) {
     let (offer, base) = {
-        let a = lock(shared);
+        let mut a = lock(shared);
         if !a.updating.is_empty() {
             return a.toast(t!("toast.update.busy"), false);
         }
-        if let Some(listed) = a.entry(&id) {
-            return a.toast(t!("toast.get.listed", name = name_of(listed)), false);
+        if let Some(name) = a.entry(&id).map(name_of) {
+            return a.toast(t!("toast.get.listed", name = name), false);
         }
         match a.catalog.iter().find(|o| o.id == id) {
             Some(offer) => (offer.clone(), a.base.clone()),
@@ -60,7 +60,7 @@ pub(super) fn get_program(shared: &Shared, id: String) {
         })();
         step(None);
         let name = offer.name.get(&i18n::language()).to_string();
-        let a = lock(&shared);
+        let mut a = lock(&shared);
         match result {
             Ok(version) => {
                 a.toast(t!("toast.get.done", name = name, version = version), false);

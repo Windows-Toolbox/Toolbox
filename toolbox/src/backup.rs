@@ -159,17 +159,9 @@ pub struct Plan {
     pub skipped: Vec<Text>,
 }
 
-/// Writes one file the way `kit::settings` does: aside first, then renamed – never half a file.
+/// Writes one file completely or not at all (`kit::file::write`). The error names it.
 pub fn write_file(file: &Path, bytes: &[u8]) -> Result<(), String> {
-    let fail = |e: std::io::Error| format!("{}: {e}", file.display());
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir).map_err(fail)?;
-    }
-    let mut tmp = file.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, bytes).map_err(fail)?;
-    std::fs::rename(&tmp, file).map_err(fail)
+    kit::file::write(file, bytes).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 /// Puts a program's exported files back into its `data\`. Files that are there and not in the zip stay.
