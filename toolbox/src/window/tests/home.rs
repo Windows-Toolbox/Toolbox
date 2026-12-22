@@ -1,11 +1,12 @@
-//! The Overview: what needs attention, the cards, the welcome. The list itself, its order and the five seconds are
-//! tested beside it (`window/home.rs`).
+//! The Overview: what needs attention, the cards, the welcome, "Recently". The list itself, its order and the five seconds
+//! are tested beside it (`window/home.rs`).
 
 use egui::{Rect, ViewportId};
 use kit::proto::Health;
 
 use super::*;
 use crate::library::Files;
+use crate::recent::Message;
 
 const HEADING: &str = "NEEDS ATTENTION";
 
@@ -364,6 +365,286 @@ fn pictures() {
             if warns {
                 warns_since(&mut h, "hardware_monitor", Duration::from_secs(60));
             }
+            results.add(h.try_snapshot(format!("overview_{name}_{theme}")));
+        }
+    }
+}
+
+// ---------- "Recently" ----------
+
+const RECENTLY: &str = "RECENTLY";
+const CLEAR: &str = "Recently: Clear";
+
+fn message(at: &str, text: &str, error: bool) -> Message {
+    Message { time: 1, at: at.into(), text: text.into(), error }
+}
+
+/// Newest first, every other one an error.
+fn messages(count: usize) -> Vec<Message> {
+    (1..=count).map(|i| message(&format!("2026-12-22 19:{:02}", 60 - i), &format!("Message {i:02}"), i % 2 == 1)).collect()
+}
+
+/// As long as the agent lets one be, with a path in it that no line can hold.
+fn long_message() -> Message {
+    let text = format!("Game crashed in C:\\{}. {}", "Nowhere".repeat(12), "Its log says more about it. ".repeat(12));
+    message("2026-12-22 19:31", &text.chars().take(299).chain(['…']).collect::<String>(), true)
+}
+
+fn place(h: &Window, text: &str) -> Rect {
+    h.query_by_label(text).unwrap_or_else(|| panic!("no {text:?}")).rect()
+}
+
+#[test]
+fn recently_stands_below_the_cards() {
+    let (mut h, agent) = open("recent", SIZE, library(collection()), None);
+    assert!(!says(&h, RECENTLY) && h.query_by_label(CLEAR).is_none(), "nothing to tell: no heading, no button");
+    for count in [1, 10] {
+        change(&mut h, |l| l.recent = messages(count));
+        let rows: Vec<Rect> = (1..=count).map(|i| place(&h, &format!("Message {i:02}"))).collect();
+        assert!(rows.windows(2).all(|two| two[0].max.y <= two[1].min.y), "the newest first, one below the other: {rows:?}");
+        let heading = place(&h, RECENTLY);
+        assert!(page_links(&h).iter().all(|card| card.max.y < heading.min.y) && heading.max.y <= rows[0].min.y);
+        // The time stands in the same line, before the text.
+        let time = place(&h, "2026-12-22 19:59");
+        assert!(time.max.x < rows[0].min.x && (time.center().y - rows[0].center().y).abs() < 1.0);
+        assert_eq!(h.query_all_by_label_contains("Message ").count(), count);
+    }
+    h.get_by_role_and_label(Role::Button, CLEAR).scroll_to_me();
+    h.run_steps(8);
+    click(&mut h, Role::Button, CLEAR);
+    assert_eq!(agent.read::<Ask>(), Some(Ask::ClearRecent), "and nothing before");
+    change(&mut h, |l| l.recent.clear());
+    assert!(!says(&h, RECENTLY));
+}
+
+/// The message is there in full, whatever the width; in a narrow window it stands below its time.
+#[test]
+fn a_long_message_is_not_cut() {
+    for (name, size, zoom) in [("recent_long", SIZE, 1.0), ("recent_small", SMALLEST, 1.0), ("recent_large", SMALLEST, 2.0)] {
+        let mut library = Library { recent: vec![long_message()], ..library(vec![demo("demo")]) };
+        library.settings.zoom = zoom;
+        let (mut h, _agent) = open(name, size, library, None);
+        h.get_by_label(&long_message().text).scroll_to_me();
+        h.run_steps(8);
+        let (text, time) = (place(&h, &long_message().text), place(&h, "2026-12-22 19:31"));
+        let bar = h.get_by_role_and_label(Role::Tab, "Overview").rect().max.x;
+        assert!(text.min.x >= bar && text.max.x <= h.ctx.content_rect().max.x, "{name}: {text:?}");
+        // So many lines that all of it has room, with letters no narrower than 4 points.
+        let lines = (text.height() / 15.0).ceil();
+        assert!(lines * text.width() > 300.0 * 4.0, "{name}: {text:?}");
+        assert_eq!(text.min.y >= time.max.y, zoom == 2.0, "{name}: below its time");
+        let galley = |s: &egui::epaint::ClippedShape| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == long_message().text && !t.galley.elided);
+        assert!(h.output().shapes.iter().any(galley), "{name}: drawn with all its words");
+    }
+}
+
+/// What stands under "Needs attention" is not told a second time; when it is gone from there, its row is there.
+#[test]
+fn nothing_stands_on_the_page_twice() {
+    let crashed = Run { running: Some(false), crashed: true, ..Default::default() };
+    let gave_up = Run { gave_up: true, ..crashed.clone() };
+    let cases = [
+        ("crashed", "Demo crashed.", crashed, false),
+        ("gave_up", "Demo crashed three times in ten minutes – the Toolbox no longer starts it by itself. Its log says more.", gave_up, false),
+        ("stuck", "Demo could not be stopped.", Run { running: Some(true), ..Default::default() }, true),
+    ];
+    for (name, text, run, stuck) in cases {
+        let mut program = demo("demo");
+        program.run = run;
+        let stuck = if stuck { ["demo".to_string()].into() } else { Default::default() };
+        let library = Library { recent: vec![message("2026-12-22 19:31", text, true)], stuck, ..library(vec![program]) };
+        let (mut h, _agent) = open(&format!("once_{name}"), SIZE, library, None);
+        assert!(says(&h, HEADING) && !says(&h, RECENTLY), "{name}: its only row stands above");
+        assert_eq!(on_the_page(&h, text), 1, "{name}");
+        // Another message brings the section back, but not this row.
+        change(&mut h, |l| l.recent.insert(0, message("2026-12-22 19:40", "Something else", false)));
+        assert!(says(&h, RECENTLY) && says(&h, "Something else") && !says(&h, "2026-12-22 19:31"), "{name}");
+        assert_eq!(on_the_page(&h, text), 1, "{name}");
+        change(&mut h, |l| {
+            l.programs[0].run = Run { running: Some(false), ..Default::default() };
+            l.stuck.clear();
+        });
+        assert!(!says(&h, HEADING) && says(&h, "2026-12-22 19:31"), "{name}");
+        assert_eq!(on_the_page(&h, text), 1, "{name}: now as a row");
+    }
+}
+
+/// It hangs with its workers off, so it is shown as not running – and still has to be ended.
+#[test]
+fn a_stuck_program_is_named_also_when_it_does_not_run() {
+    let mut program = demo("demo");
+    program.run.running = Some(false);
+    let library = Library { stuck: ["demo".to_string()].into(), ..library(vec![collection().remove(1), program]) };
+    let (mut h, _agent) = open("stuck", SIZE, library, None);
+    assert_eq!(on_the_page(&h, "Not running"), 1, "its card");
+    assert!(place(&h, "Demo could not be stopped.").max.y < place(&h, "Broken crashed.").min.y, "the most urgent first");
+    click_first_link(&mut h, "Demo");
+    assert_eq!(h.state().place, program_page("demo"));
+}
+
+// ---------- the welcome ----------
+
+const FIRST: &str = "Welcome to the Windows Toolbox";
+const USUAL: &str = "No programs yet";
+const CARDS: [&str; 3] = ["Next to the clock", "Closing ends nothing", "A folder that stays"];
+const DONE: &str = "Got it";
+const TRAY: &str = "Open Windows settings";
+
+fn first(programs: Vec<Entry>, awkward_place: bool) -> Library {
+    Library { welcome: true, awkward_place, ..library(programs) }
+}
+
+/// What a button is filled with.
+fn fill_of(h: &Window, button: &str) -> egui::Color32 {
+    let at = h.get_by_role_and_label(Role::Button, button).rect().center();
+    let shapes = h.output().shapes.iter().rev();
+    shapes.filter_map(|s| match &s.shape { egui::Shape::Rect(r) if r.rect.contains(at) => Some(r.fill), _ => None }).next().unwrap()
+}
+
+#[test]
+fn the_first_start_without_a_program() {
+    let (mut h, agent) = open("first_none", SIZE, first(vec![], true), None);
+    let order = [FIRST, "Get programs …", CARDS[0], TRAY, CARDS[1], CARDS[2], DONE];
+    let places = order.map(|text| match text {
+        "Get programs …" => h.get_by_role_and_label(Role::Button, text).rect().min.y,
+        _ => place(&h, text).min.y,
+    });
+    assert!(places.windows(2).all(|two| two[0] < two[1]), "{places:?}");
+    assert!(says(&h, "Small tools for Windows in one place") && !says(&h, USUAL) && !says(&h, "Choose a program's folder"));
+    assert!(says(&h, "The Toolbox is in C:\\Nowhere\\Toolbox right now."));
+    assert_ne!(fill_of(&h, "Get programs …"), fill_of(&h, "Add program…"), "the main thing to do here");
+    assert!(!h.get_by_role_and_label(Role::Button, "Add program…").accesskit_node().is_disabled());
+    // The bottom bar tells what the button opens; a click would open it on this PC.
+    h.get_by_role_and_label(Role::Button, TRAY).hover();
+    h.run_steps(3);
+    assert!(says(&h, "ms-settings:taskbar"));
+    click(&mut h, Role::Button, "Get programs …");
+    assert_eq!((agent.read::<Ask>(), h.state().place.clone()), (Some(Ask::Catalog), Place::Get), "the list is loaded with this click, not before");
+
+    go(&mut h, "Overview");
+    change(&mut h, |l| l.awkward_place = false);
+    assert!(says(&h, CARDS[0]) && says(&h, CARDS[1]) && !says(&h, CARDS[2]), "only where it is good advice");
+}
+
+#[test]
+fn the_first_start_with_programs() {
+    for awkward in [false, true] {
+        let (h, _agent) = open(&format!("first_some_{awkward}"), SIZE, first(collection(), awkward), None);
+        assert!(says(&h, "Running: 1 of 3") && !says(&h, FIRST) && !says(&h, USUAL));
+        assert!(h.query_by_role_and_label(Role::Button, "Get programs …").is_none());
+        let below = page_links(&h).iter().map(|r| r.max.y).fold(0.0, f32::max);
+        assert!(below < place(&h, CARDS[0]).min.y && place(&h, CARDS[1]).max.y < place(&h, DONE).min.y, "after the programs");
+        assert_eq!(says(&h, CARDS[2]), awkward);
+    }
+}
+
+/// Also where the folder would be worth a word: nobody is reminded of it later.
+#[test]
+fn without_the_welcome_all_is_as_before() {
+    for programs in [vec![], collection()] {
+        let none = programs.is_empty();
+        let (h, _agent) = open(&format!("first_not_{none}"), SIZE, Library { awkward_place: true, ..library(programs) }, None);
+        for text in CARDS.into_iter().chain([FIRST, DONE, TRAY]) {
+            assert!(!says(&h, text), "{text}");
+        }
+        assert_eq!(says(&h, USUAL) && says(&h, "Choose a program's folder"), none);
+        if none {
+            assert_eq!(fill_of(&h, "Get programs …"), fill_of(&h, "Add program…"), "both alike");
+        }
+    }
+}
+
+/// It goes only when the agent has noted it.
+#[test]
+fn got_it_ends_the_welcome() {
+    for programs in [vec![], collection()] {
+        let none = programs.is_empty();
+        let (mut h, agent) = open(&format!("first_done_{none}"), SIZE, first(programs, true), None);
+        h.get_by_role_and_label(Role::Button, DONE).scroll_to_me();
+        h.run_steps(8);
+        click(&mut h, Role::Button, DONE);
+        assert_eq!(agent.read::<Ask>(), Some(Ask::Welcomed));
+        assert!(says(&h, DONE));
+        change(&mut h, |l| l.welcome = false);
+        assert!(!says(&h, DONE) && !says(&h, CARDS[0]) && says(&h, USUAL) == none);
+    }
+}
+
+/// Everything the page can hold: the lines above, the welcome, the last messages.
+fn full(programs: Vec<Entry>) -> Library {
+    let mut recent = messages(9);
+    recent.insert(0, long_message());
+    Library { missing: missing(), recent, ..first(programs, true) }
+}
+
+/// Everything to click has a name of its own and stands on the page, Tab reaches it, and no text is wider than the page.
+#[test]
+fn it_fits_and_the_keyboard_reaches_it() {
+    for (name, size, zoom) in [("full", SIZE, 1.0), ("full_small", SMALLEST, 1.0), ("full_200", SIZE, 2.0), ("full_small_200", SMALLEST, 2.0)] {
+        for programs in [vec![], collection()] {
+            let name = format!("{name}_{}", programs.len());
+            let mut library = full(programs);
+            library.settings.zoom = zoom;
+            let (mut h, _agent) = open(&name, size, library, None);
+            h.state_mut().home.conflicts = vec![conflict()];
+            h.run_steps(4);
+            look_over(&h, &name);
+            let screen = h.ctx.content_rect();
+            for label in h.query_all_by_role(Role::Label) {
+                assert!(label.rect().max.x <= screen.max.x + 0.5, "{name}: {:?} at {:?}", label.accesskit_node().label(), label.rect());
+            }
+            let things = things(&h);
+            for button in [TRAY, DONE, CLEAR] {
+                assert!(things.iter().any(|t| t.name == button && t.role == Role::Button && t.enabled), "{name}: {button}");
+            }
+            let reached = tab_round(&mut h);
+            let left_out: Vec<_> = things.iter().filter(|t| t.enabled && !reached.contains(&t.id)).map(|t| &t.name).collect();
+            assert!(left_out.is_empty(), "{name}: Tab does not reach {left_out:?}");
+        }
+    }
+}
+
+/// By keyboard alone, and while lines come and go above.
+#[test]
+fn the_keyboard_presses_the_new_buttons() {
+    let (mut h, agent) = open("first_keys", SIZE, full(vec![]), None);
+    for (button, ask) in [(DONE, Ask::Welcomed), (CLEAR, Ask::ClearRecent)] {
+        h.get_by_role_and_label(Role::Button, button).focus();
+        h.run_steps(8);
+        change(&mut h, |l| l.missing = if l.missing.is_empty() { missing() } else { vec![] });
+        change(&mut h, |l| l.programs = if l.programs.is_empty() { collection() } else { vec![] });
+        assert!(h.get_by_role_and_label(Role::Button, button).accesskit_node().is_focused(), "{button}");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        assert_eq!(agent.read::<Ask>(), Some(ask));
+    }
+}
+
+/// Nothing on it moves by itself.
+#[test]
+fn the_welcome_and_the_messages_sleep() {
+    let (mut h, _agent) = open("first_sleep", SIZE, full(collection()), None);
+    for _ in 0..5 {
+        h.run_steps(1);
+        assert_eq!(next_repaint(&h), Duration::MAX);
+    }
+}
+
+#[test]
+fn pictures_of_the_first_start() {
+    let mut results = egui_kittest::SnapshotResults::new();
+    for theme in ["dark", "light"] {
+        let some = || Library { recent: vec![long_message(), message("2026-12-22 18:02", "Screen Zones crashed and was started again (1 of 3).", false)], ..library(vec![demo("demo")]) };
+        let cases = [
+            ("first", [1000.0, 760.0], 1.0, first(vec![], true)),
+            ("first_some", [1000.0, 760.0], 1.0, Library { welcome: true, ..some() }),
+            ("recent", SIZE, 1.0, some()),
+            ("recent_large", [640.0, 1200.0], 2.0, some()),
+        ];
+        for (name, size, zoom, library) in cases {
+            let mut library = themed(theme, library);
+            library.settings.zoom = zoom;
+            let (mut h, _agent) = open(&format!("{name}-{theme}"), size, library, None);
             results.add(h.try_snapshot(format!("overview_{name}_{theme}")));
         }
     }
