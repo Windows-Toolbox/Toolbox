@@ -280,6 +280,23 @@ fn a_script_on_an_old_list() {
     toolbox.wait_exit();
 }
 
+/// What was said lately and the last crashes lie in a file of their own: the window gets them with the first library, also
+/// about a program that is not there.
+#[test]
+fn what_was_said_lately_reaches_the_window() {
+    let _turn = turn();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let messages = json!([{"time": now, "at": "2026-12-22 19:31", "text": "Fake did not stop.", "error": true}]);
+    let crashes = json!({"fake_kit": {"time": now, "at": "2026-12-22 19:30"}});
+    let file = json!({"messages": messages, "crashes": crashes}).to_string();
+    let mut toolbox = Toolbox::start_with("recent", |root| std::fs::write(root.join("Toolbox/data/recent.json"), &file).unwrap());
+    let (window, first) = toolbox.window();
+    assert_eq!((&first["recent"], &first["crashes"]), (&messages, &crashes));
+    assert_eq!((&first["stuck"], &first["welcome"], &first["awkward_place"]), (&json!([]), &json!(false), &json!(false)));
+    window.send(&json!({"type": "quit"})).unwrap();
+    toolbox.wait_exit();
+}
+
 /// A kit program – played by this test: the agent connects when the program is there, shows its status, passes
 /// language and commands on, notices a crash (the pipe closes without `bye`) and a clean end.
 #[test]

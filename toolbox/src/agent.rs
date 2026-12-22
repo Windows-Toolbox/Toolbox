@@ -22,6 +22,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 use crate::backup::{self, Plan};
 use crate::catalog::{self, Offer};
 use crate::library::{self, Entry, Files, Library, Missing, Run, Target, Updatable, Updating};
+use crate::recent;
 use crate::system::{self, Own, Trace};
 use crate::talk::{Ask, Tell};
 
@@ -84,6 +85,8 @@ struct Agent {
     /// This is the developer's preview (`crate::NEXT`); a test says so without being built as one.
     next: bool,
     settings: Settings<library::Settings>,
+    /// What was said lately, and the last crashes (`data\recent.json`). Nothing writes it yet.
+    recent: Settings<recent::File>,
     /// The Toolbox's folder; stored program folders are relative to it.
     base: PathBuf,
     programs: Vec<Entry>,
@@ -143,7 +146,19 @@ impl Agent {
     }
 
     fn library(&self) -> Library {
-        Library { settings: self.settings.value.clone(), programs: self.programs.clone(), missing: self.missing.clone(), folder: self.base.clone(), data: app::data_dir(), updating: self.updating.clone(), own: self.own.clone(), pid: std::process::id() }
+        Library {
+            settings: self.settings.value.clone(),
+            programs: self.programs.clone(),
+            missing: self.missing.clone(),
+            folder: self.base.clone(),
+            data: app::data_dir(),
+            updating: self.updating.clone(),
+            own: self.own.clone(),
+            pid: std::process::id(),
+            recent: self.recent.value.messages.clone(),
+            crashes: self.recent.value.crashes.clone(),
+            ..Default::default()
+        }
     }
 
     fn tell(&self, msg: &Tell) {
@@ -273,6 +288,7 @@ pub fn run(open: bool) {
     let agent = Agent {
         next: crate::NEXT,
         settings,
+        recent: Settings::load(app::data_dir().join("recent.json")),
         base,
         programs,
         missing,
@@ -415,6 +431,7 @@ mod tests {
         Agent {
             next: false,
             settings: Settings::load(std::env::temp_dir().join("toolbox-agent-test-none.json")),
+            recent: Settings::load(std::env::temp_dir().join("toolbox-agent-test-no-recent.json")),
             base: PathBuf::new(),
             programs,
             missing: vec![],

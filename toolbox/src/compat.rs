@@ -1,7 +1,9 @@
-//! The Toolbox's own files – `programs.json`, its settings – as v1.0.0 and v1.0.1 wrote and read them (DESIGN.md 15).
+//! The Toolbox's own files – `programs.json`, its settings – as v1.0.0 and v1.0.1 wrote and read them (DESIGN.md 15),
+//! and `recent.json`, which came after them.
 //! What programs and Toolbox say to each other is held fast in `kit/tests/formats.rs`.
 //!
-//! **Never regenerate or edit the files in `toolbox/tests/golden`.** They were recorded once, from the code of v1.0.1.
+//! **Never regenerate or edit the files in `toolbox/tests/golden`.** They were recorded once, from the code of v1.0.1 –
+//! `recent.json` from the first code that had it (2026-12-22).
 //! A failing test here does not mean that a file is out of date: it means that the format broke, and that Toolboxes
 //! already installed no longer read the list, or lose settings. Repair the code. There is no switch that writes the
 //! files, on purpose.
@@ -17,6 +19,7 @@ use serde::Serialize;
 
 use crate::catalog::{self, Offer};
 use crate::library::Settings;
+use crate::recent;
 
 /// Copied word for word from the tag v1.0.0: the types, their serde attributes and what those need. Frozen – this is
 /// what is installed out there. Never change it, not even to tidy up.
@@ -193,8 +196,9 @@ fn offers() -> Vec<Offer> {
             description: two("Setzt Spiele rahmenlos in einen festen Bereich des Bildschirms.", "Puts games borderless into a fixed area of the screen."),
             repository: "Windows-Toolbox/Screen-Zones".into(),
             update_key: "03P/g6dXQTOEWT4LCAhPitblYen9X+e3RW/UTLgHheM=".into(),
+            needs: None,
         },
-        Offer { id: "plain".into(), name: two("Schlicht", "Plain"), description: Text::default(), repository: "owner/name".into(), update_key: "abc".into() },
+        Offer { id: "plain".into(), name: two("Schlicht", "Plain"), description: Text::default(), repository: "owner/name".into(), update_key: "abc".into(), needs: None },
     ]
 }
 
@@ -205,6 +209,17 @@ fn settings() -> Settings {
         zoom: 1.25,
         programs: vec!["..\\..\\Hardware Monitor".into(), "D:\\Spiele\\Last Bastion".into()],
         restart_after_crash: vec!["hardware_monitor".into()],
+    }
+}
+
+fn said() -> recent::File {
+    let message = |time, at: &str, text: &str, error| recent::Message { time, at: at.into(), text: text.into(), error };
+    recent::File {
+        messages: vec![
+            message(1798054260, "2026-12-22 19:31", "Screen Zones ist abgestürzt und wurde neu gestartet (1 von 3).", false),
+            message(1797966000, "2026-12-21 18:20", "“Discord Plus” did not stop.\nC:\\Tools", true),
+        ],
+        crashes: [("screen_zones".to_string(), recent::Crash { time: 1798054258, at: "2026-12-22 19:30".into() })].into(),
     }
 }
 
@@ -244,4 +259,13 @@ fn the_golden_settings() {
     assert_eq!((loaded.existed, loaded.value), (true, settings()));
     assert_eq!(serde_json::to_string(&serde_json::from_str::<v1_0_0::Settings>(&line).unwrap()).unwrap(), line, "v1.0.0");
     assert_eq!(serde_json::to_string(&serde_json::from_str::<v1_0_1::Settings>(&line).unwrap()).unwrap(), line, "v1.0.1");
+}
+
+#[test]
+fn the_golden_recent_messages() {
+    let line = golden("recent.json");
+    assert_eq!(serde_json::to_string(&said()).unwrap(), line, "the format broke – repair the code, never the golden file");
+    assert_eq!(serde_json::from_str::<recent::File>(&line).unwrap(), said());
+    let loaded = kit::settings::Settings::<recent::File>::load(golden_file("recent.json"));
+    assert_eq!((loaded.existed, loaded.value), (true, said()));
 }

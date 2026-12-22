@@ -273,6 +273,8 @@ pub(super) fn handle(shared: &Shared, ask: Ask) {
         Ask::Traces { everything } => find_traces(shared, everything),
         Ask::CleanUp { traces } => clean_up(shared, traces),
         Ask::Uninstall => uninstall(shared),
+        // Nothing sends these yet.
+        Ask::ForceEnd { .. } | Ask::ClearRecent | Ask::Welcomed | Ask::Fetch { .. } => {}
         Ask::Window | Ask::Unknown => {}
     }
 }

@@ -2,7 +2,7 @@
 //! manifests say, how a folder is remembered so that moving everything together keeps working.
 //! Plain data and files – no pipes, no windows; the agent holds it, the window gets a copy.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use kit::autostart;
@@ -11,7 +11,7 @@ use kit::proto::Health;
 use kit::{i18n, t};
 use serde::{Deserialize, Serialize};
 
-use crate::known;
+use crate::{known, recent};
 
 /// `data\settings.json` of the Toolbox.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -255,8 +255,9 @@ pub struct Missing {
     pub problem: Problem,
 }
 
-/// Everything the window shows: sent by the agent on every change.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+/// Everything the window shows: sent by the agent on every change. A new field gets `serde(default)`: the agent may be of
+/// an older build (the head of `talk.rs`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Library {
     pub settings: Settings,
     pub programs: Vec<Entry>,
@@ -274,6 +275,22 @@ pub struct Library {
     /// another build than itself (the head of `talk.rs`).
     #[serde(default)]
     pub pid: u32,
+    /// What the Toolbox had to say lately, newest first.
+    #[serde(default)]
+    pub recent: Vec<recent::Message>,
+    /// The last crash of each program, by its id.
+    #[serde(default)]
+    pub crashes: BTreeMap<String, recent::Crash>,
+    /// The programs that did not end when they were asked to, by id.
+    #[serde(default)]
+    pub stuck: BTreeSet<String>,
+    /// The welcome is still to be shown.
+    #[serde(default)]
+    pub welcome: bool,
+    /// The Toolbox lies where things are often cleaned up or copied to the cloud: Downloads, Documents, the desktop,
+    /// OneDrive.
+    #[serde(default)]
+    pub awkward_place: bool,
 }
 
 /// The Toolbox's own id: its manifest lies in its `dist\`, but it does not list itself.

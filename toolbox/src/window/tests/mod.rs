@@ -48,12 +48,10 @@ pub(super) fn library(programs: Vec<Entry>) -> Library {
     Library {
         settings: Settings { language: "en".into(), theme: "dark".into(), zoom: 1.0, ..Default::default() },
         programs,
-        missing: vec![],
         folder: "C:\\Nowhere\\Toolbox".into(),
         data: "C:\\Nowhere\\Toolbox\\data".into(),
-        updating: Default::default(),
-        own: Default::default(),
         pid: std::process::id(),
+        ..Default::default()
     }
 }
 
@@ -153,7 +151,7 @@ fn click_slowly(h: &mut Window, name: &str, last: bool) {
 }
 
 fn offer(id: &str, name: &str) -> Offer {
-    Offer { id: id.into(), name: name.into(), description: "What it does".into(), repository: "o/r".into(), update_key: kit::update::KEY.into() }
+    Offer { id: id.into(), name: name.into(), description: "What it does".into(), repository: "o/r".into(), update_key: kit::update::KEY.into(), needs: None }
 }
 
 /// Programs without a page of their own – a kit program's would show a spinner, and every picture would differ.

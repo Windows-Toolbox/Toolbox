@@ -78,6 +78,15 @@ pub enum Ask {
     Traces { everything: bool },
     /// Remove these traces – what Clean up listed.
     CleanUp { traces: Vec<Trace> },
+    /// "End by force", for a program that did not end when it was asked to (`Library::stuck`). (This and the next three
+    /// were added 2026-12-22; an older agent does not know them.)
+    ForceEnd { id: String },
+    /// "Clear" on the Overview: what was said lately goes, the last crashes stay.
+    ClearRecent,
+    /// "Got it": the welcome is not shown again.
+    Welcomed,
+    /// "Download again": the files of a program whose exe is gone.
+    Fetch { id: String },
     /// Uninstall all: remove every trace, end every program and the Toolbox, open the Toolbox's folder.
     Uninstall,
     #[serde(other)]
@@ -120,6 +129,7 @@ pub enum Tell {
 mod tests {
     use super::*;
     use crate::library::{Entry, Files};
+    use crate::recent;
     use kit::proto::AgentCommand;
 
     /// What programs send (the kit's `AgentCommand`) is what the agent reads.
@@ -136,7 +146,17 @@ mod tests {
 
     #[test]
     fn the_library_travels_as_one_line() {
-        let library = Library { settings: Default::default(), programs: vec![], missing: vec![], folder: "C:\\T".into(), data: "C:\\T\\data".into(), updating: Default::default(), own: Default::default(), pid: std::process::id() };
+        let library = Library {
+            folder: "C:\\T".into(),
+            data: "C:\\T\\data".into(),
+            pid: std::process::id(),
+            recent: vec![recent::Message { time: 1, at: "2026-12-22 19:31".into(), text: "Two\nlines".into(), error: true }],
+            crashes: [("p".to_string(), recent::Crash { time: 1, at: "2026-12-22 19:31".into() })].into(),
+            stuck: ["p".to_string()].into(),
+            welcome: true,
+            awkward_place: true,
+            ..Default::default()
+        };
         let line = serde_json::to_string(&Tell::Library(library.clone())).unwrap();
         assert!(!line.contains('\n'));
         assert_eq!(serde_json::from_str::<Tell>(&line).unwrap(), Tell::Library(library));
@@ -162,7 +182,8 @@ mod tests {
         let [script, program] = &library.programs[..] else { panic!() };
         assert!(script.manifest.is_script() && script.kind == kit::manifest::Kind::Exe && script.exe().is_none());
         assert_eq!((script.run.running, program.id(), program.kind), (Some(true), "p", kit::manifest::Kind::Kit));
-        assert_eq!((library.pid, library.updating.len()), (0, 0));
+        assert_eq!((library.pid, library.updating.len(), library.recent.len(), library.crashes.len(), library.stuck.len()), (0, 0, 0, 0, 0));
+        assert!(!library.welcome && !library.awkward_place);
     }
 
     /// The agent may be of the build before (the head of this file): what it does not send yet has its default.
@@ -171,9 +192,11 @@ mod tests {
         let manifest = kit::manifest::Manifest::parse(r#"{"id":"p","name":"P","exe":"P.exe","protocol":1}"#).unwrap();
         let files = Files { looked: true, start_missing: true, ..Default::default() };
         let entry = Entry { stored: "P".into(), folder: "C:\\P".into(), home: "C:\\P".into(), kind: manifest.kind(), manifest, run: Default::default(), autostart: None, files };
-        let mut library = Library { settings: Default::default(), programs: vec![entry], missing: vec![], folder: "C:\\T".into(), data: "C:\\T\\data".into(), updating: Default::default(), own: Default::default(), pid: std::process::id() };
+        let mut library = Library { programs: vec![entry], folder: "C:\\T".into(), data: "C:\\T\\data".into(), pid: std::process::id(), ..Default::default() };
         let mut line = serde_json::to_value(Tell::Library(library.clone())).unwrap();
-        assert!(line.as_object_mut().unwrap().remove("pid").is_some());
+        for field in ["pid", "recent", "crashes", "stuck", "welcome", "awkward_place"] {
+            assert!(line.as_object_mut().unwrap().remove(field).is_some(), "{field}");
+        }
         assert!(line["programs"][0].as_object_mut().unwrap().remove("files").is_some());
         library.pid = 0;
         library.programs[0].files = Files::default();
