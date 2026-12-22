@@ -1,6 +1,48 @@
 //! The connection to the program whose page is shown.
 
+use kit::ui::frame::PageState;
+
 use super::*;
+
+/// The connection to the kit program whose page is shown.
+#[derive(Default)]
+pub(super) struct PageLink {
+    /// The program's id; empty while no kit program's page is shown.
+    pub id: String,
+    /// Counts the connections made: a reader thread whose number is no longer the current one keeps quiet.
+    pub serial: u64,
+    pub conn: Option<Arc<Conn>>,
+    pub page: Option<Page>,
+    pub connecting: bool,
+    /// When the connection ended or could not be made.
+    pub lost: Option<Instant>,
+    /// Attempts in a row that brought no page.
+    pub tries: u32,
+}
+
+/// So many attempts in a row, then the window says that no page came.
+const TRIES: u32 = 3;
+
+impl PageLink {
+    /// The page of this program, as far as it is here. For one frame after another program was chosen the page is still
+    /// the old one's and must not be drawn under the new one's name.
+    pub fn shown(&self, id: &str) -> (PageState, Option<Page>) {
+        if self.id != id {
+            return (PageState::Loading, None);
+        }
+        match &self.page {
+            Some(page) => (PageState::Here, Some(page.clone())),
+            None if self.conn.is_none() && !self.connecting && self.tries >= TRIES => (PageState::Failed, None),
+            None => (PageState::Loading, None),
+        }
+    }
+
+    /// "Try again": `keep_page` connects in the next frame.
+    pub fn retry(&mut self) {
+        self.tries = 0;
+        self.lost = None;
+    }
+}
 
 pub(super) fn page_hello(look: &Look) -> ToolboxHello {
     ToolboxHello { protocol: PROTOCOL, language: look.language.clone(), theme: look.theme.clone(), zoom: look.zoom, want: vec![Want::Page], exe: String::new() }
@@ -61,15 +103,15 @@ pub(super) fn open_page(shared: &Arc<Mutex<Shared>>, ctx: &egui::Context, entry:
 }
 
 impl App {
-    /// Another page is about to be shown – this program's, or none (the settings; the window closes): what is still
+    /// Another page is about to be shown – this program's, or none (the Overview, the settings; the window closes): what is still
     /// being typed on the page before goes to the program it was typed for. Its connection is still there,
     /// `keep_page` closes it after this.
     pub(super) fn turn_to(&mut self, entry: Option<&Entry>) {
-        if self.viewed.as_ref().map(|(id, _)| id.as_str()) == entry.map(|e| e.id()) {
+        if self.program.viewed.as_ref().map(|(id, _)| id.as_str()) == entry.map(|e| e.id()) {
             return;
         }
-        let typed = self.view.leave();
-        if let Some((id, kind)) = std::mem::replace(&mut self.viewed, entry.map(|e| (e.id().to_string(), e.kind))) {
+        let typed = self.program.view.leave();
+        if let Some((id, kind)) = std::mem::replace(&mut self.program.viewed, entry.map(|e| (e.id().to_string(), e.kind))) {
             self.send_from_page(&id, kind, typed);
         }
     }
@@ -106,7 +148,7 @@ impl App {
             if let Some(entry) = want {
                 open_page(&self.shared, ctx, entry, &look);
             }
-        } else if let (Some(entry), None, false, true) = (want, &s.page.conn, s.page.connecting, s.page.tries < 3) {
+        } else if let (Some(entry), None, false, true) = (want, &s.page.conn, s.page.connecting, s.page.tries < TRIES) {
             // The program ended (a restart, a crash): look for it again after a moment.
             const PAUSE: Duration = Duration::from_secs(1);
             let since = s.page.lost.map_or(PAUSE, |t| t.elapsed());

@@ -1,10 +1,11 @@
-//! The window role (DESIGN.md 8): tabs per category, the programs of the tab on the left, the chosen program's
-//! page on the right – inside the Toolbox's frame (status, start/stop, folder). A process of its own that exists
-//! only while the window is open.
+//! The window role (DESIGN.md 8): the bar at the left with the places to go – Overview, the programs in their groups,
+//! "Get programs", settings – and the chosen place beside it. A process of its own that exists only while the window is
+//! open.
 //!
 //! What it shows comes from the agent (the library, pushed on every change) and, for a kit program, from the
 //! program itself (its page). What the user does goes back the same two ways. No code of any program runs here.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -18,6 +19,7 @@ use kit::page::Page;
 use kit::proto::{Command, PROTOCOL, State, ToolboxHello, Want};
 use kit::ui::{self, PageView, Toast, WindowPlace};
 use kit::{app, i18n, process, t};
+use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
 use crate::backup::Plan;
 use crate::catalog::Offer;
@@ -25,33 +27,32 @@ use crate::library::{self, Added, Conflict, Entry, Library, Problem, Target, Upd
 use crate::system::Trace;
 use crate::talk::{Ask, Tell};
 
-mod catalog;
-mod gear;
+mod developer;
+mod facts;
+mod get;
+mod groups;
+mod home;
 mod import;
 mod link;
-mod list;
 mod program;
+mod settings;
+mod side;
 
-use link::page_hello;
-use list::{category, category_label, tabs};
-use program::update_button;
+use link::{PageLink, page_hello};
 
 const TITLE: &str = crate::NAME;
+/// How large the window opens (points) until it remembers a place of its own, and how small it can be made.
+const SIZE: [f32; 2] = [1000.0, 660.0];
+const SMALLEST: [f32; 2] = [640.0, 400.0];
 
-/// The connection to the kit program whose page is shown.
-#[derive(Default)]
-struct PageLink {
-    /// The program's id; empty while no kit program's page is shown.
-    id: String,
-    /// Counts the connections made: a reader thread whose number is no longer the current one keeps quiet.
-    serial: u64,
-    conn: Option<Arc<Conn>>,
-    page: Option<Page>,
-    connecting: bool,
-    /// When the connection ended or could not be made.
-    lost: Option<Instant>,
-    /// Attempts in a row that brought no page.
-    tries: u32,
+/// What the window shows beside the bar at the left.
+#[derive(Clone, Debug, PartialEq)]
+enum Place {
+    Overview,
+    /// The page of the program with this id.
+    Program(String),
+    Get,
+    Settings,
 }
 
 /// What the reader threads hand to the window.
@@ -89,36 +90,50 @@ struct App {
     zoom_changed: Option<Instant>,
     /// The zoom before rounding, while Ctrl + wheel turns it.
     zoom_exact: f32,
-    /// The program whose page is shown.
-    selected: Option<String>,
-    /// A program to select as soon as the library knows it (`show <id>`, a start with an id).
+    place: Place,
+    /// A program to go to as soon as a library is there (`show <id>`, a start with an id).
     wanted: Option<String>,
-    /// The category whose programs are listed.
-    tab: String,
-    /// The Toolbox's own settings are shown instead of a program's page.
-    gear: bool,
-    view: PageView,
-    /// The program whose page `view` draws.
-    viewed: Option<(String, Kind)>,
+    /// The agent is of an older build than this window (`agent_is_older`) – looked at once, with the first library.
+    older_agent: Option<bool>,
     toast: Toast,
-    /// "Add program…" found programs that are on the list already, from another folder.
-    conflicts: Vec<Conflict>,
-    /// The folder dialog is open.
+    /// A file dialog is open.
     picking: Arc<AtomicBool>,
-    /// "Get programs" is open in the gear …
-    catalog_open: bool,
-    /// … with this list – `None` while it loads.
-    catalog: Option<Result<Vec<Offer>, String>>,
-    /// An import waiting to be confirmed (or why the chosen file cannot be imported).
-    plan: Option<Result<Plan, String>>,
-    /// Clean up (`false`) or Uninstall all (`true`) waiting to be confirmed, with what it would remove.
-    traces: Option<(bool, Vec<Trace>)>,
+    home: home::State,
+    program: program::State,
+    get: get::State,
+    settings: settings::State,
+    import: import::State,
+    developer: developer::State,
     first_frame: bool,
+}
+
+/// Is the agent with this process id of an older build than the window, whose exe is `exe`? After `build.ps1` or an
+/// update the old agent runs on from the exe that was put aside, and opens its windows with the new one (the head of
+/// `talk.rs`). 0: an agent from before it said its id. A version would not tell: a rebuilt one has the same.
+fn agent_is_older(pid: u32, exe: &Path) -> bool {
+    pid == 0 || process::runs_from(pid, exe) == Some(false)
 }
 
 fn muted_label(ui: &mut egui::Ui, text: impl Into<String>) {
     let color = ui::muted(ui);
     ui.label(RichText::new(text).color(color));
+}
+
+/// Something to look after, in one line.
+fn warning(ui: &mut egui::Ui, text: impl AsRef<str>) {
+    ui::status_line(ui, ui::Shape::Diamond, ui::Tone::Warn, text.as_ref());
+}
+
+/// What a screen reader calls a button, where its label alone does not say enough: "✕", or "Start" on one of many cards.
+fn named(ui: &egui::Ui, button: &egui::Response, role: egui::Role, name: &str) {
+    button.widget_info(|| egui::WidgetInfo::labeled(role, ui.is_enabled() && button.enabled(), name));
+}
+
+/// The ✕ that takes `what` off the list.
+fn remove_button(ui: &mut egui::Ui, what: &str) -> egui::Response {
+    let button = ui.small_button("✕").on_hover_text(t!("page.remove.hint"));
+    named(ui, &button, egui::Role::Button, &format!("{what}: {}", t!("page.remove")));
+    button
 }
 
 /// A button that opens a file, a folder or an address – the bottom bar shows which while the mouse is over it.
@@ -131,14 +146,31 @@ fn open_button(ui: &mut egui::Ui, label: String, target: &str) {
 }
 
 impl App {
-    fn ask(&self, ask: Ask) {
-        let _ = self.agent.send(&ask);
+    /// `wanted`: the program whose page it opens on, else the Overview.
+    fn new(shared: Arc<Mutex<Shared>>, agent: Arc<Conn>, wanted: Option<String>) -> Self {
+        Self {
+            shared,
+            agent,
+            look: None,
+            zoom_changed: None,
+            zoom_exact: 1.0,
+            place: Place::Overview,
+            wanted,
+            older_agent: None,
+            toast: Toast::default(),
+            picking: Arc::default(),
+            home: Default::default(),
+            program: Default::default(),
+            get: Default::default(),
+            settings: Default::default(),
+            import: Default::default(),
+            developer: Default::default(),
+            first_frame: true,
+        }
     }
 
-    fn select(&mut self, entry: &Entry) {
-        self.selected = Some(entry.id().to_string());
-        self.tab = category(entry).to_string();
-        self.gear = false;
+    fn ask(&self, ask: Ask) {
+        let _ = self.agent.send(&ask);
     }
 
     /// A new language, theme or zoom: applied here at once, told to the agent (which tells every running
@@ -185,34 +217,43 @@ impl App {
         }
     }
 
-    /// Takes what the reader threads brought. `None` until the first library is there.
-    fn take_news(&mut self, ctx: &egui::Context) -> Option<(Arc<Library>, Option<(String, Page)>, bool)> {
+    /// What must not wait for the window to be drawn: eframe does not draw a minimised one, it only calls `logic`. The
+    /// agent has ended – or it asks the window to come back.
+    fn hear(&mut self, ctx: &egui::Context) {
         let mut s = lock(&self.shared);
         if s.closed {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
+        if let Some(id) = s.show.take() {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+            self.wanted = id.or(self.wanted.take());
+        }
+    }
+
+    /// Takes what the reader threads brought. `None` until the first library is there.
+    fn take_news(&mut self, ctx: &egui::Context) -> Option<Arc<Library>> {
+        let mut s = lock(&self.shared);
         for (text, error) in s.toasts.drain(..) {
             self.toast.show(text, error);
         }
-        let show = s.show.take();
         let added = s.added.take();
         if let Some(catalog) = s.catalog.take() {
-            self.catalog = Some(catalog);
+            self.get.list = Some(catalog);
         }
         if let Some(plan) = s.plan.take() {
-            self.plan = Some(plan);
+            self.import.plan = Some(plan);
         }
         if let Some(traces) = s.traces.take() {
-            self.traces = Some(traces);
+            self.settings.traces = Some(traces);
         }
         if std::mem::take(&mut s.imported) {
             self.look = None;
         }
-        let library = s.library.clone()?;
-        // The page together with the program it belongs to: for one frame after another program was chosen, the
-        // old one's page is still here and must not be drawn under the new one's name.
-        let page = s.page.page.clone().map(|page| (s.page.id.clone(), page));
-        let page_failed = s.page.conn.is_none() && !s.page.connecting && s.page.tries >= 3;
+        let Some(library) = s.library.clone() else {
+            s.added = added;
+            return None;
+        };
         drop(s);
 
         if self.look.is_none() {
@@ -222,36 +263,35 @@ impl App {
             ui::theme(ctx, &settings.theme, settings.zoom);
             i18n::set_language(&settings.language);
         }
-        if let Some(id) = show {
-            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(ViewportCommand::Focus);
-            self.wanted = id.or(self.wanted.take());
+        if self.older_agent.is_none() {
+            self.older_agent = Some(std::env::current_exe().is_ok_and(|exe| agent_is_older(library.pid, &exe)));
         }
         if let Some(added) = added {
             self.added(added);
         }
-        if let Some(entry) = self.wanted.as_ref().and_then(|id| library.programs.iter().find(|e| e.id() == id)) {
-            self.select(entry);
-            self.wanted = None;
+        let listed = |id: &str| library.programs.iter().any(|e| e.id() == id);
+        if let Some(id) = self.wanted.take() {
+            // Judged now, not kept: a program that comes later would take the page away from under the user.
+            self.place = if listed(&id) {
+                Place::Program(id)
+            } else {
+                self.toast.show(t!("toast.not_listed"), false);
+                Place::Overview
+            };
         }
-        // The selection must be a program of the shown tab; the tab must exist.
-        let in_tab = |e: &&Entry| category(e) == self.tab;
-        if !self.selected.as_ref().is_some_and(|id| library.programs.iter().filter(in_tab).any(|e| e.id() == id)) {
-            let first_tab = tabs(&library).first().map(|t| t.to_string());
-            let in_first_tab = |e: &&Entry| Some(category(e)) == first_tab.as_deref();
-            match library.programs.iter().find(in_tab).or_else(|| library.programs.iter().find(in_first_tab)) {
-                Some(entry) => {
-                    self.selected = Some(entry.id().to_string());
-                    self.tab = category(entry).to_string();
-                }
-                None => self.selected = None,
-            }
+        // The program that is shown was taken off the list.
+        if matches!(&self.place, Place::Program(id) if !listed(id)) {
+            self.place = Place::Overview;
         }
-        Some((library, page, page_failed))
+        Some(library)
     }
 }
 
 impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.hear(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.frame(ui);
     }
@@ -271,99 +311,58 @@ impl App {
             ui::use_program_icon();
         }
         ui::focus_frame(&ctx);
-        let Some((library, page, page_failed)) = self.take_news(&ctx) else {
+        let new_look = self.look.is_none();
+        let Some(library) = self.take_news(&ctx) else {
             egui::CentralPanel::default().show(ui, |ui| ui.spinner());
             return;
         };
-        self.zoom(&ctx);
-        let language = i18n::language();
-
-        let tabs = tabs(&library);
-
-        // Like the editor's module bar: the categories on the left, the Toolbox's own settings on the right.
-        egui::Panel::top("tabs").show(ui, |ui| {
-            ui.add_space(3.0);
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let (gear, tab) = (self.gear, self.tab.clone());
-            let (tab_clicked, gear_clicked) = egui::Sides::new().show(
-                ui,
-                |ui| {
-                    let mut clicked = None;
-                    for key in &tabs {
-                        if ui::bar_button(ui, category_label(key, &library, &language), !gear && tab == *key).clicked() {
-                            clicked = Some(key.to_string());
-                        }
-                    }
-                    clicked
-                },
-                |ui| ui::bar_button(ui, t!("tray.settings"), gear).on_hover_text(t!("gear.title")).clicked(),
-            );
-            if let Some(key) = tab_clicked {
-                self.tab = key;
-                self.gear = false;
-            }
-            if gear_clicked {
-                self.gear = !self.gear;
-            }
-            ui.add_space(3.0);
-        });
-
-        // Like the editor's status line. Left, like a browser's status bar: what the button under the mouse opens –
-        // otherwise the last message. Right: how many programs run, the size, the version.
-        egui::Panel::bottom("bar").show(ui, |ui| {
-            egui::Sides::new().shrink_left().truncate().show(
-                ui,
-                |ui| match ui::hovered_target(&ctx) {
-                    Some(target) => muted_label(ui, target),
-                    None => self.toast.ui(ui),
-                },
-                |ui| {
-                    // From the right edge leftwards.
-                    muted_label(ui, format!("v{}", crate::META.version));
-                    ui.separator();
-                    ui.label(t!("gear.zoom", percent = (ctx.zoom_factor() * 100.0).round()));
-                    if !library.programs.is_empty() {
-                        ui.separator();
-                        let running = library.programs.iter().filter(|e| e.run.running == Some(true)).count();
-                        ui.label(t!("bar.running", running = running, all = library.programs.len()));
-                    }
-                },
-            );
-        });
-
-        if !library.programs.is_empty() {
-            egui::Panel::left("programs").default_size(210.0).show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                    ui.add_space(4.0);
-                    let mut clicked = None;
-                    for entry in library.programs.iter().filter(|e| category(e) == self.tab) {
-                        let (dot, color) = match (entry.run.crashed, entry.run.running) {
-                            (true, _) => ("⚠", ui::bad(ui)),
-                            (_, Some(true)) => ("●", ui::health_color(ui, entry.run.state)),
-                            _ => ("○", ui::muted(ui)),
-                        };
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(dot).color(color));
-                            let chosen = !self.gear && self.selected.as_deref() == Some(entry.id());
-                            if ui.selectable_label(chosen, entry.manifest.name.get(&language)).clicked() {
-                                clicked = Some(entry);
-                            }
-                        });
-                    }
-                    if let Some(entry) = clicked {
-                        self.select(entry);
-                    }
-                });
-            });
+        // The size from the settings counts from the next frame on: until then it would look as if the user had changed it,
+        // and "Size …" would take the place of the first message.
+        if !new_look {
+            self.zoom(&ctx);
         }
 
-        let shown = if self.gear { None } else { self.selected.as_ref().and_then(|id| library.programs.iter().find(|e| e.id() == id)) };
+        // Like a browser's status bar: what the button under the mouse opens – otherwise the last message.
+        egui::Panel::bottom("bar").show(ui, |ui| {
+            // As high with a message as without.
+            ui.set_min_height(ui.text_style_height(&egui::TextStyle::Body).ceil());
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+            match ui::hovered_target(&ctx) {
+                Some(target) => muted_label(ui, target),
+                None => self.toast.ui(ui),
+            }
+        });
+        self.side_bar(ui, &library);
+
+        // Only now: a click in the side bar has changed the place.
+        let place = self.place.clone();
+        let shown = match &place {
+            Place::Program(id) => library.programs.iter().find(|e| e.id() == id),
+            _ => None,
+        };
         self.turn_to(shown);
+        if place != Place::Settings {
+            self.developer.leave();
+        }
         egui::CentralPanel::default().show(ui, |ui| {
-            ui::page_scroll(ui, |ui| match shown {
-                _ if self.gear => self.gear_page(ui, &library),
-                Some(entry) => self.program_page(ui, entry, &library, page.as_ref().filter(|(id, _)| id == entry.id()).map(|(_, page)| page), page_failed),
-                None => self.welcome(ui, &library),
+            // Every place keeps its own scroll position.
+            ui.push_id(format!("{place:?}"), |ui| {
+                ui::page_scroll(ui, |ui| {
+                    if self.older_agent == Some(true) {
+                        ui::notice(ui, ui::Tone::Accent, &t!("note.new_build"), |ui| {
+                            if ui.button(t!("toolbox.restart")).clicked() {
+                                self.ask(Ask::RestartToolbox);
+                            }
+                        });
+                        ui.add_space(8.0);
+                    }
+                    match (&place, shown) {
+                        (_, Some(entry)) => self.program_page(ui, entry, &library),
+                        (Place::Get, _) => self.get_page(ui, &library),
+                        (Place::Settings, _) => self.settings_page(ui, &library),
+                        (Place::Overview | Place::Program(_), None) => self.overview(ui, &library),
+                    }
+                });
             });
         });
 
@@ -379,7 +378,8 @@ struct Placed {
 }
 
 impl eframe::App for Placed {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.app.logic(ctx, frame);
         self.place.note(ctx);
     }
 
@@ -400,8 +400,8 @@ pub fn run(wanted: Option<String>) {
     let Ok(agent) = ipc::connect(crate::PIPE) else {
         return app::log("the window was started without an agent");
     };
-    let (viewport, place) = ui::viewport_remembered(TITLE, [980.0, 640.0], &app::data_dir().join("window.json"));
-    let viewport = viewport.with_min_inner_size([640.0, 400.0]);
+    let (viewport, place) = ui::viewport_remembered(TITLE, SIZE, &app::data_dir().join("window.json"));
+    let viewport = viewport.with_min_inner_size(SMALLEST);
 
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
     let result = eframe::run_native(
@@ -444,27 +444,7 @@ pub fn run(wanted: Option<String>) {
             // theme, instead of a dark flash in a light window.
             let _ = has_first.recv_timeout(Duration::from_millis(500));
             ui::theme(&ctx, "dark", 1.0);
-            let app = App {
-                shared,
-                agent,
-                look: None,
-                zoom_changed: None,
-                zoom_exact: 1.0,
-                selected: None,
-                wanted,
-                tab: String::new(),
-                gear: false,
-                view: PageView::default(),
-                viewed: None,
-                toast: Toast::default(),
-                conflicts: vec![],
-                picking: Arc::new(AtomicBool::new(false)),
-                catalog_open: false,
-                catalog: None,
-                plan: None,
-                traces: None,
-                first_frame: true,
-            };
+            let app = App::new(shared, agent, wanted);
             Ok(Box::new(Placed { app, place }))
         }),
     );
