@@ -21,10 +21,11 @@ pub(super) struct Known<'a> {
     log: PathBuf,
     settings_file: PathBuf,
     own_window: bool,
+    older_agent: bool,
 }
 
 impl<'a> Known<'a> {
-    /// `older_agent`: it does not know "Open" (`Ask::Open`), so the main button stays "Stop".
+    /// `older_agent`: it does not know "Open" (`Ask::Open`), so the main button stays "Stop". Nor can it load files again.
     pub fn of(entry: &'a Entry, library: &Library, older_agent: bool) -> Self {
         let exe = entry.exe();
         Self {
@@ -38,6 +39,7 @@ impl<'a> Known<'a> {
             log: entry.log(),
             settings_file: crate::backup::settings_file(entry),
             own_window: entry.own_window() && !older_agent,
+            older_agent,
         }
     }
 
@@ -80,17 +82,22 @@ impl<'a> Known<'a> {
         }
     }
 
-    /// With what only the program's own page shows: updates and the switches.
-    pub fn on_page(&self, library: &Library, page: PageState) -> Facts<'_> {
+    /// With what only the program's own page shows: updates, the switches, what went wrong.
+    pub fn on_page<'b>(&'b self, library: &'b Library, page: PageState) -> Facts<'b> {
         let updatable = self.entry.updatable();
         // Also before anybody has looked where it lies: the head would else change when that is known.
         let steps = updatable != Updatable::Built && self.entry.target().has_source();
+        let fetch = self.missing.is_some() && updatable == Updatable::Yes && !self.older_agent;
         Facts {
             steps: if steps { self.steps.get_or_init(usual_steps) } else { &[] },
             // One update at a time.
             can_update: updatable == Updatable::Yes && library.updating.is_empty(),
             update_waits: updatable == Updatable::Yes && !library.updating.is_empty(),
+            can_fetch: fetch && library.updating.is_empty(),
+            fetch_waits: fetch && !library.updating.is_empty(),
             built_here: updatable == Updatable::Built,
+            stuck: library.stuck.contains(self.entry.id()),
+            last_crash: library.crashes.get(self.entry.id()).map(|crash| crash.at.as_str()).filter(|at| !at.is_empty()),
             autostart: self.entry.has_autostart().then(|| autostart(self.entry)),
             restart_after_crash: self.entry.restart_after_crash(&library.settings),
             page,
@@ -151,6 +158,8 @@ pub(super) fn act(entry: &Entry, event: Event) -> Option<Act> {
         Event::SettingsFile => Act::Open(crate::backup::settings_file(entry)),
         Event::Readme => Act::Open(entry.files.readme.clone()?),
         Event::Retry => Act::Retry,
+        Event::ForceEnd => Act::Ask(Ask::ForceEnd { id }),
+        Event::Fetch => Act::Ask(Ask::Fetch { id }),
     })
 }
 
@@ -199,6 +208,7 @@ mod tests {
     use super::super::tests::{entry, library};
     use super::*;
     use crate::library::{Files, Run};
+    use crate::recent::Crash;
 
     const DEMO: &str = r#"{"id":"demo","name":{"de":"Name","en":"Name"},"version":"1.2","description":"Words","exe":"D.exe","protocol":1,"background":true,"window":true}"#;
 
@@ -293,6 +303,60 @@ mod tests {
         assert!(facts.built_here && !facts.can_update && !facts.update_waits && facts.steps.is_empty());
     }
 
+    /// The files can be loaded again if one is missing, there is a place to get them from, nothing else is loaded just now
+    /// and the agent knows the click.
+    #[test]
+    fn what_can_be_fetched() {
+        let mut e = demo(Run::default());
+        e.manifest.repository = Some("o/r".into());
+        e.manifest.update_key = Some(kit::update::KEY.into());
+        e.files = Files { looked: true, start_missing: true, ..Default::default() };
+        let can = |e: &Entry, library: &Library, older_agent| {
+            let known = Known::of(e, library, older_agent);
+            let facts = known.on_page(library, PageState::NotNeeded);
+            (facts.can_fetch, facts.fetch_waits)
+        };
+        let still = library(vec![]);
+        assert_eq!(can(&e, &still, false), (true, false));
+        assert_eq!(can(&e, &still, true), (false, false), "an older agent");
+        for id in ["demo", "other"] {
+            let mut busy = still.clone();
+            busy.updating.insert(id.into(), Updating::Checking);
+            assert_eq!(can(&e, &busy, false), (false, true), "{id} is being loaded");
+            assert_eq!(can(&e, &busy, true), (false, false));
+        }
+        let with = |change: &dyn Fn(&mut Entry)| {
+            let mut e = e.clone();
+            change(&mut e);
+            can(&e, &still, false)
+        };
+        assert_eq!(with(&|e| e.files.start_missing = false), (false, false), "it is there");
+        assert_eq!(with(&|e| e.files.built = true), (false, false), "built here");
+        assert_eq!(with(&|e| e.manifest.repository = None), (false, false), "it names no source");
+        assert_eq!(with(&|e| e.manifest.update_key = None), (false, false), "it names no key");
+        assert_eq!(with(&|e| e.run.running = Some(true)), (true, false), "it runs on without the file");
+    }
+
+    #[test]
+    fn what_went_wrong() {
+        let e = demo(Run { running: Some(false), ..Default::default() });
+        let known = |library: &Library| {
+            let known = Known::of(&e, library, false);
+            let facts = known.on_page(library, PageState::NotNeeded);
+            (facts.stuck, facts.last_crash.map(String::from))
+        };
+        let mut library = library(vec![]);
+        assert_eq!(known(&library), (false, None));
+        library.stuck.insert("other".into());
+        library.crashes.insert("other".into(), Crash { time: 1, at: "2026-12-22 19:31".into() });
+        assert_eq!(known(&library), (false, None), "that was another program");
+        library.stuck.insert("demo".into());
+        library.crashes.insert("demo".into(), Crash { time: 1, at: "2026-12-22 19:32".into() });
+        assert_eq!(known(&library), (true, Some("2026-12-22 19:32".into())));
+        library.crashes.insert("demo".into(), Crash::default());
+        assert_eq!(known(&library), (true, None), "nobody knows when");
+    }
+
     #[test]
     fn what_every_click_means() {
         let mut e = demo(Run::default());
@@ -311,6 +375,8 @@ mod tests {
             (Event::Log, Act::Open("C:\\Nowhere\\Demo\\dist\\data\\log.txt".into())),
             (Event::SettingsFile, Act::Open("C:\\Nowhere\\Demo\\dist\\data\\settings.json".into())),
             (Event::Retry, Act::Retry),
+            (Event::ForceEnd, Act::Ask(Ask::ForceEnd { id: id() })),
+            (Event::Fetch, Act::Ask(Ask::Fetch { id: id() })),
         ];
         for (event, what) in expected {
             assert_eq!(act(&e, event), Some(what));

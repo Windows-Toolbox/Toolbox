@@ -6,6 +6,7 @@ use kit::ui::frame::PageState;
 
 use super::*;
 use crate::library::Files;
+use crate::recent::Crash;
 
 /// Every kind of block once, and each way a choice and a button can look.
 fn every_block() -> Page {
@@ -518,6 +519,180 @@ fn a_missing_exe_is_said_once() {
     assert!(attempts(&h) > 1);
 }
 
+/// A program that can be updated, with all its files.
+fn with_source(run: Run, files: Files) -> Entry {
+    let mut demo = demo_background();
+    demo.manifest.repository = Some("o/r".into());
+    demo.manifest.update_key = Some(kit::update::KEY.into());
+    Entry { run, files, ..demo }
+}
+
+fn gone() -> Files {
+    Files { start_missing: true, ..all_files() }
+}
+
+fn stuck(entry: Entry) -> Library {
+    let id = entry.id().to_string();
+    Library { stuck: [id].into(), ..library(vec![entry]) }
+}
+
+fn has_button(h: &Window, name: &str) -> bool {
+    h.query_by_role_and_label(Role::Button, name).is_some()
+}
+
+/// It did not end when it was asked to: the red button is there whether it is shown as running or not, asks nothing more,
+/// and goes when the agent says that the program has ended. Another program's page does not have it.
+#[test]
+fn a_program_that_does_not_end_can_be_ended_by_force() {
+    const TEXT: &str = "Demo does not react to being stopped.";
+    let id = || "frame_demo".to_string();
+    for (name, run) in [("stuck_runs", running("52 °C")), ("stuck_stopped", stopped())] {
+        let mut library = stuck(with_source(run, all_files()));
+        library.programs.extend(collection());
+        let (mut h, agent) = open(name, SIZE, library, Some("frame_demo"));
+        assert!(says(&h, TEXT), "{name}");
+        look_over(&h, name);
+        click(&mut h, Role::Button, "End by force");
+        assert_eq!(agent.read::<Ask>(), Some(Ask::ForceEnd { id: id() }), "{name}");
+        go(&mut h, "Rayman");
+        assert!(!says(&h, TEXT) && !has_button(&h, "End by force"));
+        go(&mut h, "Demo");
+        change(&mut h, |l| l.stuck.clear());
+        assert!(!says(&h, TEXT) && !has_button(&h, "End by force"), "{name}: it has ended");
+        // One click, one line to the agent.
+        choose(&mut h, "Remove from the list …");
+        h.run_steps(4);
+        click_slowly(&mut h, "Remove from the list", false);
+        assert_eq!(agent.read::<Ask>(), Some(Ask::Remove { stored: "C:\\Nowhere\\Demo".into() }), "{name}");
+    }
+}
+
+/// Without its exe a program can be loaded again, running or not – but not while something is being loaded, not without a
+/// place to get it from, not one that is built here, and not by an agent that does not know the click.
+#[test]
+fn a_program_without_its_exe_can_be_downloaded_again() {
+    const BUTTON: &str = "Download again";
+    let fetch = || Some(Ask::Fetch { id: "frame_demo".into() });
+    for (name, run) in [("fetch", stopped()), ("fetch_runs", running(""))] {
+        let (mut h, agent) = open(name, SIZE, library(vec![with_source(run, gone())]), Some("frame_demo"));
+        assert!(says(&h, "C:\\Nowhere\\Demo\\D.exe is missing. A virus scanner may have removed it."), "{name}");
+        look_over(&h, name);
+        click(&mut h, Role::Button, BUTTON);
+        assert_eq!(agent.read::<Ask>(), fetch(), "{name}");
+        for id in ["frame_demo", "other"] {
+            change(&mut h, |l| drop(l.updating.insert(id.into(), Updating::Checking)));
+            assert!(!has_button(&h, BUTTON) && says(&h, "is missing."), "{name}: {id} is being loaded");
+            change(&mut h, |l| l.updating.clear());
+            assert!(has_button(&h, BUTTON), "{name}");
+        }
+        change(&mut h, |l| l.programs[0].files.start_missing = false);
+        assert!(!has_button(&h, BUTTON) && !says(&h, "is missing."), "{name}: it is back");
+    }
+
+    let no_source = Entry { run: stopped(), files: gone(), ..demo_background() };
+    let built = with_source(stopped(), Files { built: true, ..gone() });
+    for (name, entry) in [("fetch_no_source", no_source), ("fetch_built", built)] {
+        let (h, _agent) = open(name, SIZE, library(vec![entry]), Some("frame_demo"));
+        assert!(says(&h, "is missing.") && !has_button(&h, BUTTON), "{name}");
+    }
+    // An agent from before the field `pid`.
+    let older = Library { pid: 0, ..library(vec![with_source(stopped(), gone())]) };
+    let (mut h, _agent) = open("fetch_older", SIZE, older, Some("frame_demo"));
+    assert!(says(&h, "is missing.") && !has_button(&h, BUTTON), "an older agent");
+    change(&mut h, |l| drop(l.updating.insert("other".into(), Updating::Checking)));
+    assert!(!has_button(&h, BUTTON));
+}
+
+/// The files are being loaded again, and are there: until then nothing else on the page moves.
+#[test]
+fn nothing_moves_while_a_program_is_downloaded_again() {
+    for (name, size, zoom) in [("again_wide", SIZE, 1.0), ("again_150", SIZE, 1.5), ("again_small", SMALLEST, 1.0)] {
+        let mut library = library(vec![with_source(stopped(), gone())]);
+        library.settings.zoom = zoom;
+        let (mut h, _agent) = open(name, size, library, Some("frame_demo"));
+        let places = |h: &Window| {
+            let switches = ["Start with Windows", "Restart after a crash"].map(|name| h.get_by_role_and_label(Role::Switch, name).rect());
+            [h.get_by_role_and_label(Role::Button, "More").rect(), switches[0], switches[1]]
+        };
+        let before = places(&h);
+        for step in [Updating::Checking, Updating::Downloading("1.0.4".into()), Updating::Installing("1.0.4".into())] {
+            change(&mut h, |l| drop(l.updating.insert("frame_demo".into(), step.clone())));
+            for (now, before) in places(&h).iter().zip(&before) {
+                assert!((now.min - before.min).length() < 0.5 && (now.max - before.max).length() < 0.5, "{name}, {step:?}: {now:?}, before {before:?}");
+            }
+        }
+        change(&mut h, |l| l.updating.clear());
+        assert_eq!(places(&h), before, "{name}");
+    }
+}
+
+/// When it crashed last stands below the status, whatever it does now – also after a restart of the Toolbox, which knows
+/// nothing else about it.
+#[test]
+fn the_last_crash_is_named() {
+    const TEXT: &str = "Last crash: 2026-12-22 19:31";
+    let at = || Crash { time: 1, at: "2026-12-22 19:31".into() };
+    for (name, run) in [("last_stopped", stopped()), ("last_runs", running("52 °C")), ("last_crashed", Run { crashed: true, ..stopped() })] {
+        let (mut h, _agent) = open(name, SIZE, library([vec![with_source(run, all_files())], collection()].concat()), Some("frame_demo"));
+        assert!(!says(&h, "Last crash"), "{name}");
+        change(&mut h, |l| drop(l.crashes.insert("frame_demo".into(), at())));
+        assert!(says(&h, TEXT), "{name}");
+        go(&mut h, "Rayman");
+        assert!(!says(&h, "Last crash"), "{name}: that was another one");
+    }
+}
+
+/// Everything that can be wrong with a program at once.
+fn all_wrong(run: Run, zoom: f32) -> Library {
+    let mut library = stuck(with_source(run, gone()));
+    library.crashes.insert("frame_demo".into(), Crash { time: 1, at: "2026-12-22 19:31".into() });
+    library.settings.zoom = zoom;
+    library
+}
+
+/// Both notices with their buttons fit into the smallest window, also with the text twice as large; every button has a
+/// name, and Tab reaches it.
+fn the_notices_fit(language: &str) {
+    for (name, zoom) in [("wrong", 1.0), ("wrong_200", 2.0)] {
+        for (kind, run) in [("stopped", stopped()), ("runs", running("52 °C")), ("crashed", Run { crashed: true, ..stopped() })] {
+            let mut library = all_wrong(run, zoom);
+            library.settings.language = language.into();
+            let at = format!("{name}_{kind}_{language}");
+            let (mut h, _agent) = open(&at, SMALLEST, library, Some("frame_demo"));
+            look_over(&h, &at);
+            let screen = h.ctx.content_rect();
+            for text in [t!("kit.frame.stuck", name = "Demo"), t!("kit.frame.missing.why"), t!("kit.frame.last_crash", at = "2026-12-22 19:31")] {
+                let rect = h.get_by_label_contains(&text).rect();
+                assert!(rect.min.x >= 0.0 && rect.max.x <= screen.max.x, "{at}: {text:?} at {rect:?}");
+            }
+            let reached = tab_round(&mut h);
+            for button in [t!("kit.frame.force"), t!("kit.frame.fetch")] {
+                let thing = things(&h).into_iter().find(|t| t.name == button).unwrap_or_else(|| panic!("{at}: no {button:?}"));
+                assert!(thing.role == Role::Button && reached.contains(&thing.id), "{at}: {button:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_notices_fit_the_smallest_window() {
+    the_notices_fit("en");
+}
+
+/// German words are longer. The language belongs to the whole process, so this test runs once more in one of its own.
+#[test]
+fn the_german_notices_fit_the_smallest_window() {
+    const GERMAN: &str = "TOOLBOX_TEST_GERMAN_NOTICES";
+    if std::env::var_os(GERMAN).is_some() {
+        the_notices_fit("de");
+        return assert_eq!(t!("kit.frame.force"), "Beenden erzwingen");
+    }
+    let name = "window::tests::program::the_german_notices_fit_the_smallest_window";
+    let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", name]).env(GERMAN, "1").output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+}
+
 /// While an update swaps the files the window must not start the exe for its page.
 #[test]
 fn no_page_is_looked_for_while_files_are_swapped() {
@@ -707,5 +882,35 @@ fn pictures_of_the_states() {
             choose(h, "Remove from the list …");
             h.run_steps(30);
         });
+    }
+}
+
+/// What went wrong: a program that does not end, one without its exe that can be loaded again, both at once, and the last
+/// crash – as large as usual, and in the smallest window with the text twice as large.
+#[test]
+fn pictures_of_what_went_wrong() {
+    let mut results = egui_kittest::SnapshotResults::new();
+    for theme in ["dark", "light"] {
+        let mut shot = |name: &str, size, library: Library| {
+            let has_page = library.programs[0].run.running == Some(true) || !library.programs[0].files.start_missing;
+            let (mut h, _agent) = open(&format!("{name}-{theme}"), size, themed(theme, library), Some("frame_demo"));
+            if has_page {
+                // It is of no interest here: it has arrived and is empty.
+                let mut s = lock(&h.state().shared);
+                s.page = PageLink { id: "frame_demo".into(), serial: s.page.serial + 1, page: Some(Page::default()), connecting: true, ran: true, ..Default::default() };
+            }
+            h.run_steps(4);
+            if h.ctx.zoom_factor() > 1.0 {
+                h.get_by_role_and_label(Role::Button, "End by force").scroll_to_me();
+                h.run_steps(20);
+            }
+            results.add(h.try_snapshot(format!("{name}_{theme}")));
+        };
+        let crashed = || Run { crashed: true, ..stopped() };
+        shot("wrong_stuck", SIZE, stuck(with_source(stopped(), all_files())));
+        shot("wrong_fetch", SIZE, library(vec![with_source(stopped(), gone())]));
+        shot("wrong_all", SIZE, all_wrong(running("52 °C"), 1.0));
+        shot("wrong_all_small", SMALLEST, all_wrong(crashed(), 1.0));
+        shot("wrong_all_200", SMALLEST, all_wrong(crashed(), 2.0));
     }
 }

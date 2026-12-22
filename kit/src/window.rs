@@ -282,7 +282,7 @@ impl PageWindow {
             Event::SettingsFile => Does::Open(self.settings_file.clone()),
             Event::Readme => self.around.readme.clone().map_or(Does::Nothing, Does::Open),
             Event::Autostart(on) => Does::Autostart(on),
-            Event::Restart | Event::Remove | Event::RestartAfterCrash(_) => Does::Nothing,
+            Event::Restart | Event::Remove | Event::RestartAfterCrash(_) | Event::ForceEnd | Event::Fetch => Does::Nothing,
         }
     }
 
@@ -648,13 +648,15 @@ mod tests {
             (Event::Restart, Does::Nothing),
             (Event::Remove, Does::Nothing),
             (Event::RestartAfterCrash(true), Does::Nothing),
+            (Event::ForceEnd, Does::Nothing),
+            (Event::Fetch, Does::Nothing),
         ];
         for (event, does) in cases {
             assert_eq!(s.window.does(event), does, "{event:?}");
-            // What is told goes over the pipe as it is.
-            if let Does::Tell(command) = does {
+            // What is told goes over the pipe as it is, and nothing is told where nothing is done.
+            if let Does::Tell(_) | Does::Nothing = does {
                 s.window.act(event);
-                assert_eq!(s.heard_all(), [command]);
+                assert_eq!(s.heard_all(), if let Does::Tell(command) = does { vec![command] } else { vec![] }, "{event:?}");
             }
         }
     }

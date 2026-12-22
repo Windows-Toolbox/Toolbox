@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use egui::{Align, Color32, Id, Layout, RichText, TextStyle, UiBuilder, vec2};
+use egui::{Align, Color32, Id, Layout, RichText, TextStyle, UiBuilder, Vec2, vec2};
 
 use super::page::health_mark;
 use super::{Question, Rank, Shape, Tone, ask, bad, button, heading, hint, link_target, more_menu, muted, notice, program_icon_tile, status_line, toggle};
@@ -99,6 +99,14 @@ pub struct Facts<'a> {
     pub background: bool,
     /// The start file, if it is not there.
     pub missing: Option<&'a Path>,
+    /// Its files can be loaded again: the notice about the missing one has a button for it.
+    pub can_fetch: bool,
+    /// They could be, but an update is under way: no button, but its room is kept, so that nothing moves.
+    pub fetch_waits: bool,
+    /// It did not end when it was asked to. Counts whatever `run` says: one that hangs may have stopped its work before.
+    pub stuck: bool,
+    /// When it last crashed, as it is to be shown.
+    pub last_crash: Option<&'a str>,
     /// There is a folder, a log, a settings file, a README to open.
     pub folder: bool,
     pub log: bool,
@@ -158,12 +166,18 @@ pub enum Event {
     RestartAfterCrash(bool),
     /// Ask for the page again.
     Retry,
+    /// End it without asking it: what it has not saved is lost. The notice says so, there is no further question.
+    ForceEnd,
+    /// Load its files again.
+    Fetch,
 }
 
 /// What the frame shows, in words and events. The Overview uses `status` and `main` for its cards.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
     pub status: Status,
+    /// A grey line below the status.
+    pub note: Option<String>,
     pub main: Main,
     pub menu: Vec<Item>,
     pub notices: Vec<Notice>,
@@ -231,7 +245,8 @@ pub struct Switch {
 /// What to show for `f`: every rule of the frame is here.
 pub fn describe(f: &Facts, host: Host) -> Frame {
     let main = main_button(f);
-    Frame { status: status(f), menu: menu(f, host, &main), notices: notices(f), switches: switches(f, host), main }
+    let note = f.last_crash.map(|at| t!("kit.frame.last_crash", at = at));
+    Frame { status: status(f), note, menu: menu(f, host, &main), notices: notices(f, host), switches: switches(f, host), main }
 }
 
 fn status(f: &Facts) -> Status {
@@ -334,13 +349,18 @@ fn menu(f: &Facts, host: Host, main: &Main) -> Vec<Item> {
     items
 }
 
-fn notices(f: &Facts) -> Vec<Notice> {
+fn notices(f: &Facts, host: Host) -> Vec<Notice> {
     let mut notices = vec![];
     let mut say = |tone, text, button| notices.push(Notice { tone, text, button });
+    // Nobody but the Toolbox can end another process.
+    if f.stuck && host == Host::Toolbox {
+        say(Tone::Bad, t!("kit.frame.stuck", name = f.name), Some((t!("kit.frame.force"), Event::ForceEnd)));
+    }
     if let Some(file) = f.missing {
         // What runs, runs on without it.
         let tone = if f.run == Run::Running { Tone::Warn } else { Tone::Bad };
-        say(tone, t!("kit.frame.missing", file = file.display()), None);
+        let text = format!("{} {}", t!("kit.frame.missing", file = file.display()), t!("kit.frame.missing.why"));
+        say(tone, text, (f.can_fetch && f.step.is_none()).then(|| (t!("kit.frame.fetch"), Event::Fetch)));
     }
     match f.run {
         Run::Crashed => say(Tone::Bad, t!("kit.frame.crashed.note"), f.log.then(|| (t!("kit.frame.log"), Event::Log))),
@@ -409,16 +429,31 @@ pub fn show(ui: &mut egui::Ui, f: &Facts, host: Host) -> Vec<Event> {
     if host == Host::Toolbox && removed(ui.ctx(), f, asked) {
         events.push(Event::Remove);
     }
-    for (i, n) in frame.notices.iter().enumerate() {
+    // As without an update, one for one: a button that is gone only for as long as that takes leaves its room.
+    let usual = notices(&Facts { step: None, can_fetch: f.can_fetch || f.fetch_waits, ..f.clone() }, host);
+    for (i, (n, usual)) in frame.notices.iter().zip(&usual).enumerate() {
         ui.add_space(if i == 0 { 6.0 } else { 2.0 });
-        notice(ui, n.tone, &n.text, |ui| {
-            if let Some((label, event)) = &n.button {
-                let response = button(ui, label, Rank::Plain);
-                with_path(&response, f, *event);
-                if response.clicked() {
-                    events.push(*event);
+        // The id says what the button does: when another notice comes above this one, the focus must not find itself on
+        // the button of that one – it may be the red one.
+        let name = usual.button.as_ref().map_or_else(|| format!("notice {i}"), |(_, event)| format!("{event:?}"));
+        ui.scope_builder(part(&name), |ui| {
+            notice(ui, n.tone, &n.text, |ui| match (&n.button, &usual.button) {
+                (Some((label, event)), _) => {
+                    let response = button(ui, label, if *event == Event::ForceEnd { Rank::Danger } else { Rank::Plain });
+                    with_path(&response, f, *event);
+                    if response.clicked() {
+                        events.push(*event);
+                    }
+                    if *event == Event::Fetch {
+                        with_hint(response, &t!("kit.frame.fetch.hint"));
+                    }
                 }
-            }
+                (None, Some((label, _))) => {
+                    let size = button_size(ui, label);
+                    ui.allocate_space(size);
+                }
+                (None, None) => {}
+            });
         });
     }
     if !frame.switches.is_empty() {
@@ -473,6 +508,9 @@ fn head(ui: &mut egui::Ui, f: &Facts, frame: &Frame, id: Id, events: &mut Vec<Ev
             let version = if f.version.is_empty() { String::new() } else { format!("v{}", f.version) };
             let status = status_line(ui, frame.status.shape, frame.status.tone, &joined(&[&frame.status.word, &frame.status.text, &version]));
             keep_height(ui, id.with("status"), column, status.rect.height());
+            if let Some(note) = &frame.note {
+                hint(ui, note);
+            }
             if !f.description.is_empty() {
                 hint(ui, f.description);
             }
@@ -510,19 +548,23 @@ fn keep_height(ui: &mut egui::Ui, slot: Id, width: f32, height: f32) {
 }
 
 /// The main button and ⋯, beside the text or – `usual`: what the main button is without an update – in a row of their own.
-/// There an update turns its circle in the place of the button and says how far it is behind ⋯, which so stays where it is.
+/// There an update turns its circle in the place of the button, if there was one, and says how far it is behind ⋯, which so
+/// stays where it is.
 fn buttons(ui: &mut egui::Ui, f: &Facts, frame: &Frame, id: Id, usual: Option<&Main>, events: &mut Vec<Event>) -> bool {
     let wrapped = usual.is_some();
     let mut row = |ui: &mut egui::Ui| {
+        // Behind ⋯: the step, and whether its circle turns there as well.
         let mut behind = None;
         match (&frame.main, usual) {
             (Main::None, _) => {}
+            // There was no button whose place it could take.
+            (Main::Step(step), Some(Main::None)) if !frame.menu.is_empty() => behind = Some((step, true)),
             (Main::Step(step), Some(usual @ Main::Button { .. })) => {
                 let around = (main_width(ui, usual) - ui.spacing().interact_size.y).max(0.0) / 2.0;
                 ui.add_space(around);
                 ui.spinner();
                 ui.add_space(around);
-                behind = Some(step);
+                behind = Some((step, false));
             }
             (Main::Step(step), _) => {
                 ui.spinner();
@@ -542,7 +584,10 @@ fn buttons(ui: &mut egui::Ui, f: &Facts, frame: &Frame, id: Id, usual: Option<&M
         if !frame.menu.is_empty() {
             more_menu(ui, |ui| asked = menu_items(ui, f, &frame.menu, events));
         }
-        if let Some(step) = behind {
+        if let Some((step, circle)) = behind {
+            if circle {
+                ui.spinner();
+            }
             ui.label(RichText::new(step).color(muted(ui)));
         }
         asked
@@ -628,6 +673,14 @@ fn buttons_width(ui: &egui::Ui, main: &Main, menu: &[Item]) -> f32 {
     main + between + more
 }
 
+/// How much room `button` takes. In a narrow place its words need several lines.
+fn button_size(ui: &egui::Ui, label: &str) -> Vec2 {
+    let padding = ui.spacing().button_padding;
+    let room = (ui.max_rect().width() - 2.0 * padding.x).max(1.0);
+    let text = ui.painter().layout(label.to_string(), TextStyle::Button.resolve(ui.style()), Color32::WHITE, room).size();
+    vec2(text.x + 2.0 * padding.x, (text.y + 2.0 * padding.y).max(ui.spacing().interact_size.y))
+}
+
 /// How wide `text` is on one line.
 fn text_width(ui: &egui::Ui, text: &str, style: TextStyle) -> f32 {
     ui.painter().layout_no_wrap(text.to_string(), style.resolve(ui.style()), Color32::WHITE).size().x
@@ -678,6 +731,11 @@ mod tests {
             autostart: Some(Autostart::Off),
             ..Facts::default()
         }
+    }
+
+    /// Its exe is not there and can be loaded again.
+    fn gone() -> Facts<'static> {
+        Facts { missing: Some(Path::new("C:\\Demo\\demo.exe")), can_fetch: true, ..demo() }
     }
 
     fn button_of(label: &str, event: Event) -> Main {
@@ -858,6 +916,7 @@ mod tests {
                 let f = Facts { kind, missing: Some(Path::new(file)), ..demo() };
                 let text = t!("kit.frame.missing", file = file);
                 assert!(text.contains(file));
+                let text = format!("{text} {}", t!("kit.frame.missing.why"));
                 assert_eq!(notices(f.clone(), host), one(Tone::Bad, text.clone(), None));
                 assert_eq!(notices(Facts { run: Run::Running, ..f }, host), one(Tone::Warn, text, None));
             }
@@ -882,6 +941,47 @@ mod tests {
                 assert_eq!(notices(Facts { page, ..demo() }, host), []);
             }
         }
+    }
+
+    /// It did not end, its files can be loaded again, it crashed before – over every kind × run × host, with and without its
+    /// file and a step. All of it only adds to the frame; what is there otherwise stays as it was.
+    #[test]
+    fn what_went_wrong() {
+        let file = Path::new("C:\\Demo\\demo.exe");
+        let (step, at) = ("Installing 1.3.0 …", "2026-12-22 19:31");
+        let missing = format!("{} {}", t!("kit.frame.missing", file = file.display()), t!("kit.frame.missing.why"));
+        let stuck_notice = Notice { tone: Tone::Bad, text: t!("kit.frame.stuck", name = "Kit demo"), button: Some((t!("kit.frame.force"), Event::ForceEnd)) };
+        assert!(stuck_notice.text.contains("Kit demo") && !stuck_notice.text.contains('{'));
+        let mut rows = 0;
+        for (kind, run, host) in KINDS.into_iter().flat_map(|k| RUNS.into_iter().flat_map(move |r| HOSTS.map(|h| (k, r, h)))) {
+            for bits in 0..32 {
+                let on = |bit: u32| bits & (1 << bit) != 0;
+                let (stuck, can_fetch, crashed, gone, updating) = (on(0), on(1), on(2), on(3), on(4));
+                let plain = Facts { kind, run, missing: gone.then_some(file), step: updating.then_some(step), ..demo() };
+                let f = Facts { stuck, can_fetch, last_crash: crashed.then_some(at), ..plain.clone() };
+                let (before, frame) = (describe(&plain, host), describe(&f, host));
+                let case = format!("{kind:?}, {run:?}, {host:?}, stuck: {stuck}, can_fetch: {can_fetch}, last_crash: {crashed}, missing: {gone}, step: {updating}");
+
+                // Whatever `run` says – also "Not running" – but nobody else can end it.
+                let expected = stuck && host == Host::Toolbox;
+                assert_eq!(frame.notices.first() == Some(&stuck_notice), expected, "{case}");
+                let mut rest = frame.notices[expected as usize..].to_vec();
+                assert!(!rest.contains(&stuck_notice), "{case}");
+
+                // The button belongs to the notice about the file and to no other one.
+                assert_eq!(rest.iter().filter(|n| n.text == missing).count(), gone as usize, "{case}");
+                let fetch = (can_fetch && gone && !updating).then(|| (t!("kit.frame.fetch"), Event::Fetch));
+                for n in rest.iter_mut().filter(|n| n.text == missing) {
+                    assert_eq!(n.button.take(), fetch, "{case}");
+                }
+
+                assert_eq!(frame.note, crashed.then(|| t!("kit.frame.last_crash", at = at)), "{case}");
+                assert!(frame.note.as_ref().is_none_or(|n| n.contains(at)));
+                assert_eq!(Frame { notices: rest, note: None, ..frame }, before, "{case}");
+                rows += 1;
+            }
+        }
+        assert_eq!(rows, 2 * 4 * 2 * 32);
     }
 
     #[test]
@@ -963,6 +1063,12 @@ mod tests {
         assert_eq!(app.click(&on, &t!("kit.frame.restart_crash")), [Event::RestartAfterCrash(false)]);
         assert_eq!(app.click(&Facts { run: Run::Crashed, ..demo() }, &t!("kit.frame.log")), [Event::Log]);
         assert_eq!(app.click(&Facts { page: PageState::Failed, ..demo() }, &t!("kit.frame.retry")), [Event::Retry]);
+        // Without a further question: the notice has said what is lost.
+        for run in RUNS {
+            assert_eq!(app.click(&Facts { stuck: true, run, ..demo() }, &t!("kit.frame.force")), [Event::ForceEnd], "{run:?}");
+            app.draw(&demo(), vec![]);
+        }
+        assert_eq!(app.click(&gone(), &t!("kit.frame.fetch")), [Event::Fetch]);
 
         for (id, event) in [
             ("kit.frame.stop", Event::Stop),
@@ -997,6 +1103,73 @@ mod tests {
         app.draw(&on, vec![]);
         app.draw(&on, vec![]);
         assert_eq!(app.screen.focused_name(), t!("kit.frame.autostart"));
+    }
+
+    /// Only the button that ends it by force is red.
+    #[test]
+    fn the_red_button() {
+        let mut app = App::new(Host::Toolbox, WIDE);
+        let f = Facts { stuck: true, page: PageState::Failed, ..gone() };
+        app.draw(&f, vec![]);
+        app.draw(&f, vec![]);
+        let mut red = None;
+        app.screen.draw(vec![], |ui| red = Some(super::super::danger_fill(ui)));
+        app.draw(&f, vec![]);
+        let grounds: Vec<(Rect, Color32)> = app.screen.shapes().iter().filter_map(|s| if let egui::Shape::Rect(r) = s { Some((r.rect, r.fill)) } else { None }).collect();
+        for (id, is_red) in [("kit.frame.force", true), ("kit.frame.fetch", false), ("kit.frame.retry", false)] {
+            let place = app.screen.place(&t!(id));
+            let ground = grounds.iter().find(|(r, _)| r.center().distance(place.center()) < 1.0 && (r.width() - place.width()).abs() < 3.0);
+            assert_eq!(ground.map(|(_, fill)| Some(*fill) == red), Some(is_red), "{id}: {ground:?}");
+        }
+    }
+
+    /// The focus is on a button in a notice when it turns out that the program does not end. The red button comes above it:
+    /// the Enter that was meant for the other one must not press it.
+    #[test]
+    fn the_focus_never_jumps_to_the_red_button() {
+        let crashed = Facts { run: Run::Crashed, ..demo() };
+        for (f, id, event) in [(gone(), "kit.frame.fetch", Event::Fetch), (crashed, "kit.frame.log", Event::Log), (Facts { page: PageState::Failed, ..demo() }, "kit.frame.retry", Event::Retry)] {
+            let mut app = App::new(Host::Toolbox, WIDE);
+            app.draw(&f, vec![]);
+            for _ in 0..3 {
+                app.draw(&f, key(Key::Tab));
+                app.draw(&f, vec![]);
+                if app.screen.focused_name() == t!(id) {
+                    break;
+                }
+            }
+            assert_eq!(app.screen.focused_name(), t!(id));
+            let stuck = Facts { stuck: true, ..f.clone() };
+            app.draw(&stuck, vec![]);
+            app.draw(&stuck, vec![]);
+            assert!(app.sees(&t!("kit.frame.force")));
+            assert_eq!(app.screen.focused_name(), t!(id));
+            app.draw(&stuck, key(Key::Enter));
+            assert_eq!(std::mem::take(&mut app.events), [event]);
+            // And back: it ended.
+            app.draw(&f, vec![]);
+            app.draw(&f, vec![]);
+            assert_eq!(app.screen.focused_name(), t!(id));
+        }
+    }
+
+    /// Between the status and the description, grey and small, with nothing to click.
+    #[test]
+    fn the_last_crash_stands_below_the_status() {
+        for run in RUNS {
+            let mut app = App::new(Host::Toolbox, WIDE);
+            let f = Facts { run, last_crash: Some("2026-12-22 19:31"), ..demo() };
+            let buttons = |app: &App| app.screen.nodes().filter(|(_, n)| n.role() == Role::Button).count();
+            app.draw(&demo(), vec![]);
+            let without = buttons(&app);
+            app.draw(&f, vec![]);
+            assert_eq!(buttons(&app), without + (run == Run::Crashed) as usize, "only \"Open log\" after a crash");
+            let note = app.screen.place(&t!("kit.frame.last_crash", at = "2026-12-22 19:31"));
+            let status = app.screen.place(&format!("{} · v1.2.0", describe(&f, Host::Toolbox).status.line()));
+            let words = app.screen.place("Shows every block.");
+            assert!(status.max.y <= note.min.y && note.max.y <= words.min.y, "{status:?} {note:?} {words:?}");
+            assert!(note.height() < status.height() + 1.0, "one line: {note:?}");
+        }
     }
 
     #[test]
@@ -1081,6 +1254,9 @@ mod tests {
         app.click(&demo(), &t!("kit.more"));
         over(&mut app, &demo(), &t!("kit.frame.update"));
         assert!(app.sees(&t!("kit.frame.update.hint")));
+        let mut app = App::new(Host::Toolbox, WIDE);
+        over(&mut app, &gone(), &t!("kit.frame.fetch"));
+        assert!(app.sees(&t!("kit.frame.fetch.hint")));
 
         let named = Facts { kind: Kind::Exe, start_label: "Play", start_link: Some("steam://run/1"), ..demo() };
         let mut app = App::new(Host::Toolbox, WIDE);
@@ -1135,6 +1311,41 @@ mod tests {
         assert!(above > 5 && below > 5, "both layouts were looked at: {above}, {below}");
     }
 
+    /// The same without its exe: "Download again" goes while the files are loaded, and what stood around it stays – also while
+    /// it is another program that is being updated.
+    #[test]
+    fn nothing_moves_when_the_files_are_loaded_again() {
+        let steps = ["Suche nach Updates …", "Lade Version 10.10.10 …", "Installiere Version 10.10.10 …"].map(String::from);
+        let still = Facts { description: "Temperatures, fans and power, in the taskbar and in a window of its own.", steps: &steps, last_crash: Some("2026-12-22 19:31"), stuck: true, ..gone() };
+        let (mut above, mut below) = (0, 0);
+        for width in (200..=900).step_by(20) {
+            for (run, kind) in [(Run::Running, Kind::Kit), (Run::Stopped, Kind::Kit), (Run::Crashed, Kind::Kit), (Run::Stopped, Kind::Exe)] {
+                let f = Facts { run, kind, page: PageState::Failed, ..still.clone() };
+                let mut app = App::new(Host::Toolbox, vec2(width as f32, 900.0));
+                let mut places = |f: &Facts| {
+                    app.draw(f, vec![]);
+                    app.draw(f, vec![]);
+                    let fetch = app.sees(&t!("kit.frame.fetch"));
+                    assert_eq!(fetch, f.can_fetch && f.step.is_none(), "{width}, {run:?}, {:?}", f.step);
+                    ([f.name, f.description, &t!("kit.more"), &t!("kit.frame.force"), &t!("kit.frame.retry")].map(|name| app.screen.place(name)), fetch)
+                };
+                let (before, _) = places(&f);
+                if before[2].min.y < before[1].min.y { above += 1 } else { below += 1 }
+                let waits = Facts { can_fetch: false, fetch_waits: true, ..f.clone() };
+                for step in [None, Some("Suche nach Updates …"), Some("Lade Version 1.0.4 …"), Some("Installiere Version 1.0.4 …")] {
+                    let (during, _) = places(&Facts { step, ..waits.clone() });
+                    // In an even narrower one the step itself needs another line; the room in the notice stays all the same.
+                    let down = if width < 300 { during[3].min.y - before[3].min.y } else { 0.0 };
+                    let moved = |a: &Rect, b: &Rect| (a.min - b.min - vec2(0.0, down)).length().max((a.max - b.max - vec2(0.0, down)).length());
+                    let still = during.iter().zip(&before).skip(if width < 300 { 3 } else { 0 }).all(|(a, b)| moved(a, b) < 0.5);
+                    assert!(still, "{width}, {run:?}, {kind:?}, {step:?}: {during:?}, before {before:?}");
+                }
+                assert_eq!(places(&f).0, before, "{width}: afterwards");
+            }
+        }
+        assert!(above > 5 && below > 5, "both layouts were looked at: {above}, {below}");
+    }
+
     /// 640×400 at 200 % is 320×200 points. Everything to click and to read is inside the width, whatever the state;
     /// the menu and the question are inside the window altogether.
     #[test]
@@ -1155,6 +1366,8 @@ mod tests {
         for run in RUNS {
             cases.push(Facts { run, ..long.clone() });
             cases.push(Facts { run, missing: Some(file), ..long.clone() });
+            // Everything at once.
+            cases.push(Facts { run, missing: Some(file), can_fetch: true, stuck: true, last_crash: Some("2026-12-22 19:31"), ..long.clone() });
             cases.push(Facts { run, step: Some("Version 1.3.0 wird heruntergeladen – 48 von 112 MB, noch etwa eine Minute"), ..long.clone() });
             cases.push(Facts { run, start_label: "Mit den gewählten Einstellungen im Fenster spielen, bitte", own_window: false, ..long.clone() });
         }
@@ -1218,6 +1431,8 @@ mod tests {
             let mut app = App::new(Host::Toolbox, vec2(width, 200.0));
             for run in RUNS {
                 app.draw(&Facts { run, missing: Some(Path::new("demo.exe")), ..demo() }, vec![]);
+                app.draw(&Facts { run, stuck: true, last_crash: Some("2026-12-22 19:31"), ..gone() }, vec![]);
+                app.draw(&Facts { run, stuck: true, can_fetch: false, fetch_waits: true, ..gone() }, vec![]);
             }
         }
     }
