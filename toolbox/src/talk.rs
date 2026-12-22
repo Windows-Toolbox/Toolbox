@@ -55,11 +55,11 @@ pub enum Ask {
     Autostart { id: String, on: bool },
     /// One option of a script was changed on its page.
     SetOption { id: String, name: String, value: Value },
-    /// "Restart the Toolbox" in the gear: the agent ends and starts anew; the programs keep running.
+    /// "Restart the Toolbox" in the settings: the agent ends and starts anew; the programs keep running.
     RestartToolbox,
     /// "Update" on a program's page – `toolbox` (`library::OWN_ID`) is the Toolbox itself.
     Update { id: String },
-    /// "Update all" in the gear: every program that can be updated, the Toolbox last.
+    /// "Update all" in "Get programs": every program that can be updated, the Toolbox last.
     UpdateAll,
     /// "Get programs": load the signed list from GitHub.
     Catalog,

@@ -102,12 +102,37 @@ pub struct Facts<'a> {
     pub log: bool,
     pub settings_file: bool,
     pub readme: bool,
+    /// Where these lie, as far as it is to be shown (`ui::hovered_target`).
+    pub paths: Paths<'a>,
     pub can_update: bool,
+    /// It could be updated, but another program is just being: "Update" is there, grey.
+    pub update_waits: bool,
     pub built_here: bool,
     /// `None` = not known: no switch.
     pub autostart: Option<Autostart>,
     pub restart_after_crash: bool,
     pub page: PageState,
+}
+
+/// Where the things lie that the frame can open; its buttons are links to them (`ui::link_target`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Paths<'a> {
+    pub folder: Option<&'a Path>,
+    pub log: Option<&'a Path>,
+    pub settings_file: Option<&'a Path>,
+    pub readme: Option<&'a Path>,
+}
+
+impl<'a> Paths<'a> {
+    fn of(&self, event: Event) -> Option<&'a Path> {
+        match event {
+            Event::Folder => self.folder,
+            Event::Log => self.log,
+            Event::SettingsFile => self.settings_file,
+            Event::Readme => self.readme,
+            _ => None,
+        }
+    }
 }
 
 /// What the user wants.
@@ -174,6 +199,8 @@ pub enum Main {
 pub enum Item {
     /// `hint` ("" = none) is shown on hover.
     Entry { label: String, hint: String, event: Event },
+    /// An entry that cannot be clicked just now.
+    Waiting(String),
     /// Grey, nothing to click.
     Note(String),
     Separator,
@@ -275,6 +302,8 @@ fn menu(f: &Facts, host: Host, main: &Main) -> Vec<Item> {
             Host::Toolbox => Item::Entry { label: t!("kit.frame.update"), hint: t!("kit.frame.update.hint"), event: Event::Update },
             Host::Alone => entry(t!("kit.tray.update"), Event::Update),
         });
+    } else if f.update_waits && f.step.is_none() {
+        items.push(Item::Waiting(t!("kit.frame.update")));
     }
     if host == Host::Toolbox {
         if !items.is_empty() {
@@ -355,10 +384,12 @@ pub fn show(ui: &mut egui::Ui, f: &Facts, host: Host) -> Vec<Event> {
     for (i, n) in frame.notices.iter().enumerate() {
         ui.add_space(if i == 0 { 6.0 } else { 2.0 });
         notice(ui, n.tone, &n.text, |ui| {
-            if let Some((label, event)) = &n.button
-                && button(ui, label, Rank::Plain).clicked()
-            {
-                events.push(*event);
+            if let Some((label, event)) = &n.button {
+                let response = button(ui, label, Rank::Plain);
+                with_path(&response, f, *event);
+                if response.clicked() {
+                    events.push(*event);
+                }
             }
         });
     }
@@ -416,12 +447,12 @@ fn head(ui: &mut egui::Ui, f: &Facts, frame: &Frame, id: Id, events: &mut Vec<Ev
         });
         if beside {
             ui.spacing_mut().item_spacing = spacing;
-            asked = buttons(ui, frame, id, false, events);
+            asked = buttons(ui, f, frame, id, false, events);
         }
     });
     if !beside && buttons_width > 0.0 {
         ui.add_space(2.0);
-        asked = buttons(ui, frame, id, true, events);
+        asked = buttons(ui, f, frame, id, true, events);
     }
     asked
 }
@@ -445,7 +476,7 @@ fn keep_height(ui: &mut egui::Ui, slot: Id, width: f32, height: f32) {
 }
 
 /// The main button and ⋯, in a row of their own (`wrapped`) or beside the text.
-fn buttons(ui: &mut egui::Ui, frame: &Frame, id: Id, wrapped: bool, events: &mut Vec<Event>) -> bool {
+fn buttons(ui: &mut egui::Ui, f: &Facts, frame: &Frame, id: Id, wrapped: bool, events: &mut Vec<Event>) -> bool {
     let mut row = |ui: &mut egui::Ui| {
         match &frame.main {
             Main::None => {}
@@ -465,7 +496,7 @@ fn buttons(ui: &mut egui::Ui, frame: &Frame, id: Id, wrapped: bool, events: &mut
         }
         let mut asked = false;
         if !frame.menu.is_empty() {
-            more_menu(ui, |ui| asked = menu_items(ui, &frame.menu, events));
+            more_menu(ui, |ui| asked = menu_items(ui, f, &frame.menu, events));
         }
         asked
     };
@@ -473,12 +504,12 @@ fn buttons(ui: &mut egui::Ui, frame: &Frame, id: Id, wrapped: bool, events: &mut
 }
 
 /// The content of the ⋯ menu. In a low window it scrolls; `page_scroll` around the page takes it along with the focus.
-fn menu_items(ui: &mut egui::Ui, items: &[Item], events: &mut Vec<Event>) -> bool {
+fn menu_items(ui: &mut egui::Ui, f: &Facts, items: &[Item], events: &mut Vec<Event>) -> bool {
     let mut asked = false;
     ui.spacing_mut().button_padding = vec2(8.0, 3.0);
     // As wide as its longest line: a scroll area would take all the width there is.
     let longest = items.iter().map(|item| match item {
-        Item::Entry { label, .. } => text_width(ui, label, TextStyle::Button) + 2.0 * ui.spacing().button_padding.x,
+        Item::Entry { label, .. } | Item::Waiting(label) => text_width(ui, label, TextStyle::Button) + 2.0 * ui.spacing().button_padding.x,
         Item::Note(text) => text_width(ui, text, TextStyle::Small),
         Item::Separator => 0.0,
     });
@@ -493,6 +524,9 @@ fn menu_items(ui: &mut egui::Ui, items: &[Item], events: &mut Vec<Event>) -> boo
                 Item::Note(text) => {
                     hint(ui, text);
                 }
+                Item::Waiting(label) => {
+                    ui.add_enabled(false, egui::Button::new(label));
+                }
                 Item::Entry { label, hint, event } => {
                     let response = if *event == Event::Remove {
                         // Red words: a red ground among the entries would look like the one to press.
@@ -503,6 +537,7 @@ fn menu_items(ui: &mut egui::Ui, items: &[Item], events: &mut Vec<Event>) -> boo
                     if response.clicked() {
                         if *event == Event::Remove { asked = true } else { events.push(*event) }
                     }
+                    with_path(&response, f, *event);
                     with_hint(response, hint);
                 }
             }
@@ -544,6 +579,13 @@ fn buttons_width(ui: &egui::Ui, frame: &Frame) -> f32 {
 /// How wide `text` is on one line.
 fn text_width(ui: &egui::Ui, text: &str, style: TextStyle) -> f32 {
     ui.painter().layout_no_wrap(text.to_string(), style.resolve(ui.style()), Color32::WHITE).size().x
+}
+
+/// A button that opens a file or a folder says which.
+fn with_path(response: &egui::Response, f: &Facts, event: Event) {
+    if let Some(path) = f.paths.of(event) {
+        link_target(response, path.to_string_lossy());
+    }
 }
 
 fn with_hint(response: egui::Response, hint: &str) {
@@ -695,6 +737,9 @@ mod tests {
         assert_eq!(update(&demo(), Host::Alone), Some(Item::Entry { label: t!("kit.tray.update"), hint: String::new(), event: Event::Update }));
         for host in HOSTS {
             assert_eq!(update(&Facts { can_update: false, ..demo() }, host), None);
+            let waits = Facts { can_update: false, update_waits: true, ..demo() };
+            assert!(update(&waits, host).is_none() && describe(&waits, host).menu.contains(&Item::Waiting(t!("kit.frame.update"))));
+            assert!(!describe(&Facts { step: Some("Checking …"), ..waits }, host).menu.iter().any(|i| matches!(i, Item::Waiting(_))), "it is itself being updated");
             assert_eq!(update(&Facts { step: Some("Checking …"), ..demo() }, host), None, "one is under way");
             let built = Facts { built_here: true, ..demo() };
             assert_eq!(update(&built, host), None);

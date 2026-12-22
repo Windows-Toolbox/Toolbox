@@ -1,4 +1,4 @@
-//! Gear → Export / Import all settings (DESIGN.md 8, 15.8): one zip with the Toolbox's `data\settings.json` and the
+//! Settings → Export / Import all settings (DESIGN.md 8, 15.8): one zip with the Toolbox's `data\settings.json` and the
 //! whole `data\` of every program on the list – the way to take everything a program keeps to another PC or another
 //! copy, instead of copying each `data\` by hand. Logs stay behind.
 

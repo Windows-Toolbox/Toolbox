@@ -272,8 +272,8 @@
     "en": "Another copy starts with Windows: {file}. Switching on starts this one instead."
   },
   "kit.frame.no_page": {
-    "de": "Das Programm hat seine Seite nicht geschickt. Einzelheiten stehen in seinem Protokoll (Ordner öffnen → data\\log.txt).",
-    "en": "The program did not send its page. Details are in its log (Open folder → data\\log.txt)."
+    "de": "Das Programm hat seine Seite nicht geschickt. Einzelheiten stehen in seinem Protokoll (⋯ → Protokoll öffnen).",
+    "en": "The program did not send its page. Details are in its log (⋯ → Open log)."
   },
   "kit.frame.retry": {
     "de": "Noch einmal versuchen",

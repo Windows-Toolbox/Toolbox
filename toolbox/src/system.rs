@@ -1,5 +1,5 @@
 //! What the Toolbox leaves in Windows, and how it takes it out again (DESIGN.md 8, 9): its own "Start with Windows",
-//! the Start menu shortcut, and Gear → Clean up / Uninstall all. Everything it writes there carries the name
+//! the Start menu shortcut, and Settings → Clean up / Uninstall all. Everything it writes there carries the name
 //! `WindowsToolbox`, so it can be found again without a list of its own.
 
 use std::path::{Path, PathBuf};
@@ -178,7 +178,7 @@ pub fn remove(trace: &Trace) -> Result<(), String> {
     }
 }
 
-/// What the Toolbox itself has in Windows – shown in the gear.
+/// What the Toolbox itself has in Windows – shown in the settings.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Own {
     /// The Toolbox's exe (by its name – `build.ps1` may have put the running one aside).

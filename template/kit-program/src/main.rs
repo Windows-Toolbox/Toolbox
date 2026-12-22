@@ -2,8 +2,9 @@
 //! counts the minutes it runs and shows them in the Toolbox and in the tray. Replace that with what your program
 //! does; the frame around it stays.
 //!
-//! What the kit does for you: the pipe to the Toolbox, loading and saving the settings, the page in the Toolbox,
-//! the tray icon when no Toolbox runs, single instance, "Start with Windows", the log. What is left for you:
+//! What the kit does for you: the pipe to the Toolbox, loading and saving the settings, the page in the Toolbox
+//! (with the kit's feature `window` in `Cargo.toml` also in a window of its own, when no Toolbox runs), the program's
+//! tray icon, single instance, "Start with Windows", the log. What is left for you:
 //!   Settings   one field per setting (missing and broken values fall back to their defaults)
 //!   page       one line per setting – the Toolbox draws it
 //!   work       the worker: what the program does while it runs

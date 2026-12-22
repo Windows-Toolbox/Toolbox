@@ -1,13 +1,4 @@
 {
-  "category.General": {
-    "de": "Allgemein",
-    "en": "General"
-  },
-  "category.Games": {
-    "de": "Spiele",
-    "en": "Games"
-  },
-
   "tray.open": {
     "de": "Toolbox öffnen",
     "en": "Open Toolbox"
@@ -37,14 +28,6 @@
     "de": "Läuft",
     "en": "Running"
   },
-  "status.stopped": {
-    "de": "Läuft nicht",
-    "en": "Not running"
-  },
-  "status.crashed": {
-    "de": "Abgestürzt",
-    "en": "Crashed"
-  },
 
   "bar.running": {
     "de": "Läuft: {running} von {all}",
@@ -71,10 +54,6 @@
     "de": "Protokoll öffnen",
     "en": "Open log"
   },
-  "page.readme": {
-    "de": "README",
-    "en": "README"
-  },
   "page.remove": {
     "de": "Von der Liste nehmen",
     "en": "Remove from the list"
@@ -83,10 +62,6 @@
     "de": "Nimmt das Programm nur von der Liste der Toolbox. Sein Ordner bleibt, wie er ist; mit „Programm hinzufügen…“ kommt es wieder dazu. Startete es mit Windows, tut es das danach nicht mehr.",
     "en": "Only takes the program off the Toolbox's list. Its folder stays as it is; “Add program…” brings it back. If it started with Windows, it no longer does."
   },
-  "page.autostart": {
-    "de": "Mit Windows starten",
-    "en": "Start with Windows"
-  },
   "page.autostart.disabled": {
     "de": "In Windows abgeschaltet (Task-Manager → Autostart) – es startet nicht mit. Einschalten erlaubt es wieder.",
     "en": "Switched off in Windows (Task Manager → Startup) – it does not start. Switching on allows it again."
@@ -94,14 +69,6 @@
   "page.autostart.elsewhere": {
     "de": "Mit Windows startet eine andere Kopie: {file}. Einschalten startet stattdessen diese.",
     "en": "Another copy starts with Windows: {file}. Switching on starts this one instead."
-  },
-  "page.missing": {
-    "de": "{file} fehlt.",
-    "en": "{file} is missing."
-  },
-  "page.no_page": {
-    "de": "Das Programm hat seine Seite nicht geschickt. Einzelheiten stehen in seinem Protokoll (Ordner öffnen → data\\log.txt).",
-    "en": "The program did not send its page. Details are in its log (Open folder → data\\log.txt)."
   },
   "page.retry": {
     "de": "Noch einmal versuchen",
@@ -156,10 +123,6 @@
   "gear.zoom.hint": {
     "de": "Geht überall auch mit Strg + Mausrad oder Strg + Plus / Minus / 0. Sprache, Farben und Größe gelten auch für die Fenster der Programme.",
     "en": "Works everywhere with Ctrl + mouse wheel or Ctrl + plus / minus / 0 as well. Language, colours and size also apply to the programs' own windows."
-  },
-  "gear.programs": {
-    "de": "Programme",
-    "en": "Programs"
   },
   "gear.programs.text": {
     "de": "Die Toolbox zeigt die Programme, deren Ordner hier stehen. Ein Programm ist ein Ordner mit einer program.json; es kann liegen, wo du willst. Wählst du einen Ordner, in dem mehrere Programme liegen, kommen alle dazu.",
@@ -267,10 +230,6 @@
     "en": "{name} could not be stopped."
   },
 
-  "update.button": {
-    "de": "Aktualisieren",
-    "en": "Update"
-  },
   "update.button.hint": {
     "de": "Fragt GitHub nach einer neueren Version und installiert sie – deine Einstellungen (data\\) bleiben, wie sie sind.",
     "en": "Asks GitHub for a newer version and installs it – your settings (data\\) stay as they are."
@@ -380,18 +339,6 @@
     "en": "Updated: {updated}, up to date already: {current}."
   },
 
-  "page.restart_crash": {
-    "de": "Nach einem Absturz neu starten",
-    "en": "Restart after a crash"
-  },
-  "page.restart_crash.hint": {
-    "de": "Höchstens dreimal in zehn Minuten – danach gibt die Toolbox auf und sagt es.",
-    "en": "At most three times in ten minutes – then the Toolbox gives up and says so."
-  },
-  "status.gave_up": {
-    "de": "Dreimal in zehn Minuten abgestürzt – die Toolbox startet es nicht mehr von selbst.",
-    "en": "Crashed three times in ten minutes – the Toolbox no longer starts it by itself."
-  },
   "toast.crash.restarted": {
     "de": "{name} ist abgestürzt und wurde neu gestartet ({n} von 3).",
     "en": "{name} crashed and was started again ({n} of 3)."

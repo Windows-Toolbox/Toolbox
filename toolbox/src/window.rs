@@ -136,6 +136,13 @@ fn remove_button(ui: &mut egui::Ui, what: &str) -> egui::Response {
     button
 }
 
+/// "Cancel" for what the button `what` would do. An import and a clean-up may both wait in the settings at the same time.
+fn cancel_button(ui: &mut egui::Ui, what: &str) -> egui::Response {
+    let button = ui.button(t!("gear.cancel"));
+    named(ui, &button, egui::Role::Button, &format!("{what}: {}", t!("gear.cancel")));
+    button
+}
+
 /// A button that opens a file, a folder or an address – the bottom bar shows which while the mouse is over it.
 fn open_button(ui: &mut egui::Ui, label: String, target: &str) {
     let button = ui.button(label);
