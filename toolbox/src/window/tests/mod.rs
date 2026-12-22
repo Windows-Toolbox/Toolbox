@@ -83,9 +83,19 @@ fn start(name: &str, size: [f32; 2], shared: Shared, wanted: Option<&str>) -> (W
         ctx.add_font_provider(Arc::new(egui_system_font_provider::SystemFontProvider::new()));
         ui::load_icons_directly(ctx);
     };
-    let mut window = Harness::builder().with_size(size).with_pixels_per_point(1.0).with_context_setup(setup).with_accessibility_check(true).build_eframe(|_| app);
+    let mut window = Harness::builder().renderer(in_turn()).with_size(size).with_pixels_per_point(1.0).with_context_setup(setup).with_accessibility_check(true).build_eframe(|_| app);
     window.run_steps(4);
     (window, agent_side)
+}
+
+/// What draws the pictures, made by one test after the other: several at the same moment crashed the graphics driver now and
+/// then (an access violation in every fifth run, found 2026-12-22).
+fn in_turn() -> egui_kittest::LazyRenderer {
+    static TURN: Mutex<()> = Mutex::new(());
+    egui_kittest::LazyRenderer::new(|| {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        egui_kittest::wgpu::WgpuTestRenderer::new()
+    })
 }
 
 fn themed(theme: &str, mut library: Library) -> Library {

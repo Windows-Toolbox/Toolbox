@@ -1,6 +1,11 @@
 //! A program's page: its connection, what is typed and clicked on it, its pictures.
 
+use std::path::PathBuf;
+
+use kit::ui::frame::PageState;
+
 use super::*;
+use crate::library::Files;
 
 /// Every kind of block once, and each way a choice and a button can look.
 fn every_block() -> Page {
@@ -202,33 +207,193 @@ fn a_toast_keeps_its_error() {
     assert_eq!(lock(&shared).toasts, [("Text".to_string(), true), ("Text".to_string(), false)]);
 }
 
-/// Every click in the frame reaches the agent.
+/// What was opened since the last look (`facts::OPENED`: a test opens nothing for real).
+fn opened() -> Vec<PathBuf> {
+    facts::OPENED.take()
+}
+
+/// Chooses a line of the ⋯ menu.
+fn choose(h: &mut Window, name: &str) {
+    click(h, Role::Button, "More");
+    click(h, Role::Button, name);
+}
+
+/// The lines of the ⋯ menu that can be clicked, from top to bottom; it is closed again.
+fn menu(h: &mut Window) -> Vec<String> {
+    let buttons = |h: &Window| -> Vec<(String, f32)> { h.query_all_by_role(Role::Button).map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect().min.y)).collect() };
+    let before = buttons(h);
+    click(h, Role::Button, "More");
+    let mut lines: Vec<_> = buttons(h).into_iter().filter(|b| !before.contains(b)).collect();
+    lines.sort_by(|a, b| a.1.total_cmp(&b.1));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert_eq!(buttons(h), before, "the menu is closed");
+    lines.into_iter().map(|(name, _)| name).collect()
+}
+
+/// Everything there is to know about its files; none of them is there.
+fn all_files() -> Files {
+    Files { looked: true, readme: Some("C:\\Nowhere\\Demo\\README.md".into()), log: true, settings: true, ..Default::default() }
+}
+
+/// Everything the old page could do, and what is new, by the names a screen reader hears: each reaches the agent, or
+/// opens the right file.
 #[test]
-fn the_frame_s_buttons_reach_the_agent() {
-    let (mut h, agent) = open("frame", SIZE, library(vec![demo_background()]), Some("frame_demo"));
+fn every_click_in_the_frame_does_what_it_says() {
+    let mut program = demo_background();
+    program.manifest.repository = Some("o/r".into());
+    program.manifest.update_key = Some(kit::update::KEY.into());
+    program.files = all_files();
+    let window = |name: &str, program: &Entry| open(name, SIZE, library(vec![program.clone()]), Some("frame_demo"));
     let id = || "frame_demo".to_string();
+    opened();
+
+    let (mut h, agent) = window("frame", &program);
     click(&mut h, Role::Button, "Stop");
     click(&mut h, Role::Switch, "Start with Windows");
     click(&mut h, Role::Switch, "Restart after a crash");
-    click(&mut h, Role::Button, "More");
-    click(&mut h, Role::Button, "Restart");
-    click(&mut h, Role::Button, "More");
-    click(&mut h, Role::Button, "Remove from the list …");
-    h.run_steps(4);
-    click_slowly(&mut h, "Cancel", false);
-    click(&mut h, Role::Button, "More");
-    click(&mut h, Role::Button, "Remove from the list …");
-    h.run_steps(4);
-    click_slowly(&mut h, "Remove from the list", false);
-    let expected = [
-        Ask::Stop { id: id() },
-        Ask::Autostart { id: id(), on: true },
-        Ask::RestartAfterCrash { id: id(), on: true },
-        Ask::Restart { id: id() },
-        Ask::Remove { stored: "C:\\Nowhere\\Demo".into() },
-    ];
-    for ask in expected {
+    for name in ["Restart", "Update", "Open folder", "Open log", "Open settings file", "README"] {
+        choose(&mut h, name);
+    }
+    for ask in [Ask::Stop { id: id() }, Ask::Autostart { id: id(), on: true }, Ask::RestartAfterCrash { id: id(), on: true }, Ask::Restart { id: id() }, Ask::Update { id: id() }] {
         assert_eq!(agent.read::<Ask>(), Some(ask));
+    }
+    assert_eq!(opened(), ["", "data\\log.txt", "data\\settings.json", "README.md"].map(|file| Path::new("C:\\Nowhere\\Demo").join(file)));
+
+    program.manifest.window = true;
+    let (mut h, agent) = window("frame_open", &program);
+    click(&mut h, Role::Button, "Open");
+    choose(&mut h, "Stop");
+    assert_eq!([agent.read(), agent.read()], [Some(Ask::Open { id: id() }), Some(Ask::Stop { id: id() })]);
+
+    program.run = Run { running: Some(false), ..Default::default() };
+    let (mut h, agent) = window("frame_start", &program);
+    click(&mut h, Role::Button, "Start");
+    // After a crash the same button is called "Restart", and the notice leads to the log.
+    change(&mut h, |l| l.programs[0].run.crashed = true);
+    click(&mut h, Role::Button, "Restart");
+    click(&mut h, Role::Button, "Open log");
+    assert_eq!([agent.read(), agent.read()], [Some(Ask::Start { id: id() }), Some(Ask::Start { id: id() })]);
+    assert_eq!(opened(), [PathBuf::from("C:\\Nowhere\\Demo\\data\\log.txt")]);
+}
+
+/// The agent hears of "Remove" only after yes: not after Cancel, not after Esc, and not when another place was shown.
+#[test]
+fn removing_asks_first() {
+    const QUESTION: &str = "Remove Demo from the list?";
+    let (mut h, agent) = open("remove", SIZE, library(vec![demo_background()]), Some("frame_demo"));
+    let ask = |h: &mut Window| {
+        assert!(!says(h, QUESTION));
+        choose(h, "Remove from the list …");
+        h.run_steps(4);
+        assert!(says(h, QUESTION));
+    };
+    ask(&mut h);
+    click_slowly(&mut h, "Cancel", false);
+    ask(&mut h);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(8);
+    ask(&mut h);
+    h.state_mut().place = Place::Overview;
+    h.run_steps(4);
+    h.state_mut().place = program_page("frame_demo");
+    h.run_steps(4);
+    click(&mut h, Role::Button, "Stop");
+    assert_eq!(agent.read::<Ask>(), Some(Ask::Stop { id: "frame_demo".into() }), "nothing before");
+    ask(&mut h);
+    click_slowly(&mut h, "Remove from the list", false);
+    assert_eq!(agent.read::<Ask>(), Some(Ask::Remove { stored: "C:\\Nowhere\\Demo".into() }));
+    assert!(!says(&h, QUESTION));
+}
+
+/// Cube Game as it is released; like the Hardware Monitor it has its window from the bridge table only.
+fn cube_game(run: Run) -> Entry {
+    let json = r#"{"id":"cube_game","name":"Cube Game","version":"1.0.0","category":{"de":"Spiele","en":"Games"},"description":"The game window itself is the arena – and it keeps shrinking.","exe":"CubeGame.exe","protocol":1,"background":false,"button":{"de":"Spielen","en":"Play"}}"#;
+    entry("C:\\Nowhere\\Cube", json, run)
+}
+
+fn running(text: &str) -> Run {
+    Run { running: Some(true), state: kit::proto::Health::Ok, text: text.into(), ..Default::default() }
+}
+
+fn stopped() -> Run {
+    Run { running: Some(false), ..Default::default() }
+}
+
+#[test]
+fn a_program_with_a_window_of_its_own_is_opened() {
+    let programs = vec![hardware_monitor(), cube_game(running(""))];
+    let (mut h, agent) = open("own_window", SIZE, library(programs), None);
+    for (name, id) in [("Hardware Monitor", "hardware_monitor"), ("Cube Game", "cube_game")] {
+        go(&mut h, name);
+        assert_eq!(menu(&mut h)[..2], ["Stop", "Restart"], "{name}");
+        click(&mut h, Role::Button, "Open");
+        assert_eq!(agent.read::<Ask>(), Some(Ask::Open { id: id.into() }));
+    }
+    // Stopped, it is started like any other, with its own word.
+    change(&mut h, |l| l.programs[1].run = stopped());
+    assert!(h.query_by_role_and_label(Role::Button, "Open").is_none());
+    assert_eq!(menu(&mut h), ["Open folder", "Remove from the list …"]);
+    click(&mut h, Role::Button, "Play");
+    assert_eq!(agent.read::<Ask>(), Some(Ask::Start { id: "cube_game".into() }));
+}
+
+/// A script: its own word for Start with what it opens at the bottom, its note, its options. A plain exe has no page.
+#[test]
+fn a_script_and_a_plain_exe() {
+    let (mut h, agent) = open("script", SIZE, library(collection()), Some("rayman"));
+    assert!(says(&h, "Set the game to windowed mode first."));
+    h.get_by_label("Left").click();
+    h.run_steps(4);
+    assert_eq!(agent.read::<Ask>(), Some(Ask::SetOption { id: "rayman".into(), name: "Pos".into(), value: "Left".into() }));
+    change(&mut h, |l| l.programs[2].run = running(""));
+    assert_eq!(menu(&mut h)[0], "Restart");
+    click(&mut h, Role::Button, "Stop");
+    assert_eq!(agent.read::<Ask>(), Some(Ask::Stop { id: "rayman".into() }));
+
+    go(&mut h, "Game");
+    assert_eq!(menu(&mut h), ["Open folder", "Remove from the list …"], "nobody can stop it");
+    assert!(["Stop", "Start", "Open"].iter().all(|b| h.query_by_role_and_label(Role::Button, b).is_none()));
+    // Neither is ever looked for.
+    assert_eq!(lock(&h.state().shared).page.serial, 0, "no connection was ever tried");
+}
+
+/// While an update is under way its step stands in place of the button; it can still be stopped and opened. A second one
+/// cannot be started.
+#[test]
+fn an_update_shows_its_step() {
+    let mut monitor = hardware_monitor();
+    monitor.manifest.repository = Some("o/r".into());
+    monitor.manifest.update_key = Some(kit::update::KEY.into());
+    let (mut h, _agent) = open_page("updating", SIZE, library(vec![monitor]), tabbed());
+    assert!(menu(&mut h).contains(&"Update".to_string()));
+    change(&mut h, |l| drop(l.updating.insert("hardware_monitor".into(), Updating::Downloading("1.0.4".into()))));
+    assert!(says(&h, "Loading version 1.0.4 …"));
+    assert!(h.query_by_role_and_label(Role::Button, "Open").is_none());
+    assert_eq!(menu(&mut h), ["Open", "Stop", "Restart", "Open folder", "Remove from the list …"]);
+    change(&mut h, |l| l.updating.clear());
+    assert!(h.query_by_role_and_label(Role::Button, "Open").is_some() && !says(&h, "Loading version"));
+}
+
+/// The program's words change every second: what stands around them stays where it is – also in a narrow window, where the
+/// longer ones need a second line.
+#[test]
+fn nothing_jumps_when_the_status_changes() {
+    for (name, size) in [("still", SIZE), ("still_narrow", SMALLEST)] {
+        let (mut h, _agent) = open_page(name, size, library(vec![Entry { run: running(""), ..hardware_monitor() }]), tabbed());
+        let long = "CPU 100 °C · GPU 100 °C · 3 fans at 2150 rpm";
+        let texts = ["CPU 9 °C", long, "CPU 54 °C · GPU 48 °C", "", long, "CPU 100 °C"];
+        let mut show = |text: &str| {
+            change(&mut h, |l| l.programs[0].run = running(text));
+            assert!(says(&h, text));
+            let button = |name: &str| h.get_by_role_and_label(Role::Button, name).rect();
+            [button("Open"), button("More"), button("Test"), h.get_by_role_and_label(Role::Switch, "Start with Windows").rect(), h.get_by_role_and_label(Role::Switch, "Control the fans").rect()]
+        };
+        // Once it has needed the second line it keeps the room.
+        let places = show(long);
+        for text in texts {
+            assert_eq!(show(text), places, "{name}: {text:?}");
+        }
     }
 }
 
@@ -239,22 +404,158 @@ fn demo_background() -> Entry {
     demo
 }
 
+/// As if the last attempt to get the page had failed.
+fn no_page(h: &mut Window) {
+    {
+        let mut s = lock(&h.state().shared);
+        s.page = PageLink { id: s.page.id.clone(), serial: s.page.serial + 1, tries: 3, lost: Some(Instant::now()), ..Default::default() };
+    }
+    h.run_steps(4);
+}
+
 /// After three attempts without a page: "Try again" starts anew.
 #[test]
 fn a_page_that_does_not_come_can_be_asked_for_again() {
     let (mut h, _agent) = open("retry", SIZE, library(vec![demo_background()]), Some("frame_demo"));
-    // As if a fourth attempt were not made: the last one failed.
-    let failed = |h: &Window| {
-        let mut s = lock(&h.state().shared);
-        let serial = s.page.serial + 1;
-        s.page = PageLink { id: "frame_demo".into(), serial, tries: 3, lost: Some(Instant::now()), ..Default::default() };
-    };
-    failed(&h);
-    h.run_steps(4);
+    no_page(&mut h);
     assert!(says(&h, "The program did not send its page."));
     click(&mut h, Role::Button, "Try again");
     assert!(lock(&h.state().shared).page.tries < 3);
     assert!(!says(&h, "The program did not send its page."));
+}
+
+/// Without its exe a program that does not run cannot send a page: the notice about the file is all there is to say, and
+/// nobody tries to start it. What runs is still asked.
+#[test]
+fn a_missing_exe_is_said_once() {
+    const MISSING: &str = "C:\\Nowhere\\Demo\\D.exe is missing.";
+    let gone = Entry { run: stopped(), files: Files { looked: true, start_missing: true, ..Default::default() }, ..demo_background() };
+    let (mut h, _agent) = open("missing", SIZE, library(vec![gone.clone()]), Some("frame_demo"));
+    let attempts = |h: &Window| lock(&h.state().shared).page.serial;
+    assert!(says(&h, MISSING) && !says(&h, "The program did not send its page."));
+    assert_eq!(h.state().page_of(&gone).0, PageState::NotNeeded);
+    assert_eq!(attempts(&h), 1, "only the change of the place");
+    // The file is back: its page is looked for at once.
+    change(&mut h, |l| l.programs[0].files.start_missing = false);
+    assert!(attempts(&h) > 1 && !says(&h, MISSING));
+
+    let runs = Entry { files: Files { looked: true, start_missing: true, ..Default::default() }, ..demo_background() };
+    let (h, _agent) = open("missing_runs", SIZE, library(vec![runs]), Some("frame_demo"));
+    assert!(says(&h, MISSING) && h.query_by_role_and_label(Role::Button, "Stop").is_some());
+    assert!(attempts(&h) > 1);
+}
+
+/// While an update swaps the files the window must not start the exe for its page.
+#[test]
+fn no_page_is_looked_for_while_files_are_swapped() {
+    let mut library = library(vec![demo_background()]);
+    library.updating.insert("frame_demo".into(), Updating::Installing("2.0".into()));
+    let (mut h, _agent) = open("swapping", SIZE, library, Some("frame_demo"));
+    let attempts = |h: &Window| lock(&h.state().shared).page.serial;
+    assert_eq!(attempts(&h), 1, "only the change of the place");
+    assert!(!says(&h, "The program did not send its page."));
+    change(&mut h, |l| l.updating.clear());
+    assert!(attempts(&h) > 1);
+}
+
+/// A program that is started and never opens its pipe. It ends when this is dropped – after a minute at the latest.
+struct Slow(PathBuf);
+
+impl Slow {
+    fn new(name: &str) -> Slow {
+        let dir = std::env::temp_dir().join(format!("toolbox-window-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Slow.cmd"), "@echo off\r\necho x>started\r\nfor /l %%i in (1,1,60) do (\r\nif not exist run exit\r\nping -n 2 127.0.0.1 >nul\r\n)\r\n").unwrap();
+        std::fs::write(dir.join("run"), "").unwrap();
+        Slow(dir)
+    }
+
+    fn entry(&self, id: &str) -> Entry {
+        let mut slow = demo(id);
+        slow.manifest.exe = Some("Slow.cmd".into());
+        slow.run = stopped();
+        Entry { home: self.0.clone(), ..slow }
+    }
+}
+
+impl Drop for Slow {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0.join("run"));
+        // It reads its file while it runs.
+        let start = Instant::now();
+        while std::fs::remove_dir_all(&self.0).is_err() && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// Draws the window until `done`.
+fn draw_until(h: &mut Window, what: &str, mut done: impl FnMut(&Window) -> bool) {
+    let start = Instant::now();
+    while !done(h) {
+        assert!(start.elapsed() < Duration::from_secs(10), "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+        h.run_steps(1);
+    }
+}
+
+/// The window goes on while it waits for a program. Leaving the page ends the wait at once, and the program that comes
+/// too late hears nothing.
+#[test]
+fn leaving_a_page_ends_the_wait() {
+    let slow = Slow::new("wait_left");
+    let id = format!("window_wait_left_{}", std::process::id());
+    let (mut h, _agent) = open("wait_left", SIZE, library([vec![slow.entry(&id)], collection()].concat()), None);
+    let shared = h.state().shared.clone();
+    let nobody_waits = Arc::strong_count(&shared);
+    go(&mut h, "Demo");
+    draw_until(&mut h, "it is not started", |_| slow.0.join("started").exists());
+    assert!(lock(&shared).page.connecting && Arc::strong_count(&shared) == nobody_waits + 1, "a thread waits");
+    let start = Instant::now();
+    h.run_steps(20);
+    assert!(start.elapsed() < Duration::from_secs(5), "the window waits too");
+    assert_eq!(h.state().page_of(&slow.entry(&id)).0, PageState::Loading);
+
+    go(&mut h, "Rayman");
+    let start = Instant::now();
+    while Arc::strong_count(&shared) > nobody_waits {
+        assert!(start.elapsed() < Duration::from_secs(5), "it goes on waiting");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let server = ipc::Server::bind(&id).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    drop(ipc::connect(&id).unwrap());
+    assert_eq!(server.accept().unwrap().read::<Command>(), None, "the first to come is the test itself");
+    let s = lock(&shared);
+    assert!(s.page.id.is_empty() && !s.page.connecting && s.page.conn.is_none());
+}
+
+/// A program that takes its time: its page comes, and it hears of the look as it is then.
+#[test]
+fn a_slow_program_is_waited_for() {
+    let slow = Slow::new("wait_slow");
+    let id = format!("window_wait_slow_{}", std::process::id());
+    let (mut h, _agent) = open("wait_slow", SIZE, library(vec![slow.entry(&id)]), Some(&id));
+    draw_until(&mut h, "it is not started", |_| slow.0.join("started").exists());
+    h.state_mut().look.as_mut().unwrap().theme = "light".into();
+    h.run_steps(2);
+    let server = ipc::Server::bind(&id).unwrap();
+    let program = server.accept().unwrap();
+    let Some(Command::Hello(hello)) = program.read::<Command>() else { panic!("no hello") };
+    assert_eq!((hello.theme.as_str(), hello.want), ("light", vec![Want::Page]));
+    program.send(&State::Page(tabbed())).unwrap();
+    draw_until(&mut h, "its page does not arrive", |h| h.query_by_role_and_label(Role::Switch, "Control the fans").is_some());
+}
+
+/// There is no use in waiting 20 s for a program that has ended.
+#[test]
+fn a_program_that_ends_is_not_waited_for() {
+    let slow = Slow::new("wait_ends");
+    std::fs::remove_file(slow.0.join("run")).unwrap();
+    let id = format!("window_wait_ends_{}", std::process::id());
+    let (mut h, _agent) = open("wait_ends", SIZE, library(vec![slow.entry(&id)]), Some(&id));
+    draw_until(&mut h, "the attempt does not end", |h| lock(&h.state().shared).page.tries > 0);
+    assert!(lock(&h.state().shared).page.conn.is_none());
 }
 
 /// The pictures lie in `tests\snapshots\`. After a wanted change: run the tests with the environment variable
@@ -285,5 +586,53 @@ fn pictures() {
                 results.add(h.try_snapshot(format!("question_{theme}")));
             }
         }
+    }
+}
+
+/// The states of a program's page, the open ⋯ menu and the question before a program leaves the list.
+#[test]
+fn pictures_of_the_states() {
+    let mut results = egui_kittest::SnapshotResults::new();
+    let missing = || Files { start_missing: true, ..all_files() };
+    let program = |run: Run, files: Files| {
+        let mut demo = demo_background();
+        demo.manifest.repository = Some("o/r".into());
+        demo.manifest.update_key = Some(kit::update::KEY.into());
+        Entry { run, files, ..demo }
+    };
+    let monitor = || Entry { run: running("CPU 54 °C · GPU 48 °C"), files: all_files(), ..hardware_monitor() };
+    let crashed = |gave_up| Run { crashed: true, gave_up, ..stopped() };
+    for theme in ["dark", "light"] {
+        let mut shot = |name: &str, entry: Entry, page: Option<Page>, prepare: &dyn Fn(&mut Window)| {
+            let library = themed(theme, library(vec![entry]));
+            let (mut h, _agent) = match page {
+                Some(page) => open_page(&format!("{name}-{theme}"), SIZE, library, page),
+                None => {
+                    let id = library.programs[0].id().to_string();
+                    open(&format!("{name}-{theme}"), SIZE, library, Some(&id))
+                }
+            };
+            prepare(&mut h);
+            results.add(h.try_snapshot(format!("{name}_{theme}")));
+        };
+        let as_it_is = |_: &mut Window| {};
+        shot("program_running", program(running("52 °C"), all_files()), Some(tabbed()), &as_it_is);
+        shot("program_stopped", program(stopped(), all_files()), Some(tabbed()), &as_it_is);
+        shot("program_crashed", program(crashed(false), all_files()), Some(tabbed()), &as_it_is);
+        shot("program_gave_up", program(crashed(true), all_files()), Some(tabbed()), &as_it_is);
+        shot("program_monitor", monitor(), Some(tabbed()), &as_it_is);
+        shot("program_cube_game", cube_game(running("")), Some(page(r#"{"blocks":[{"type":"text","text":"What the game says."}]}"#)), &as_it_is);
+        shot("program_missing", program(stopped(), missing()), None, &as_it_is);
+        shot("program_missing_runs", program(running(""), missing()), Some(tabbed()), &as_it_is);
+        shot("program_updating", monitor(), Some(tabbed()), &|h| change(h, |l| drop(l.updating.insert("hardware_monitor".into(), Updating::Downloading("1.0.4".into())))));
+        shot("program_no_page", program(stopped(), all_files()), Some(tabbed()), &no_page);
+        shot("program_menu", monitor(), Some(tabbed()), &|h| {
+            click(h, Role::Button, "More");
+            h.run_steps(20);
+        });
+        shot("program_remove", monitor(), Some(tabbed()), &|h| {
+            choose(h, "Remove from the list …");
+            h.run_steps(30);
+        });
     }
 }
