@@ -32,7 +32,8 @@ impl App {
         });
     }
 
-    /// An import waiting to be confirmed: what it takes over, what it leaves out.
+    /// An import waiting to be confirmed: what it takes over, what it leaves out. This list is the question: no dialog on
+    /// top of it.
     pub(super) fn import_plan(&mut self, ui: &mut egui::Ui) {
         let language = i18n::language();
         let names = |list: &[kit::manifest::Text]| list.iter().map(|n| n.get(&language).to_string()).collect::<Vec<_>>().join(", ");
@@ -60,7 +61,7 @@ impl App {
                 }
                 let something = plan.toolbox || !plan.programs.is_empty();
                 ui::hint(ui, if something { t!("gear.import.replace") } else { t!("gear.import.nothing") });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if something && ui.button(t!("gear.import.do")).clicked() {
                         answer = Some(Some(plan.file.clone()));
                     }

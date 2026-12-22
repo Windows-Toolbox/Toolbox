@@ -109,11 +109,12 @@ pub(super) fn uninstall(shared: &Shared) {
     }
 }
 
-/// The preview (`crate::NEXT`) leaves Clean up and Uninstall all to the Toolbox in daily use: what they would remove
+/// The preview (`Agent::next`) leaves Clean up and Uninstall all to the Toolbox in daily use: what they would remove
 /// belongs to that one.
 fn refused(shared: &Shared) -> bool {
-    if crate::NEXT {
-        lock(shared).toast(t!("toast.next.not_here"), false);
+    let a = lock(shared);
+    if a.next {
+        a.toast(t!("toast.next.not_here"), false);
     }
-    crate::NEXT
+    a.next
 }

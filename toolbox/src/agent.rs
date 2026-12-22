@@ -81,6 +81,8 @@ enum Choice {
 }
 
 struct Agent {
+    /// This is the developer's preview (`crate::NEXT`); a test says so without being built as one.
+    next: bool,
     settings: Settings<library::Settings>,
     /// The Toolbox's folder; stored program folders are relative to it.
     base: PathBuf,
@@ -268,6 +270,7 @@ pub fn run(open: bool) {
     i18n::set_language(&settings.value.language);
     let (programs, missing) = library::load(&settings.value, &base, &[]);
     let agent = Agent {
+        next: crate::NEXT,
         settings,
         base,
         programs,
@@ -408,6 +411,7 @@ mod tests {
         i18n::load(include_str!("../assets/i18n.json"));
         i18n::set_language("en");
         Agent {
+            next: false,
             settings: Settings::load(std::env::temp_dir().join("toolbox-agent-test-none.json")),
             base: PathBuf::new(),
             programs,
@@ -608,6 +612,29 @@ mod tests {
         assert_eq!(next_restart(&mut times, at(30)), None, "the fourth is refused");
         assert_eq!(next_restart(&mut times, at(605)), Some(3), "the first one is more than ten minutes ago");
         assert_eq!(next_restart(&mut times, at(606)), None);
+    }
+
+    /// Clean up and Uninstall all in the preview: refused with the reason, before anything is listed, let alone removed.
+    #[test]
+    fn the_preview_leaves_windows_alone() {
+        let shared: Shared = Arc::new(Mutex::new(agent(vec![])));
+        let (tx, told) = std::sync::mpsc::sync_channel(8);
+        let id = format!("toolbox-preview-test-{}", std::process::id());
+        let _server = ipc::Server::bind(&id).unwrap();
+        {
+            let mut a = lock(&shared);
+            a.next = true;
+            a.windows.push(WindowLink { conn: ipc::connect(&id).unwrap(), tx });
+        }
+        let asks: [fn(&Shared); 4] = [|s| find_traces(s, false), |s| find_traces(s, true), |s| clean_up(s, vec![]), uninstall];
+        for ask in asks {
+            ask(&shared);
+            let line = told.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(serde_json::from_str::<Tell>(&line).unwrap(), Tell::Toast { text: t!("toast.next.not_here"), error: false });
+        }
+        assert!(told.recv_timeout(Duration::from_millis(300)).is_err(), "nothing follows the refusal");
+        let a = lock(&shared);
+        assert!(a.quit.is_none() && a.uninstalled.is_none());
     }
 
     #[test]

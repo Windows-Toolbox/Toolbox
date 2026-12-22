@@ -63,6 +63,8 @@ impl App {
                 });
             });
         }
+        // Gone meanwhile, by another way: nothing is left to ask about.
+        self.developer.removing.take_if(|(stored, _)| !library.programs.iter().any(|e| e.stored == *stored));
         if let Some((stored, name)) = &self.developer.removing {
             let question = Question { title: t!("kit.frame.remove.title", name = name), text: t!("kit.frame.remove.text"), yes: t!("kit.frame.remove.yes"), danger: true };
             if let Some(yes) = ui::ask(&ctx, &question) {

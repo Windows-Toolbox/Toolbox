@@ -1,6 +1,7 @@
 //! The settings of the Toolbox itself, with Clean up and Uninstall all.
 
-use egui::Role;
+use egui::{Align, Color32, Layout, Role, TextStyle};
+use kit::ui::Rank;
 
 use super::*;
 
@@ -8,6 +9,53 @@ use super::*;
 pub(super) struct State {
     /// Clean up (`false`) or Uninstall all (`true`) waiting to be confirmed, with what it would remove.
     pub traces: Option<(bool, Vec<Trace>)>,
+}
+
+/// How wide a text on a button is, without the button's edges.
+fn text_width(ui: &egui::Ui, text: &str) -> f32 {
+    ui.painter().layout_no_wrap(text.to_string(), TextStyle::Button.resolve(ui.style()), Color32::PLACEHOLDER).size().x
+}
+
+/// A name and what belongs to it, `width` wide: beside it, behind a column of `names` points – or below it, where the
+/// window is too narrow.
+fn row(ui: &mut egui::Ui, name: &str, names: f32, width: f32, add: impl FnOnce(&mut egui::Ui)) {
+    let gap = ui.spacing().item_spacing.x;
+    if names + gap + width > ui.available_width() {
+        ui.label(name);
+        ui.horizontal_wrapped(add);
+        return;
+    }
+    // All rows are as high as a choice from the start, so that the names stand in their middle.
+    let size = egui::vec2(ui.available_width(), TextStyle::Button.resolve(ui.style()).size + 16.0);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+        let left = ui.cursor().min.x;
+        ui.label(name);
+        ui.add_space((left + names + gap - ui.cursor().min.x).max(0.0));
+        add(ui);
+    });
+}
+
+/// One of several values and their labels, side by side in one frame – or as single buttons that wrap, where the window is
+/// too narrow for that.
+fn choice(ui: &mut egui::Ui, name: &str, names: f32, values: &[(&str, String)], chosen: &mut String) {
+    let width = values.iter().map(|(_, label)| text_width(ui, label) + 24.0).sum::<f32>() + 4.0;
+    let fits = width <= ui.available_width();
+    row(ui, name, names, width, |ui| {
+        let now = values.iter().position(|(value, _)| value == chosen);
+        if fits {
+            let labels: Vec<_> = values.iter().map(|(_, label)| (label.clone(), None)).collect();
+            // `usize::MAX`: a value that is none of these; then nothing is marked.
+            if let Some(i) = ui::segmented(ui, values[0].0, &labels, now.unwrap_or(usize::MAX)).0 {
+                *chosen = values[i].0.to_string();
+            }
+            return;
+        }
+        for (i, (value, label)) in values.iter().enumerate() {
+            if ui.selectable_label(now == Some(i), label).clicked() {
+                *chosen = value.to_string();
+            }
+        }
+    });
 }
 
 impl App {
@@ -54,6 +102,7 @@ impl App {
                 if ui.button(t!("toolbox.restart")).clicked() {
                     self.ask(Ask::RestartToolbox);
                 }
+                // Both at once, like the entries of the tray menu.
                 if ui.button(t!("gear.quit")).clicked() {
                     self.ask(Ask::Quit { all: false });
                 }
@@ -90,24 +139,19 @@ impl App {
     fn look_section(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let Some(mut look) = self.look.clone() else { return };
-        ui.horizontal_wrapped(|ui| {
-            ui.label(t!("gear.theme"));
-            for (theme, label) in [("dark", t!("gear.theme.dark")), ("light", t!("gear.theme.light")), ("system", t!("gear.theme.system"))] {
-                if ui.selectable_label(look.theme == theme, label).clicked() {
-                    look.theme = theme.to_string();
-                }
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label(t!("gear.language"));
-            for (code, name) in i18n::LANGUAGES {
-                if ui.selectable_label(look.language == *code, *name).clicked() {
-                    look.language = code.to_string();
-                }
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label(t!("gear.zoom", percent = (look.zoom * 100.0).round()));
+        let (theme, language, size) = (t!("gear.theme"), t!("gear.language"), t!("gear.zoom", percent = (look.zoom * 100.0).round()));
+        // Measured with 100 %, so that nothing moves while the size changes.
+        let names = [&theme, &language, &t!("gear.zoom", percent = 100)].map(|name| text_width(ui, name)).into_iter().fold(0.0, f32::max).ceil();
+
+        let themes = [("dark", t!("gear.theme.dark")), ("light", t!("gear.theme.light")), ("system", t!("gear.theme.system"))];
+        choice(ui, &theme, names, &themes, &mut look.theme);
+        let languages: Vec<_> = i18n::LANGUAGES.iter().map(|(code, name)| (*code, name.to_string())).collect();
+        choice(ui, &language, names, &languages, &mut look.language);
+
+        let spacing = ui.spacing();
+        let (edges, gaps) = (6.0 * spacing.button_padding.x, 2.0 * spacing.item_spacing.x);
+        let buttons = ["−", "+", &t!("gear.zoom.reset")].map(|label| text_width(ui, label)).iter().sum::<f32>() + edges + gaps;
+        row(ui, &size, names, buttons, |ui| {
             let (smaller, larger) = (ui.button("−"), ui.button("+"));
             named(ui, &smaller, Role::Button, &t!("settings.smaller"));
             named(ui, &larger, Role::Button, &t!("settings.larger"));
@@ -153,7 +197,7 @@ impl App {
     fn own_switches(&mut self, ui: &mut egui::Ui, library: &Library) {
         let own = &library.own;
         let mut on = own.autostart_on();
-        if ui.checkbox(&mut on, t!("gear.autostart")).on_hover_text(t!("gear.autostart.hint")).changed() {
+        if ui::toggle(ui, &mut on, &t!("gear.autostart")).on_hover_text(t!("gear.autostart.hint")).changed() {
             self.ask(Ask::OwnAutostart { on });
         }
         match (own.autostart.state, own.autostart.target.as_ref()) {
@@ -166,7 +210,7 @@ impl App {
             _ => {}
         }
         let mut shown = own.shortcut_on();
-        if ui.checkbox(&mut shown, t!("gear.start_menu")).changed() {
+        if ui::toggle(ui, &mut shown, &t!("gear.start_menu")).changed() {
             self.ask(Ask::StartMenu { on: shown });
         }
         if let Some(other) = own.shortcut.as_ref().filter(|_| !own.shortcut_is_mine()) {
@@ -207,10 +251,11 @@ impl App {
                 ui::hint(ui, t!("gear.uninstall.kept"));
             }
         }
+        // This list is the question: no dialog on top of it.
         let (mut close, mut go) = (false, false);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let label = if *everything { t!("gear.uninstall.do") } else { t!("gear.clean_up.do") };
-            if (*everything || !traces.is_empty()) && ui.button(label).clicked() {
+            if (*everything || !traces.is_empty()) && ui::button(ui, &label, Rank::Danger).clicked() {
                 go = true;
             }
             if ui.button(t!("gear.cancel")).clicked() {
