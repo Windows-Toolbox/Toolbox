@@ -14,3 +14,9 @@ CLAUDE.md
 # --- Rust: build folder and the installed programs (created by cargo and build.ps1) ---
 target/
 dist/
+dist-next/
+
+# --- What a failed picture test leaves to compare (toolbox/tests/snapshots) ---
+*.new.png
+*.old.png
+*.diff.png

@@ -11,7 +11,8 @@ Decisions taken:
 - The look is the one of the **Last Bastion map editor**: egui (panels, lists, fields).
 - **Settings of all programs are shown and changed in the Toolbox window** (like Steam's library) and take effect
   in the running program immediately. The program defines its page; the Toolbox displays it (section 4.4).
-- **One tray icon**: all programs sit under the Toolbox's icon (section 6).
+- **The Toolbox's tray icon** holds every program's menu and status; a running program shows icons of its own next to
+  it (section 6).
 - **Install = unpack the release zip.** No setup program (section 9).
 - **Every program and script is its own git project** with its settings in its own folder. This repo holds only
   the Toolbox and the shared library, so it stays small (section 3).
@@ -119,7 +120,7 @@ Toolbox/                        this repo (GitHub: Windows-Toolbox/Toolbox)
 ├─ Cargo.toml                   lists the crates below so one command builds them (Cargo.lock: pinned versions, written by cargo)
 ├─ .cargo/config.toml           the Visual C++ runtime is linked in (section 9)
 ├─ build.ps1                    release build → dist\ (the trick from Last Bastion: a running exe is renamed aside)
-├─ release.ps1                  build + zip + GitHub release (section 9; still to come, section 11)
+├─ release.ps1                  build + zip + GitHub release (section 9)
 ├─ kit/                         toolbox-kit: what programs and the Toolbox share (section 5)
 ├─ toolbox/                     the Toolbox → Toolbox.exe   (src\, assets\: icon and i18n.json, compiled in)
 ├─ demo/                        Kit Demo: the smallest kit program – the kit's tests talk to it (section 13)
@@ -1066,7 +1067,7 @@ verified.
 - **Compiling.** A changed line needs a build (seconds with incremental builds) instead of a restart. Content that
   is edited often stays in data files for that reason (detail window, i18n during development).
 - **Pages are limited to the kit's building blocks**; 4.5 describes the ways past that.
-- **Temperatures are no longer always visible** with a single tray icon, unless the live displays are switched on.
+- **Temperatures are only always visible** with the live displays switched on (off by default).
 - **The Hardware Monitor port was real work** (M4) – the technical risk, calling the .NET library through an
   elevated bridge, did not bite: M0 tested the path, M4 built on it.
 - **Unsigned downloads**: Windows may warn at the first start of a downloaded program (section 9).
@@ -1086,7 +1087,8 @@ later extra; releases are signed with an own key.
 
 ## 13. Testing without windows
 
-Nothing may pop up while testing (someone may be playing on this PC). The design makes that easy, because the
+Automatic tests show nothing: they may run while somebody uses the PC. (Opening the real window for a look at it is
+fine – user's decision 2026-11-16.) The design makes that easy, because the
 parts that matter are data:
 
 - **Pages and tray menus** are described as data before anything is drawn. A test builds the page for given
@@ -1115,6 +1117,14 @@ parts that matter are data:
   program, the gear, the empty library, dark and light – is drawn that way in one test; it catches a crash in
   drawing code and checks what the window chooses by itself (page, tab). Whether it *looks* right stays a hand
   test. (Mouse messages posted to an off-screen window do not arrive as clicks – M1 tried.)
+- **Pictures and clicks** (`egui_kittest`, 2026-12-22): the Toolbox's window is drawn into pictures – program pages,
+  gear, empty list, dark and light – and compared with those in `toolbox\tests\snapshots\`; clicks go through the
+  names a screen reader sees. After a wanted change `UPDATE_SNAPSHOTS=1` writes the pictures anew, and the changed
+  ones are looked at before they are committed. They hold for this PC's Windows fonts.
+- **The preview** (`build.ps1 -Next`): a second Toolbox in `dist-next\`, called "Windows Toolbox (next)", that runs next
+  to the one in daily use – its pipe (`toolbox_next`), autostart entry, shortcut and settings are its own. It follows
+  the same programs and never starts one a second time. Clean up and Uninstall all are refused there. Both tell a
+  program language and look; the last one to say so wins.
 
 All of it runs with `cargo test`, without admin rights and without a window.
 
@@ -1138,7 +1148,7 @@ This file fixes the direction. Three rules make it enough to build from without 
 
 Rules that hold for all work on this project:
 
-- **Nothing pops up** while building or testing: no windows, no consoles (section 13).
+- **Nothing pops up** while building or in automatic tests: no windows, no consoles (section 13).
 - **User functions are files and buttons**, never command-line switches (section 2).
 - **Instructions belong on the program's page**, where they are needed – not only in a README.
 - **Opt-in**: a new switch is off by default; do not ask what the default should be (section 2).

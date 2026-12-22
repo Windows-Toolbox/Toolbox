@@ -286,7 +286,7 @@ pub fn download(release: &Release, key: &str) -> Result<Vec<u8>, String> {
 /// update button gives way to the hint "run build.ps1" (section 9).
 pub fn developer_copy(home: &Path) -> bool {
     let sources = |dir: &Path| dir.join(".git").exists() || dir.join("Cargo.toml").exists();
-    sources(home) || (home.file_name().is_some_and(|n| n.eq_ignore_ascii_case("dist")) && home.parent().is_some_and(sources))
+    sources(home) || (home.file_name().is_some_and(|n| n.eq_ignore_ascii_case("dist") || n.eq_ignore_ascii_case("dist-next")) && home.parent().is_some_and(sources))
 }
 
 #[derive(Serialize, Deserialize, Default)]

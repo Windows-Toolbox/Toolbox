@@ -560,6 +560,10 @@
     "de": "(gibt es nicht mehr)",
     "en": "(gone)"
   },
+  "toast.next.not_here": {
+    "de": "Das ist die Vorschau – Aufräumen und Deinstallieren macht die normale Toolbox.",
+    "en": "This is the preview – cleaning up and uninstalling is done by the normal Toolbox."
+  },
   "toast.cleaned": {
     "de": "Entfernt: {count}.",
     "en": "Removed: {count}."

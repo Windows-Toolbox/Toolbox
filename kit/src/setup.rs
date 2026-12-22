@@ -208,7 +208,9 @@ pub fn installed() -> Vec<String> {
             }
         }
     }
-    if let Ok(out) = hidden("schtasks.exe").args(["/query", "/fo", "csv", "/nh"]).stderr(Stdio::null()).output() {
+    // Only our folder of tasks: asking for all of Windows' takes most of a second, on a busy PC many (2026-12-22).
+    // Without the folder schtasks reports an error and lists nothing.
+    if let Ok(out) = hidden("schtasks.exe").args(["/query", "/tn", "\\WindowsToolbox\\", "/fo", "csv", "/nh"]).stderr(Stdio::null()).output() {
         for line in String::from_utf8_lossy(&out.stdout).lines() {
             let name = line.split(',').next().unwrap_or_default().trim_matches('"');
             if let Some(id) = name.strip_prefix("\\WindowsToolbox\\").and_then(ours) {

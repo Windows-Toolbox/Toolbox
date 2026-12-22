@@ -30,6 +30,9 @@ windows = { version = "0.62.2", features = ["Win32_System_Com", "Win32_System_Co
 
 [dev-dependencies]
 ed25519-dalek.workspace = true
+# Pictures of the window and clicks in it, drawn into memory (DESIGN.md 13) – only for tests, never in the exe.
+egui_kittest = { version = "0.37", features = ["eframe", "snapshot", "wgpu"] }
+egui_system_font_provider = "0.37.0"
 
 [build-dependencies]
 kit = { package = "toolbox-kit", path = "../kit", default-features = false, features = ["build"] }

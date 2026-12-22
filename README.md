@@ -1,6 +1,6 @@
 # Windows Toolbox
 
-One window and one tray icon for a collection of small Windows programs: start and stop them, see their status,
+One window for a collection of small Windows programs: start and stop them, see their status,
 change their settings, let them start with Windows. Every program lives in a git repo of its own and runs without
 the Toolbox as well; the Toolbox lists, starts and shows them – like Steam does with games.
 
@@ -11,7 +11,7 @@ planned next stands in [DESIGN.md](DESIGN.md); this file describes what exists t
 
 | Program | Repo | What it does | Kind |
 |---|---|---|---|
-| **Hardware Monitor** | [Hardware-Monitor](https://github.com/Windows-Toolbox/Hardware-Monitor) | CPU and GPU temperature in the taskbar, a window with all hardware values, power consumption with costs, fan curves, drive health, privacy mode. The monitor itself is still Python inside its repo; the Rust program connects it to the Toolbox. | kit program |
+| **Hardware Monitor** | [Hardware-Monitor](https://github.com/Windows-Toolbox/Hardware-Monitor) | CPU and GPU temperature in the taskbar, a window with all hardware values, power consumption with costs, fan curves, drive health, privacy mode. | kit program |
 | **Discord Plus** | [Discord-Plus](https://github.com/Windows-Toolbox/Discord-Plus) | Extensions for Discord – so far the call status: shows "In a call" while you are in a call or voice chat, for friends without access to the server or call as well | kit program |
 | **Screen Zones** | [Screen-Zones](https://github.com/Windows-Toolbox/Screen-Zones) | Puts games and programs borderless into a fixed zone of the screen (16:9 left/centre/right, 21:9, halves) and keeps them there – one entry per game, at every start | kit program |
 | **Steam Shortcuts** | [Steam-Shortcuts](https://github.com/Windows-Toolbox/Steam-Shortcuts) | Adds games and programs to Steam (so the Steam Controller works in them) and points desktop icons at Steam – and back | kit program |
@@ -71,10 +71,10 @@ A kit program's page shows its settings; a change takes effect in the running pr
 can be configured as well: the Toolbox starts it without its work, only to show the page, and it ends again when
 the page is left. A script's page shows its hint and its options.
 
-**The tray icon**: one icon for everything. A left click opens the window; the right-click menu lists every program
+**The tray icon**: a left click opens the window; the right-click menu lists every program
 with its status and its own entries (Start, Stop, Restart, Settings, whatever the program adds), and at the end
-**Quit ▸ Only the Toolbox · Toolbox and all programs · Restart the Toolbox**. Programs have no icon of their own while
-the Toolbox runs; without the Toolbox a background program shows its own icon. Windows 11 hides new icons in the
+**Quit ▸ Only the Toolbox · Toolbox and all programs · Restart the Toolbox**. A running program also
+shows icons of its own, with and without the Toolbox – its live displays (the temperatures) or its symbol. Windows 11 hides new icons in the
 overflow (`^`) – the gear explains how to show it and has a button for the Windows settings page.
 
 **The gear**: colours (dark, light, like Windows), language (German, English), size (also Ctrl + mouse wheel), the
@@ -99,6 +99,23 @@ second one (your own build next to a release) asks which of the two to keep.
 folders are remembered relative to the Toolbox where possible, so moving everything together keeps the list valid.
 Every program keeps its own settings in its own `dist\data\`; Gear → Back up settings takes all of them along in
 one zip.
+
+### Checklist
+
+Everything the Toolbox can do today, to go through by hand after a rebuild:
+
+- [ ] Double-click opens the window; a second double-click brings the same window to the front
+- [ ] Tabs and list: every program under its category, the dot shows running / stopped / crashed
+- [ ] Start, Stop, Restart – for a kit program and a game
+- [ ] A setting on a program's page takes effect at once; a stopped program shows its page too
+- [ ] Start with Windows and Restart after a crash, on and off
+- [ ] Open folder, README, Remove from the list and add it again
+- [ ] Colours, language and size – also with Ctrl + mouse wheel; running programs follow
+- [ ] Get programs shows the list; Update says "built here" or finds a release
+- [ ] Export, then Import shows its plan before anything changes
+- [ ] Clean up lists first; Uninstall all lists first (cancel it)
+- [ ] The tray icon: tooltip with status lines, menu with every program, Quit and Restart the Toolbox
+- [ ] Closing the window ends nothing
 
 ## Three kinds of programs
 

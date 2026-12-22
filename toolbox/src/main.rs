@@ -13,6 +13,16 @@ mod window;
 
 pub const META: kit::Meta = kit::meta!();
 
+/// The developer's preview, built by `build.ps1 -Next` into `dist-next\`: it runs next to the Toolbox in daily use
+/// (DESIGN.md 13) – with a pipe, an autostart entry and a name of its own. Fixed when it is compiled, so no variable
+/// reaches the programs it starts. It follows the same programs; it never starts one a second time, because a
+/// program's own pipe allows only one.
+pub const NEXT: bool = option_env!("TOOLBOX_CHANNEL").is_some();
+/// What the window, the tray icon and the Start menu shortcut are called.
+pub const NAME: &str = if NEXT { "Windows Toolbox (next)" } else { "Windows Toolbox" };
+/// The agent's pipe, and the name of its autostart entry.
+pub const PIPE: &str = if NEXT { "toolbox_next" } else { kit::ipc::TOOLBOX };
+
 /// Internal arguments between our own processes (never typed by a user).
 /// The agent starts the window: `--window [id]`.
 pub const WINDOW: &str = "--window";

@@ -27,7 +27,7 @@ pub fn shortcut_path() -> PathBuf {
     } else {
         kit::app::data_dir().join(format!("start-menu{}", ipc::sandbox()))
     };
-    dir.join("Windows Toolbox.lnk")
+    dir.join(format!("{}.lnk", crate::NAME))
 }
 
 /// COM wants a thread that has said which kind it is; a short thread of its own is the simplest such thread.
@@ -213,13 +213,13 @@ impl Own {
 
 /// Reads what Windows has noted for the Toolbox (the shortcut through COM – not once a second).
 pub fn own(exe: &Path) -> Own {
-    Own { exe: exe.to_path_buf(), autostart: autostart::read(library::OWN_ID), shortcut: shortcut_target(&shortcut_path()) }
+    Own { exe: exe.to_path_buf(), autostart: autostart::read(crate::PIPE), shortcut: shortcut_target(&shortcut_path()) }
 }
 
 /// After the Toolbox's folder was moved: what still names an exe that is gone is pointed at `exe`. What names an
 /// exe that exists belongs to another copy and is left alone.
 pub fn repair_own(exe: &Path) {
-    autostart::repair(library::OWN_ID, exe);
+    autostart::repair(crate::PIPE, exe);
     let path = shortcut_path();
     if path.is_file() && gone(shortcut_target(&path).as_deref()) {
         if let Err(e) = write_shortcut(&path, exe) {

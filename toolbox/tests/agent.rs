@@ -20,6 +20,18 @@ fn turn() -> MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The registry entries of this file's sandbox go: every test starts without what another one – or an earlier run
+/// that had the same process id – left behind.
+fn forget_entries() {
+    assert!(!ipc::sandbox().is_empty(), "never the real entries");
+    let _ = Process::new("reg").args(["delete", &format!(r"HKCU\Software\WindowsToolbox\Sandbox{}", ipc::sandbox()), "/f"]).output();
+}
+
+/// The same file, however the two paths are written: cargo hands over `C:/…` if its target folder was named so.
+fn same_file(a: &Path, b: &Path) -> bool {
+    std::fs::canonicalize(a).unwrap() == std::fs::canonicalize(b).unwrap()
+}
+
 struct Toolbox {
     child: Arc<Mutex<Child>>,
     /// A folder of its own: `Toolbox\data\` for the agent, the test's programs next to it.
@@ -31,6 +43,7 @@ struct Toolbox {
 impl Toolbox {
     fn start(name: &str) -> Toolbox {
         assert!(!ipc::exists(ipc::TOOLBOX), "the agent of an earlier test is still running");
+        forget_entries();
         let root = std::env::temp_dir().join(format!("toolbox-agent-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         // English, whatever language this PC speaks.
@@ -96,6 +109,7 @@ impl Drop for Toolbox {
         let _ = child.kill();
         let _ = child.wait();
         let _ = std::fs::remove_dir_all(&self.root);
+        forget_entries();
     }
 }
 
@@ -380,7 +394,6 @@ fn start_with_windows() {
     toolbox.write("Plus/Plus.exe", "");
     toolbox.write("Game/program.json", r#"{"id":"fake_game","name":"Game","exe":"Game.exe"}"#);
     let exe = toolbox.root.join("Plus").join("Plus.exe");
-    let _ = autostart::set(ID, None);
     let (window, _) = toolbox.window();
     window.send(&json!({"type": "add", "folder": toolbox.root.join("Plus")})).unwrap();
     window.send(&json!({"type": "add", "folder": toolbox.root.join("Game")})).unwrap();
@@ -409,8 +422,6 @@ fn start_with_windows() {
     window.send(&json!({"type": "remove", "stored": r"..\Plus"})).unwrap();
     library(&window, |l| l["programs"].as_array().is_some_and(|p| p.len() == 1));
     assert_eq!(autostart::state(ID), Autostart::Off);
-    // The sandbox's keys are not needed any more.
-    let _ = Process::new("reg").args(["delete", &format!(r"HKCU\Software\WindowsToolbox\Sandbox{}", ipc::sandbox()), "/f"]).output();
 
     window.send(&json!({"type": "quit"})).unwrap();
     toolbox.wait_exit();
@@ -441,9 +452,6 @@ fn the_toolbox_in_windows() {
     let mut toolbox = Toolbox::start("windows");
     let exe = PathBuf::from(env!("CARGO_BIN_EXE_toolbox"));
     let shortcut = toolbox.root.join("Toolbox").join("data").join(format!("start-menu{}", ipc::sandbox())).join("Windows Toolbox.lnk");
-    for id in ["toolbox", "fake_moved", "fake_deleted"] {
-        let _ = autostart::set(id, None);
-    }
     // A program on the list whose folder was moved (its entry names the old place), and one that was deleted.
     toolbox.write("Moved/program.json", r#"{"id":"fake_moved","name":"Moved","exe":"Moved.exe","protocol":1,"background":true}"#);
     toolbox.write("Moved/Moved.exe", "");
@@ -455,14 +463,12 @@ fn the_toolbox_in_windows() {
     window.send(&json!({"type": "own_autostart", "on": true})).unwrap();
     library(&window, |l| l["own"]["autostart"]["state"] == "on");
     // The Toolbox's exe by its name (`Toolbox.exe`) – the same file as cargo's `toolbox.exe`.
-    let lower = |v: &Value| v.as_str().unwrap_or_default().to_lowercase();
-    let exe_text = exe.to_string_lossy().to_lowercase();
     assert_eq!(autostart::state("toolbox"), Autostart::On);
-    assert_eq!(autostart::read("toolbox").target.unwrap().to_string_lossy().to_lowercase(), exe_text);
+    assert!(same_file(&autostart::read("toolbox").target.unwrap(), &exe));
     window.send(&json!({"type": "start_menu", "on": true})).unwrap();
     let listed = library(&window, |l| !l["own"]["shortcut"].is_null());
     assert!(shortcut.is_file(), "the shortcut lies in the sandbox's folder");
-    assert_eq!(lower(&listed["own"]["shortcut"]), exe_text);
+    assert!(same_file(Path::new(listed["own"]["shortcut"].as_str().unwrap()), &exe));
 
     // Clean up: the deleted program's entry – not the Toolbox's, and not the moved one's, which is repaired.
     window.send(&json!({"type": "add", "folder": toolbox.root.join("Moved")})).unwrap();
@@ -498,7 +504,6 @@ fn the_toolbox_in_windows() {
     let folder = toolbox.root.join("Toolbox").display().to_string();
     let said = log.split("simply delete these folders:").nth(1).unwrap_or_else(|| panic!("no farewell in the log: {log}"));
     assert!(said.lines().nth(1).is_some_and(|l| l == format!("• {folder}")), "{said}");
-    let _ = Process::new("reg").args(["delete", &format!(r"HKCU\Software\WindowsToolbox\Sandbox{}", ipc::sandbox()), "/f"]).output();
 }
 
 /// Export and import all settings (DESIGN.md 8): one zip with the Toolbox's settings and each program's; the import
