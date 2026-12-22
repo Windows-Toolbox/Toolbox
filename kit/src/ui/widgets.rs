@@ -2,10 +2,11 @@
 //! the ⋯ menu, folding sections, tabs, switches with several positions. Each tells a screen reader its name, what
 //! it is and whether it is on.
 
+use egui::text_selection::LabelSelectionState;
 use egui::{Color32, FontId, Key, Popup, Pos2, Rect, RichText, Role, Sense, Stroke, TextStyle, WidgetInfo, WidgetText, pos2, vec2};
 
 use super::{
-    accent, bad, danger_border, danger_fill, danger_hover_fill, good, muted, notice_bad_fill, notice_info_fill, notice_warn_fill, primary_fill, primary_hover_fill, switch_off_fill, switch_on_fill, warn,
+    accent, bad, danger_border, danger_fill, danger_hover_fill, field_edge, good, muted, notice_bad_fill, notice_info_fill, notice_warn_fill, primary_fill, primary_hover_fill, switch_off_fill, switch_on_fill, warn,
 };
 use crate::t;
 
@@ -71,6 +72,17 @@ pub fn button(ui: &mut egui::Ui, label: &str, rank: Rank) -> egui::Response {
     response
 }
 
+/// A field to type in. On a light page it has a thin edge: its ground is hardly another white than the page's, and an
+/// empty field could not be seen.
+pub(super) fn text_field(ui: &mut egui::Ui, edit: egui::TextEdit) -> egui::Response {
+    // Only here: egui draws every button with the same stroke.
+    let before = ui.style().clone();
+    ui.visuals_mut().widgets.inactive.bg_stroke = field_edge(ui);
+    let response = ui.add(edit);
+    ui.set_style(before);
+    response
+}
+
 /// What a status is told by besides its colour. Painted, not letters: every font has them, and a screen reader does
 /// not read "black circle".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,19 +122,29 @@ impl Tone {
 }
 
 /// A status: a shape and the words for it, both in `tone`. As small as the text style that is set (`override_text_style`).
+/// The words can be marked with the mouse and copied, like egui's labels – and like them not where
+/// `interaction.selectable_labels` is off, for a row that answers a click itself.
 pub fn status_line(ui: &mut egui::Ui, shape: Shape, tone: Tone, text: &str) -> egui::Response {
     const GAP: f32 = 5.0;
     let color = tone.color(ui);
     let style = ui.style().override_text_style.clone().unwrap_or(TextStyle::Body);
     let side = (style.resolve(ui.style()).size * 0.7).round();
     let galley = WidgetText::from(RichText::new(text).color(color)).into_galley(ui, None, ui.available_width() - side - GAP, style);
-    let (rect, response) = ui.allocate_exact_size(vec2(side + GAP + galley.size().x, galley.size().y), Sense::hover());
+    let select = !text.is_empty() && ui.style().interaction.selectable_labels;
+    // Tab passes it by, as it does egui's labels.
+    let sense = if select { Sense::click_and_drag() - Sense::FOCUSABLE } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(vec2(side + GAP + galley.size().x, galley.size().y), sense);
     response.widget_info(|| WidgetInfo::labeled(Role::Label, ui.is_enabled(), text));
     if ui.is_rect_visible(rect) {
         // Beside the first line, also when the text has several.
         let line = galley.rows.first().map_or(rect.height(), |row| row.rect().height());
         paint_shape(ui.painter(), Rect::from_center_size(rect.min + vec2(side, line) / 2.0, vec2(side, side)), shape, color);
-        ui.painter().galley(rect.min + vec2(side + GAP, 0.0), galley, color);
+        let at = rect.min + vec2(side + GAP, 0.0);
+        if select {
+            LabelSelectionState::label_text_selection(ui, &response, at, galley, color, Stroke::NONE);
+        } else {
+            ui.painter().galley(at, galley, color);
+        }
     }
     response
 }
@@ -323,6 +345,8 @@ pub(super) mod testing {
         pub ctx: egui::Context,
         /// Seconds, as egui's input gives them; every `draw` moves on by a tenth.
         pub time: f64,
+        /// 800×600 points if nobody says otherwise.
+        pub size: egui::Vec2,
         out: FullOutput,
     }
 
@@ -331,14 +355,19 @@ pub(super) mod testing {
             let ctx = egui::Context::default();
             ctx.enable_accesskit();
             crate::ui::theme(&ctx, "dark", 1.0);
-            Self { ctx, time: 0.0, out: FullOutput::default() }
+            Self { ctx, time: 0.0, size: egui::vec2(800.0, 600.0), out: FullOutput::default() }
         }
     }
 
     impl Screen {
-        /// One frame, 800×600.
+        /// A window this wide.
+        pub fn wide(width: f32) -> Self {
+            Self { size: egui::vec2(width, 600.0), ..Self::default() }
+        }
+
+        /// One frame.
         pub fn draw(&mut self, events: Vec<Event>, ui: impl FnMut(&mut egui::Ui)) {
-            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0)));
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, self.size));
             let input = egui::RawInput { screen_rect, time: Some(self.time), events, ..Default::default() };
             self.out = self.ctx.run_ui(input, ui);
             self.out.textures_delta.clear();
@@ -370,6 +399,18 @@ pub(super) mod testing {
 
         pub fn place_of(&self, role: Role) -> Rect {
             bounds(self.node(role))
+        }
+
+        /// Where the widgets with this role are, from top to bottom.
+        pub fn places_of(&self, role: Role) -> Vec<Rect> {
+            let mut places: Vec<Rect> = self.nodes().filter(|(_, n)| n.role() == role).map(|(_, n)| bounds(n)).collect();
+            places.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
+            places
+        }
+
+        /// What this frame put on the clipboard.
+        pub fn copied(&self) -> Option<&str> {
+            self.out.platform_output.commands.iter().find_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.as_str()) } else { None })
         }
 
         /// The name of the widget with the focus, "" if there is none.
@@ -516,6 +557,28 @@ mod tests {
                 _ => false,
             });
             assert!(painted, "{shape:?} is missing");
+        }
+    }
+
+    /// An error a program shows as its status can be marked and copied – but not where the row is what is clicked.
+    #[test]
+    fn a_status_can_be_copied() {
+        for selectable in [true, false] {
+            let mut screen = Screen::default();
+            let mut draw = |events: Vec<Event>| {
+                screen.draw(events, |ui| {
+                    ui.style_mut().interaction.selectable_labels = selectable;
+                    status_line(ui, Shape::Triangle, Tone::Bad, "Error 4004");
+                });
+                (screen.place("Error 4004"), screen.copied().map(String::from))
+            };
+            let (place, _) = draw(vec![]);
+            let (from, to) = (place.left_center(), place.right_center() + vec2(20.0, 0.0));
+            let button = |pos, pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            for events in [vec![Event::PointerMoved(from)], vec![button(from, true)], vec![Event::PointerMoved(to)], vec![button(to, false)]] {
+                draw(events);
+            }
+            assert_eq!(draw(vec![Event::Copy]).1.as_deref(), selectable.then_some("Error 4004"));
         }
     }
 

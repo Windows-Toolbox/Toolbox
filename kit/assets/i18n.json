@@ -159,6 +159,10 @@
     "de": "Mehr",
     "en": "More"
   },
+  "kit.set.refused": {
+    "de": "Dieser Wert passt hier nicht. Die Einstellung bleibt, wie sie war.",
+    "en": "This value does not fit here. The setting stays as it was."
+  },
   "kit.press_again": {
     "de": "Zum Bestätigen noch einmal drücken.",
     "en": "Press again to confirm."

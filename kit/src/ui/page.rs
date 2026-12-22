@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use egui::{Color32, Id, RichText, TextStyle};
 use serde_json::Value;
 
-use super::{Question, Rank, Shape, Tone, ask, button, health_color, hint, muted, section_folded, segmented, status_line, tab_bar, toggle, warn};
+use super::{Question, Rank, Shape, Tone, ask, button, health_color, hint, muted, section_folded, segmented, status_line, tab_bar, text_field, toggle, warn};
 use crate::page::{ActionButton, Block, ButtonLook, ChoiceOption, Page};
 use crate::proto::{Command, Health};
 use crate::t;
@@ -22,6 +22,8 @@ pub struct PageView {
     /// The text field the user is typing in: its key and what it holds now. The program hears of it when the
     /// field is left – until then pushed pages must not overwrite what is being typed.
     typing: Option<Typing>,
+    /// What was typed in the fields left a moment ago.
+    sent: Vec<Sent>,
     /// The question of a button that is open, and the button's action.
     asking: Option<(Question, String)>,
 }
@@ -35,8 +37,14 @@ struct Typing {
     value: String,
     /// The field was drawn in this frame.
     drawn: bool,
-    /// Set when the field was left and the text was sent.
-    left: Option<Instant>,
+}
+
+/// A text handed over to the program. Until its page shows it (or for half a second) the field keeps it – otherwise the
+/// old value would flash up.
+struct Sent {
+    key: String,
+    text: String,
+    at: Instant,
 }
 
 struct Held {
@@ -232,26 +240,31 @@ impl PageView {
     /// A text field for the setting `key` (now `value`), drawn as `look` says (its text is replaced). The program
     /// hears of it when the field is left – a click elsewhere, Tab, Enter –, once, and only if the text changed.
     fn line(&mut self, ui: &mut egui::Ui, key: &str, value: &str, look: impl for<'t> FnOnce(&'t mut String) -> egui::TextEdit<'t>, out: &mut Vec<Command>) -> egui::Response {
-        // Handed over a moment ago: until the program's page shows it (or half a second), the typed text stays –
-        // otherwise the old value would flash up.
-        if self.typing.as_ref().is_some_and(|t| t.key == key && t.left.is_some_and(|at| t.text == value || at.elapsed() > Duration::from_millis(500))) {
-            self.typing = None;
-        }
+        self.sent.retain(|s| s.key != key || (s.text != value && s.at.elapsed() <= Duration::from_millis(500)));
         // A field that only has the focus still follows the page.
-        let typed = self.typing.as_ref().filter(|t| t.key == key && t.text != t.value).map(|t| t.text.clone());
-        let mut text = typed.unwrap_or_else(|| value.to_string());
+        let typed = self.typing.as_ref().filter(|t| t.key == key && t.text != t.value).map(|t| &t.text);
+        let typed = typed.or_else(|| self.sent.iter().find(|s| s.key == key).map(|s| &s.text));
+        let mut text = typed.cloned().unwrap_or_else(|| value.to_string());
         // Known by its setting, so that it keeps the focus when the page gets another block above it.
-        let r = ui.add(look(&mut text).id(ui.make_persistent_id(("kit.page.line", key))));
+        let id = ui.make_persistent_id(("kit.page.line", key));
+        let r = text_field(ui, look(&mut text).id(id));
         // Not `Response::has_focus`: that is also false while another window is in front, and the field is not left then.
         let focus = ui.memory(|m| m.has_focus(r.id));
+        let mut left = None;
         if focus || r.changed() {
-            self.typing = Some(Typing { id: r.id, key: key.to_string(), text, value: value.to_string(), drawn: true, left: None });
+            // Straight from one field to another: with the mouse or Shift+Tab the new one has the focus before the old
+            // one is drawn without it.
+            if self.typing.as_ref().is_some_and(|t| t.id != r.id) {
+                left = self.typed();
+            }
+            self.typing = Some(Typing { id: r.id, key: key.to_string(), text, value: value.to_string(), drawn: true });
         } else if let Some(typing) = self.typing.as_mut().filter(|t| t.id == r.id) {
             (typing.value, typing.drawn) = (value.to_string(), true);
         }
-        if !focus && self.typing.as_ref().is_some_and(|t| t.id == r.id)
-            && let Some(set) = self.typed()
-        {
+        if !focus && self.typing.as_ref().is_some_and(|t| t.id == r.id) {
+            left = left.or(self.typed());
+        }
+        if let Some(set) = left {
             out.push(set);
             ui.ctx().request_repaint_after(Duration::from_millis(550));
         }
@@ -260,9 +273,10 @@ impl PageView {
 
     /// The text field is left: the `set` for what was typed in it, if that is new and was not sent yet.
     fn typed(&mut self) -> Option<Command> {
-        let typing = self.typing.as_mut().filter(|t| t.left.is_none())?;
-        typing.left = Some(Instant::now());
-        (typing.text != typing.value).then(|| Command::Set { key: typing.key.clone(), value: typing.text.clone().into() })
+        let Typing { key, text, .. } = self.typing.take().filter(|t| t.text != t.value)?;
+        self.sent.retain(|s| s.key != key);
+        self.sent.push(Sent { key: key.clone(), text: text.clone(), at: Instant::now() });
+        Some(Command::Set { key, value: text.into() })
     }
 }
 
@@ -392,7 +406,7 @@ mod tests {
     use egui::{Event, Key, Role};
     use serde_json::json;
 
-    use super::super::widgets::testing::{Screen, click, key};
+    use super::super::widgets::testing::{Screen, click, key, shift_tab};
     use super::*;
 
     /// DESIGN.md 7, 13: the symbols our pages use must be there – in egui's fonts or, through eframe's
@@ -632,6 +646,33 @@ mod tests {
         assert_eq!(view.leave(), []);
     }
 
+    /// Straight from one field into the other: with the mouse and with Tab and Shift+Tab, down and up the page.
+    #[test]
+    fn typed_text_is_sent_when_the_next_field_gets_the_focus() {
+        let named = |label: &str, key: &str| json!({ "type": "entry", "label": label, "key": key, "value": "old" });
+        let p = page(json!([named("A", "a"), named("B", "b")]));
+        for (from, to, by_key) in [("a", 1, None), ("b", 0, None), ("a", 1, Some(key(Key::Tab))), ("b", 0, Some(shift_tab()))] {
+            let (mut screen, mut view) = (Screen::default(), PageView::default());
+            draw(&mut screen, &mut view, &p, vec![]);
+            let fields: Vec<egui::Pos2> = screen.places_of(Role::TextInput).iter().map(|r| r.center()).collect();
+            for events in click(fields[1 - to]) {
+                assert_eq!(draw(&mut screen, &mut view, &p, events), []);
+            }
+            draw(&mut screen, &mut view, &p, key(Key::End));
+            assert_eq!(draw(&mut screen, &mut view, &p, vec![Event::Text("x".into())]), []);
+
+            let steps = by_key.clone().map_or_else(|| click(fields[to]).to_vec(), |k| vec![k, vec![], vec![]]);
+            let sent: Vec<Command> = steps.into_iter().flat_map(|events| draw(&mut screen, &mut view, &p, events)).collect();
+            assert_eq!(sent, [set(from, "oldx")], "from {from}, {by_key:?}");
+            // The program's page still has the old value, but it does not flash up.
+            assert!(screen.texts().iter().any(|(t, _)| t == "oldx"), "from {from}, {by_key:?}");
+            // The focus is in the other field: what is typed there is another text.
+            draw(&mut screen, &mut view, &p, key(Key::End));
+            draw(&mut screen, &mut view, &p, vec![Event::Text("y".into())]);
+            assert_eq!(view.leave(), [set(if from == "a" { "b" } else { "a" }, "oldy")]);
+        }
+    }
+
     /// A pushed page with another block above the field: the focus and the text stay, and Enter sends it.
     #[test]
     fn a_new_block_above_does_not_disturb_typing() {
@@ -696,6 +737,37 @@ mod tests {
             sent.extend((0..3).flat_map(|_| draw(&mut screen, &mut view, &p, vec![])));
             assert_eq!(sent, [Command::Action { name: action.into(), confirmed: true }]);
         }
+    }
+
+    /// Opened by keyboard, the question gives the focus back to its button – after yes and after no.
+    #[test]
+    fn after_the_question_the_focus_is_on_its_button_again() {
+        let p = page(json!([{ "type": "buttons", "buttons": [
+            { "label": "Go", "action": "go" },
+            { "label": "Delete", "action": "delete", "look": "danger", "confirm": "Delete all values?" },
+            { "label": "Log", "action": "log" },
+        ] }]));
+        let (mut screen, mut view) = (Screen::default(), PageView::default());
+        draw(&mut screen, &mut view, &p, vec![]);
+        for k in [Key::Tab, Key::Tab] {
+            draw(&mut screen, &mut view, &p, key(k));
+            draw(&mut screen, &mut view, &p, vec![]);
+        }
+        for answer in [vec![Key::Enter], vec![Key::Escape], vec![Key::Tab, Key::Enter]] {
+            assert_eq!(screen.focused_name(), "Delete");
+            draw(&mut screen, &mut view, &p, key(Key::Enter));
+            draw(&mut screen, &mut view, &p, vec![]);
+            assert_eq!(screen.focused_name(), t!("kit.cancel"));
+            for k in answer {
+                draw(&mut screen, &mut view, &p, key(k));
+                draw(&mut screen, &mut view, &p, vec![]);
+            }
+            assert!(view.asking.is_none());
+        }
+        draw(&mut screen, &mut view, &p, vec![]);
+        draw(&mut screen, &mut view, &p, key(Key::Tab));
+        draw(&mut screen, &mut view, &p, vec![]);
+        assert_eq!(screen.focused_name(), "Log", "Tab goes on from there");
     }
 
     // ---------- controls ----------

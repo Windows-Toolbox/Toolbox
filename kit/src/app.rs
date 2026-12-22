@@ -485,8 +485,8 @@ pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'sta
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             if workers {
-                // A connection begins with `hello`, and `hello` sets the look: the one the running program has
-                // saved, so that a double-click changes neither its language nor its theme.
+                // A connection begins with `hello`. It wants no states, so the running program leaves its look alone
+                // (`greet`). One built with an older kit takes the look over: so it is the one it has saved.
                 let look = remembered_look(&mut Settings::<P::Settings>::load(data_dir().join("settings.json")));
                 let hello = ToolboxHello { language: look.language, theme: look.theme, zoom: look.zoom, ..Default::default() };
                 // The double-click happened here; what opens for it belongs to another process.

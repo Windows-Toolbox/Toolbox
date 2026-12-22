@@ -82,10 +82,11 @@ pub(super) fn serve<P: Program>(rt: Runtime<P>, conn: Arc<Conn>) {
                     nudge(&mut g, &rt);
                     push(&mut g, false, None);
                 }
-                Err(why) => {
-                    // Refused: the reason as a toast, and the unchanged page, so a control that already moved
-                    // snaps back (15.1).
-                    toast(why, true);
+                Err(_) => {
+                    // Refused: a toast, and the unchanged page, so a control that already moved snaps back (15.1).
+                    // The reason is for programmers and may hold what was typed, so the log names only the key.
+                    log(&format!("the value for '{key}' was refused"));
+                    toast(crate::t!("kit.set.refused"), true);
                     push(&mut g, true, None);
                 }
             },
@@ -133,8 +134,11 @@ pub(super) fn serve<P: Program>(rt: Runtime<P>, conn: Arc<Conn>) {
 /// A `hello` – the first one of a connection or a later one: remember language and look, note what the
 /// connection wants, and send it the states it asked for.
 pub(super) fn greet<P: Program>(g: &mut Inner<P>, conn: &Arc<Conn>, hello: ToolboxHello) {
+    // Who wants no states shows nothing: a second start of this program (`run`). Its look is the one in the settings file,
+    // which may be older than ours – what a Toolbox said last is saved a moment later.
+    let shows = !hello.want.is_empty();
     let look = Look { language: if i18n::is_language(&hello.language) { hello.language } else { g.look.language.clone() }, theme: hello.theme, zoom: hello.zoom };
-    if look != g.look {
+    if shows && look != g.look {
         i18n::set_language(&look.language);
         g.settings.set_extra(LOOK_KEY, serde_json::to_value(&look).unwrap_or_default());
         g.look = look;
@@ -228,6 +232,7 @@ mod tests {
     /// The program behind a real pipe, and what reached it.
     struct Running {
         id: String,
+        rt: Runtime<Demo>,
         ran: Arc<Mutex<Vec<String>>>,
     }
 
@@ -240,13 +245,14 @@ mod tests {
             let inner = Inner { program: Demo(ran.clone()), settings, look: Look::default(), running: true, clients: vec![], save_due: None, last_status: None, last_page: None, last_tray: None, own_icon: false, nudges: 0, slept: 0, waker: None, resting: false, seen_running: true };
             let rt = Runtime { inner: Arc::new((Mutex::new(inner), Condvar::new())) };
             let server = ipc::Server::bind(&id).unwrap();
+            let served = rt.clone();
             std::thread::spawn(move || {
                 while let Ok(conn) = server.accept() {
-                    let rt = rt.clone();
+                    let rt = served.clone();
                     std::thread::spawn(move || serve(rt, conn));
                 }
             });
-            Running { id, ran }
+            Running { id, rt, ran }
         }
 
         fn connect(&self, want: Vec<Want>) -> Arc<Conn> {
@@ -347,13 +353,37 @@ mod tests {
         let p = Running::new("error");
         let c = p.connect(vec![Want::Page]);
         c.send(&Command::Set { key: "level".into(), value: "high".into() }).unwrap();
-        assert!(toast(&c).1);
+        // In the user's words, not in serde's.
+        let refused = (crate::t!("kit.set.refused"), true);
+        assert_eq!(toast(&c), refused);
         c.send(&Command::Set { key: "nope".into(), value: 1.into() }).unwrap();
-        assert!(toast(&c).1);
+        assert_eq!(toast(&c), refused);
         // One that fits says nothing: the next toast is the action's.
         c.send(&Command::Set { key: "level".into(), value: 3.into() }).unwrap();
         press(&c, "log", false);
         assert_eq!(toast(&c), ("ran log".into(), false));
+    }
+
+    /// A second start says the look it found in the settings file, and that may be older than what a Toolbox said a moment
+    /// ago: a `hello` that wants no states changes none.
+    #[test]
+    fn a_second_start_does_not_change_the_look() {
+        let p = Running::new("look");
+        let hello = |c: &Conn, theme: &str, want: Vec<Want>| c.send(&Command::Hello(ToolboxHello { language: "xx".into(), theme: theme.into(), want, ..Default::default() })).unwrap();
+        // The answer to a press means that the hello before it is through.
+        let theme = |c: &Conn| {
+            press(c, "log", false);
+            done(&p, c, "log");
+            p.rt.look().theme
+        };
+        let toolbox = p.connect(vec![Want::Page]);
+        hello(&toolbox, "light", vec![Want::Page]);
+        assert_eq!(theme(&toolbox), "light");
+        let second = p.connect(vec![]);
+        hello(&second, "system", vec![]);
+        assert_eq!(theme(&second), "light");
+        hello(&toolbox, "dark", vec![Want::Page]);
+        assert_eq!(theme(&toolbox), "dark", "the Toolbox still does");
     }
 
     /// The kit looks for the update itself. This program names no repository, so all it has to say is a message – which

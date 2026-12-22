@@ -9,11 +9,11 @@ use std::time::{Duration, Instant};
 
 use egui::{Align, Color32, Id, Key, Layout, Modifiers, RichText, Role, Sense, TextStyle, UiBuilder, WidgetInfo};
 
-use super::PageView;
-use crate::page::{Item, List};
+use super::{PageView, health_mark};
+use crate::page::{Button, Item, List, Picture};
 use crate::proto::{Command, Health};
 use crate::t;
-use crate::ui::{Shape, Tone, accent, card_fill, chosen_fill, health_color, muted, status_line};
+use crate::ui::{Shape, Tone, accent, card_fill, chosen_fill, health_color, muted, status_line, text_field};
 
 /// The sort every list has: by group (in the list's order of groups), then A–Z. Without groups: A–Z.
 const ACTIVE_FIRST: &str = "";
@@ -22,6 +22,12 @@ const A_TO_Z: &str = "az";
 const FLASH: Duration = Duration::from_millis(1500);
 /// Below this width Detail puts the entry under the list instead of beside it.
 const SIDE_BY_SIDE: f32 = 560.0;
+/// A title may be cut off, but not below this width: rather the tags and the button go under it.
+const TITLE: f32 = 160.0;
+/// Between the text of a tag and its frame, left and right.
+const TAG_MARGIN: i8 = 5;
+/// The arrow at the right end of a row.
+const ARROW: f32 = 12.0;
 
 #[derive(Clone, Default)]
 struct State {
@@ -102,16 +108,10 @@ fn toggle_button(ui: &mut egui::Ui, on: bool, label: &str) -> egui::Response {
     ui.add(egui::Button::new(label).selected(on))
 }
 
-/// The shape and colour that say an entry's state. Unknown: in a list with groups the program told that it is not
-/// active, without groups only that nothing is known.
+/// The shape and colour that say an entry's state – as everywhere, but for one: unknown in a list with groups means that
+/// the program told it is not active, without groups only that nothing is known.
 fn status(item: &Item) -> (Shape, Tone) {
-    match item.state {
-        Health::Ok => (Shape::Dot, Tone::Good),
-        Health::Warn => (Shape::Diamond, Tone::Warn),
-        Health::Bad => (Shape::Triangle, Tone::Bad),
-        Health::Unknown if item.group.is_empty() => (Shape::Dot, Tone::Muted),
-        Health::Unknown => (Shape::Ring, Tone::Muted),
-    }
+    if item.state == Health::Unknown && !item.group.is_empty() { (Shape::Ring, Tone::Muted) } else { health_mark(item.state) }
 }
 
 /// The row as a whole says it already: the screen reader leaves this part of it out.
@@ -124,6 +124,73 @@ fn part_of_row(r: egui::Response) -> egui::Response {
 fn spoken(item: &Item) -> String {
     let parts = [&item.text, &item.subtitle].into_iter().chain(&item.tags).chain([&item.note]);
     parts.filter(|s| !s.is_empty()).map(String::as_str).collect::<Vec<_>>().join(", ")
+}
+
+fn text_width(ui: &egui::Ui, text: &str, style: TextStyle) -> f32 {
+    ui.painter().layout_no_wrap(text.to_string(), style.resolve(ui.style()), Color32::WHITE).size().x
+}
+
+/// A part of a row beside its title – at its right end, or under it when there is no room.
+enum Part<'a> {
+    Picture(&'a Picture),
+    Tag(&'a str),
+    Button(&'a Button),
+    Note(&'a str),
+}
+
+impl<'a> Part<'a> {
+    /// From left to right. Compact rows have only the picture.
+    fn of(item: &'a Item, compact: bool) -> Vec<Part<'a>> {
+        let mut parts: Vec<Part> = item.picture.iter().map(Part::Picture).collect();
+        if !compact {
+            parts.extend(item.tags.iter().map(|t| Part::Tag(t)));
+            parts.extend(item.button.iter().map(Part::Button));
+            parts.extend((!item.note.is_empty()).then_some(Part::Note(&item.note)));
+        }
+        parts
+    }
+
+    fn picture_size(picture: &Picture) -> egui::Vec2 {
+        super::figures::picture_size(picture, 12.0, 16.0, 48.0)
+    }
+
+    fn width(&self, ui: &egui::Ui) -> f32 {
+        match self {
+            Part::Picture(p) => Self::picture_size(p).x,
+            Part::Tag(text) => text_width(ui, text, TextStyle::Small) + 2.0 * (TAG_MARGIN as f32 + 1.0),
+            Part::Button(b) => text_width(ui, &b.label, TextStyle::Button) + 2.0 * ui.spacing().button_padding.x,
+            Part::Note(text) => text_width(ui, text, TextStyle::Small),
+        }
+    }
+
+    fn show(&self, ui: &mut egui::Ui, item: &Item, out: &mut Vec<Command>) {
+        let small = |ui: &egui::Ui, text: &str| egui::Label::new(RichText::new(text).small().color(muted(ui))).truncate().selectable(false);
+        match self {
+            Part::Picture(p) => {
+                let (rect, _) = ui.allocate_exact_size(Self::picture_size(p), Sense::hover());
+                let fill = if item.state == Health::Ok { health_color(ui, Health::Ok) } else { accent(ui) };
+                super::figures::picture(ui, rect, p, fill);
+            }
+            Part::Tag(text) => {
+                egui::Frame::new()
+                    .stroke(egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color))
+                    .corner_radius(3)
+                    .inner_margin(egui::Margin::symmetric(TAG_MARGIN, 0))
+                    .show(ui, |ui| part_of_row(ui.add(small(ui, text))));
+            }
+            Part::Button(b) => {
+                let r = ui.small_button(&b.label);
+                // Every row has the same button: the screen reader also hears whose it is.
+                ui.ctx().accesskit_node_builder(r.id, |node| node.set_description(item.title.as_str()));
+                if r.clicked() {
+                    out.push(Command::Action { name: b.action.clone(), confirmed: false });
+                }
+            }
+            Part::Note(text) => {
+                part_of_row(ui.add(small(ui, text)));
+            }
+        }
+    }
 }
 
 impl PageView {
@@ -209,7 +276,7 @@ impl PageView {
                 st.side = !st.side;
             }
             ui.add_space(8.0);
-            let r = ui.add(egui::TextEdit::singleline(&mut st.filter).id(filter_id).hint_text(t!("kit.list.filter")).desired_width(220.0)).accessible_name(t!("kit.list.filter"));
+            let r = text_field(ui, egui::TextEdit::singleline(&mut st.filter).id(filter_id).hint_text(t!("kit.list.filter")).desired_width(220.0)).accessible_name(t!("kit.list.filter"));
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                 st.filter.clear();
             }
@@ -382,55 +449,59 @@ impl PageView {
     }
 
     /// One row: the state's shape, title and subtitle (compact: the state's text instead), tags, the row's button,
-    /// the arrow. The whole row answers a click, Enter and Space; the button inside it gets its own.
+    /// the arrow – what does not fit beside the title stands under it. The whole row answers a click, Enter and Space; the button inside it gets its own.
     fn row(&mut self, ui: &mut egui::Ui, id: Id, item: &Item, st: &State, marked: bool, compact: bool, out: &mut Vec<Command>) -> egui::Response {
         let background = ui.painter().add(egui::Shape::Noop);
         let inner = ui.scope_builder(UiBuilder::new().scope_id(id).sense(Sense::click()), |ui| {
             ui.set_width(ui.available_width());
+            let parts = Part::of(item, compact);
+            let gap = ui.spacing().item_spacing.x;
+            let taken = parts.iter().map(|p| p.width(ui) + gap).sum::<f32>();
+            let mut left = 0.0;
+            let mut beside = true;
             ui.horizontal(|ui| {
                 let (shape, tone) = status(item);
                 let r = part_of_row(status_line(ui, shape, tone, ""));
+                left = r.rect.width() + gap;
                 if !item.text.is_empty() {
                     r.on_hover_text(&item.text);
                 }
+                let below = if compact { &item.text } else { &item.subtitle };
+                let title = text_width(ui, &item.title, TextStyle::Body).max(text_width(ui, below, TextStyle::Small)).min(TITLE);
+                // A compact row has little beside its title, and the whole title stands in the entry next to it.
+                beside = compact || title + taken + ARROW + gap <= ui.available_width();
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if !compact {
-                        let (rect, r) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), Sense::hover());
-                        let _ = rect;
+                        let (_, r) = ui.allocate_exact_size(egui::Vec2::splat(ARROW), Sense::hover());
                         egui::collapsing_header::paint_default_icon(ui, if marked { 1.0 } else { 0.0 }, &r);
-                        if !item.note.is_empty() {
-                            part_of_row(ui.add(egui::Label::new(RichText::new(&item.note).small().color(muted(ui))).selectable(false)));
-                        }
-                        if let Some(b) = &item.button {
-                            let r = ui.small_button(&b.label);
-                            // Every row has the same button: the screen reader also hears whose it is.
-                            ui.ctx().accesskit_node_builder(r.id, |node| node.set_description(item.title.as_str()));
-                            if r.clicked() {
-                                out.push(Command::Action { name: b.action.clone(), confirmed: false });
-                            }
-                        }
-                        for tag in item.tags.iter().rev() {
-                            egui::Frame::new()
-                                .stroke(egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color))
-                                .corner_radius(3)
-                                .inner_margin(egui::Margin::symmetric(5, 0))
-                                .show(ui, |ui| part_of_row(ui.add(egui::Label::new(RichText::new(tag).small().color(muted(ui))).selectable(false))));
-                        }
                     }
-                    if let Some(p) = &item.picture {
-                        let (rect, _) = ui.allocate_exact_size(super::figures::picture_size(p, 12.0, 16.0, 48.0), Sense::hover());
-                        let fill = if item.state == Health::Ok { health_color(ui, Health::Ok) } else { accent(ui) };
-                        super::figures::picture(ui, rect, p, fill);
+                    if beside {
+                        parts.iter().rev().for_each(|p| p.show(ui, item, out));
                     }
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
                         part_of_row(ui.add(egui::Label::new(RichText::new(&item.title).strong()).truncate().selectable(false)));
-                        let below = if compact { &item.text } else { &item.subtitle };
                         if !below.is_empty() {
                             part_of_row(ui.add(egui::Label::new(RichText::new(below).small().color(muted(ui))).truncate().selectable(false)));
                         }
                     });
                 });
             });
+            if !beside {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space(left);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for p in &parts {
+                            // egui wraps a button by itself, but no frame.
+                            if ui.cursor().min.x > ui.max_rect().min.x + 1.0 && p.width(ui) > ui.available_size_before_wrap().x {
+                                ui.end_row();
+                            }
+                            p.show(ui, item, out);
+                        }
+                    });
+                });
+            }
         });
         let r = inner.response;
         // With Detail one of several is chosen; without, the row folds its settings out.
@@ -471,7 +542,7 @@ mod tests {
     use egui::accesskit::Toggled;
 
     use super::*;
-    use crate::page::{Block, Button, Group, Page};
+    use crate::page::{Block, Group, Page};
     use crate::ui::widgets::testing::{Screen, click, key};
     use crate::ui::{bad, good, warn};
 
@@ -674,6 +745,61 @@ mod tests {
                 _ => false,
             });
             assert!(found, "{health:?} in group {group:?}");
+        }
+    }
+
+    /// A row in a window at 200 % (a narrow one, for egui): the title can be read, nothing lies over something else or
+    /// outside the row, and the button works. With enough room all of it is on one line.
+    #[test]
+    fn a_narrow_row_keeps_its_title() {
+        let mut full = item("r", "Rayman Legends", "", None);
+        full.tags = vec!["Desktop".into(), "Start menu".into()];
+        full.button = Some(Button { label: "▶ Über Steam starten".into(), action: "play.r".into() });
+        full.note = "vor 2 Tagen".into();
+        full.picture = Some(Picture { frame: [16, 9], rect: [0, 0, 8, 9] });
+        let mut shortcut = item("s", "Rayman Legends", "", None);
+        shortcut.tags.truncate(1);
+        shortcut.button = full.button.clone();
+        let l = List { key: "t".into(), items: vec![full, shortcut], ..List::default() };
+        for width in [170.0, 240.0, 300.0, 420.0, 900.0] {
+            let (mut screen, mut view) = (Screen::wide(width), PageView::default());
+            draw(&mut screen, &mut view, &l, vec![]);
+            draw(&mut screen, &mut view, &l, vec![]);
+            let rows: Vec<egui::Rect> = screen.places_of(Role::DisclosureTriangle);
+            assert_eq!(rows.len(), 2);
+            let texts: Vec<_> = screen.shapes().into_iter().filter_map(|s| if let egui::Shape::Text(t) = s { Some((t.galley.text().to_string(), t.galley.elided, t.visual_bounding_rect())) } else { None }).collect();
+            for row in &rows {
+                assert!(row.min.x >= 0.0 && row.max.x <= width, "{width}: {row:?}");
+                let mine: Vec<_> = texts.iter().filter(|t| row.y_range().contains(t.2.center().y)).collect();
+                let title = mine.iter().find(|t| t.0 == "Rayman Legends").expect("the title");
+                assert!(!title.1, "{width}: the title is cut off");
+                for (i, a) in mine.iter().enumerate() {
+                    assert!(row.contains_rect(a.2), "{width}: {a:?} is outside {row:?}");
+                    assert!(mine[i + 1..].iter().all(|b| !a.2.intersects(b.2)), "{width}: something lies over {a:?}");
+                }
+            }
+            assert!(!rows[0].intersects(rows[1]), "{width}");
+            let button = screen.places_of(Role::Button).into_iter().filter(|r| rows[0].contains_rect(*r)).next_back().expect("the button in the row");
+            assert_eq!(rows[0].height() < 45.0, width == 900.0, "{width}: {rows:?}");
+            let sent: Vec<Command> = click(button.center()).into_iter().flat_map(|events| draw(&mut screen, &mut view, &l, events)).collect();
+            assert_eq!(sent, [Command::Action { name: "play.r".into(), confirmed: false }], "{width}");
+        }
+    }
+
+    /// An empty field on a light page can be seen, also on the white ground under the add button.
+    #[test]
+    fn a_field_has_an_edge_on_a_light_page() {
+        let mut l = list();
+        l.add = Some(crate::page::Add { label: "Add".into(), blocks: vec![Block::Entry { label: "Name in Steam".into(), key: "name".into(), value: String::new(), secret: false }] });
+        for (theme, edges) in [("light", 2), ("dark", 0)] {
+            let (mut screen, mut view) = (Screen::default(), PageView::default());
+            crate::ui::theme(&screen.ctx, theme, 1.0);
+            screen.ctx.data_mut(|d| d.insert_temp(Id::unique(("kit.list", "t")), State { adding: true, ..State::default() }));
+            draw(&mut screen, &mut view, &l, vec![]);
+            let fields = screen.places_of(Role::TextInput);
+            assert_eq!(fields.len(), 2, "the filter and the one under Add");
+            let edged = |field: &egui::Rect| screen.shapes().iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.rect.center().distance(field.center()) < 2.0 && (r.rect.width() - field.width()).abs() < 3.0 && r.stroke.width == 1.0 && r.stroke.color.a() == 255));
+            assert_eq!(fields.iter().filter(|f| edged(f)).count(), edges, "{theme}");
         }
     }
 

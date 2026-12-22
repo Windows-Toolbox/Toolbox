@@ -1,6 +1,6 @@
 //! The look every window of ours shares: colours, text sizes, theme and zoom (DESIGN.md 7).
 
-use egui::{Color32, CornerRadius, FontId, TextStyle, ThemePreference, Visuals};
+use egui::{Color32, CornerRadius, FontId, Stroke, TextStyle, ThemePreference, Visuals};
 
 use crate::proto::Health;
 
@@ -85,6 +85,9 @@ const LIGHT: Palette = Palette {
     text: rgb(0x2b2b2b),
     muted: rgb(0x585858),
 };
+
+/// The edge of a text field on a light page, where its ground is nearly the page's.
+const FIELD_EDGE_ON_LIGHT: Color32 = rgb(0x858585);
 
 /// The main button and a switch that is on: the same in both themes.
 const PRIMARY: Color32 = rgb(0x2f6fb0);
@@ -250,6 +253,10 @@ pub fn switch_off_fill(ui: &egui::Ui) -> Color32 {
 pub fn switch_on_fill(_: &egui::Ui) -> Color32 {
     PRIMARY
 }
+/// The edge of a text field; in the dark its ground alone shows it.
+pub(super) fn field_edge(ui: &egui::Ui) -> Stroke {
+    if ui.visuals().dark_mode { Stroke::NONE } else { Stroke::new(1.0, FIELD_EDGE_ON_LIGHT) }
+}
 /// What is chosen: a row, a tab, a choice.
 pub fn chosen_fill(ui: &egui::Ui) -> Color32 {
     palette(ui.visuals()).chosen
@@ -348,6 +355,11 @@ mod tests {
                     // The one exception: a switched-on track on a dark card has 2.90 (2.895). Its white knob carries it.
                     let least = if (name, ground.0) == ("dark", "card") { 2.89 } else { 3.0 };
                     need("switch on", switch_on_fill(ui), ground, least);
+                }
+                if name == "light" {
+                    for ground in standing.into_iter().chain([("field", v.text_edit_bg_color())]) {
+                        need("edge of a field", field_edge(ui).color, ground, 3.0);
+                    }
                 }
                 need("knob", Color32::WHITE, ("switch on", switch_on_fill(ui)), 4.5);
                 need("knob", Color32::WHITE, ("switch off", switch_off_fill(ui)), 3.0);

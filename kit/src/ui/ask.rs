@@ -1,6 +1,8 @@
 //! A question the user answers before something happens: a dialog with Cancel and one other button.
 
-use egui::{Id, RichText};
+use std::sync::Arc;
+
+use egui::{Align, Color32, Id, Layout, RichText, TextStyle};
 
 use super::{Rank, button};
 use crate::t;
@@ -25,17 +27,19 @@ struct Open {
     pass: u64,
     /// Cancel has been given the focus.
     focused: bool,
+    /// What had the focus before – the button that asks, if it was pressed by keyboard. It gets it back.
+    back: Option<Id>,
 }
 
 /// Draws the question over the window; call it in every frame until it answers. `None`: still open. Cancel has the
 /// focus at first; Esc and a click outside mean no. Until the answer nothing behind it can be clicked or reached
-/// with Tab.
+/// with Tab; after it the focus is where it was before.
 pub fn ask(ctx: &egui::Context, q: &Question) -> Option<bool> {
     let slot = Id::unique("kit.ask");
     let question = Id::unique(("kit.ask", &q.title, &q.text));
     let pass = ctx.cumulative_pass_nr();
     let before = ctx.data(|d| d.get_temp::<Option<Open>>(slot)).flatten().filter(|o| o.question == question && o.pass + 1 >= pass);
-    let mut open = before.unwrap_or(Open { question, pass, focused: false });
+    let mut open = before.unwrap_or_else(|| Open { question, pass, focused: false, back: ctx.memory(|m| m.focused()) });
     open.pass = pass;
 
     let area = egui::Modal::default_area(question).accessible_name(&q.title);
@@ -46,10 +50,14 @@ pub fn ask(ctx: &egui::Context, q: &Question) -> Option<bool> {
         ui.add_space(4.0);
         ui.label(&q.text);
         ui.add_space(10.0);
-        // From right to left, so that both stand at the right edge: the button that does it is the outer one.
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        // From right to left, so that both stand at the right edge: the button that does it is the outer one. In a
+        // window too narrow for that, one below the other.
+        let no = t!("kit.cancel");
+        let beside = button_width(ui, &q.yes) + ui.spacing().item_spacing.x + button_width(ui, &no) <= ui.available_width();
+        let layout = if beside { Layout::right_to_left(Align::Center) } else { Layout::top_down(Align::Max) };
+        ui.with_layout(layout, |ui| {
             let yes = button(ui, &q.yes, if q.danger { Rank::Danger } else { Rank::Primary });
-            let cancel = button(ui, &t!("kit.cancel"), Rank::Plain);
+            let cancel = button(ui, &no, Rank::Plain);
             if !open.focused && cancel.enabled() {
                 cancel.request_focus();
                 open.focused = true;
@@ -71,8 +79,43 @@ pub fn ask(ctx: &egui::Context, q: &Question) -> Option<bool> {
     if before.is_none() {
         answer = None;
     }
+    if let Some(back) = open.back.filter(|_| answer.is_some()) {
+        give_back(ctx, back);
+    }
     ctx.data_mut(|d| d.insert_temp(slot, answer.is_none().then_some(open)));
     answer
+}
+
+/// Gives the focus back to `widget`. For one more pass egui takes it away from everything that was behind the dialog, so
+/// that is done at the end of the next one.
+fn give_back(ctx: &egui::Context, widget: Id) {
+    let (slot, registered) = (Id::unique("kit.ask.back"), Id::unique("kit.ask.back.registered"));
+    let next = ctx.cumulative_pass_nr() + 1;
+    ctx.data_mut(|d| d.insert_temp(slot, Some((widget, next))));
+    // The dialog's button is gone, but would keep it for that pass.
+    ctx.memory_mut(|m| m.focused().into_iter().for_each(|id| m.surrender_focus(id)));
+    ctx.request_repaint();
+    if !ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<bool>(registered), true)) {
+        ctx.on_end_pass("kit.ask", Arc::new(move |ui| {
+            let ctx = ui.ctx();
+            let Some((widget, pass)) = ctx.data(|d| d.get_temp::<Option<(Id, u64)>>(slot)).flatten() else { return };
+            if ctx.cumulative_pass_nr() < pass {
+                return;
+            }
+            ctx.data_mut(|d| d.insert_temp(slot, None::<(Id, u64)>));
+            // Something else may have asked for it meanwhile.
+            if ctx.memory(|m| m.focused()).is_none() {
+                ctx.memory_mut(|m| m.request_focus(widget));
+                ctx.request_repaint();
+            }
+        }));
+    }
+}
+
+/// How much room `button` takes with its label on one line.
+fn button_width(ui: &egui::Ui, label: &str) -> f32 {
+    let font = TextStyle::Button.resolve(ui.style());
+    ui.painter().layout_no_wrap(label.to_string(), font, Color32::WHITE).size().x + 2.0 * ui.spacing().button_padding.x
 }
 
 #[cfg(test)]
@@ -179,6 +222,28 @@ mod tests {
         app.draw(vec![]);
         app.click(behind);
         assert_eq!(app.behind, 1);
+    }
+
+    /// A program's own window at 200 %: long labels stand one below the other, and all of the dialog is in the window.
+    #[test]
+    fn it_fits_into_a_narrow_window() {
+        let (short, long) = ("Remove", "Gespeicherte Messwerte löschen");
+        for (yes, width, beside) in [(short, 800.0, true), (long, 800.0, true), (short, 280.0, true), (long, 280.0, false), (&*[long; 3].join(" "), 280.0, false)] {
+            let mut screen = Screen::wide(width);
+            let q = Question { title: yes.into(), text: "Sie lassen sich nicht zurückholen.".into(), yes: yes.into(), danger: true };
+            for _ in 0..3 {
+                screen.draw(vec![], |ui| assert_eq!(ask(ui.ctx(), &q), None));
+            }
+            let [yes_at, no_at] = [yes.to_string(), t!("kit.cancel")].map(|name| {
+                let node = screen.nodes().map(|(_, n)| n).find(|n| n.role() == Role::Button && n.label() == Some(&name)).expect("a button");
+                let b = node.bounds().unwrap();
+                egui::Rect::from_min_max(pos2(b.x0 as f32, b.y0 as f32), pos2(b.x1 as f32, b.y1 as f32))
+            });
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, screen.size).shrink(16.0);
+            assert!(window.contains_rect(yes_at) && window.contains_rect(no_at), "{yes} in {width}: {yes_at:?} {no_at:?}");
+            assert!(!yes_at.intersects(no_at), "{yes} in {width}");
+            assert_eq!((yes_at.center().y - no_at.center().y).abs() < 1.0, beside, "{yes} in {width}: {yes_at:?} {no_at:?}");
+        }
     }
 
     /// The same question a second time starts from the beginning: the focus is on Cancel again.

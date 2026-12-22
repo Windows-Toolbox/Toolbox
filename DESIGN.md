@@ -328,7 +328,7 @@ The first message in each direction is `hello`:
 | `status` | `{ "running": true, "state": "ok", "text": "CPU 52 °C · GPU 47 °C" }` – `running`: are the workers switched on (roles, section 5); `text` is what the Toolbox shows under the name |
 | `page` | the program's settings page as data: sections, building blocks, current values (4.4) |
 | `tray` | what the program wants in the tray, as data: a status line, its menu entries, optionally small live displays (section 6) |
-| `toast` | a one-off message for the bottom bar: the result of an `action`, or why a `set` was refused – only that is marked as an error (15.1) |
+| `toast` | a one-off message for the bottom bar: the result of an `action`, or that a `set` was refused – only that is marked as an error (15.1) |
 | `bye` | the program is about to end on purpose. A pipe that closes without it means: crashed (section 8). |
 
 **Commands** – sent to the program:
@@ -347,11 +347,12 @@ ignores pushed values for that key until the mouse button is released – otherw
 program applies each value at once but writes the file with a short delay (and when it ends), not per step.
 
 The pipe is also the **single-instance lock**: if it already exists, a second start – a double-click on the exe of a
-running program – sends `hello`, `start` and `show` over it and ends. This `hello` wants no states, and it carries the
-language, theme and zoom the program has saved itself, so a double-click changes none of them (2026-12-22; before, it
-sent the kit's defaults, and a German program in a light theme turned English and dark). First it allows other
-processes to come to the front (`AllowSetForegroundWindow`): the click happened here, the window that opens for it
-belongs to another process.
+running program – sends `hello`, `start` and `show` over it and ends. This `hello` wants no states, and a `hello` that
+wants none changes neither language nor look, so a double-click leaves both alone (2026-12-22; before, a German program
+in a light theme turned English and dark). For a running program built with an older kit it still carries the language,
+theme and zoom from the settings file. That alone would not do: what a Toolbox said last is only saved a moment later.
+First it allows other processes to come to the front (`AllowSetForegroundWindow`): the click happened here, the window
+that opens for it belongs to another process.
 
 Because a program in its own repo may be built with an older or newer kit than the Toolbox, the first message of a
 connection carries a **protocol version**. It is still 1, and what is added keeps to the rules at the start of section
@@ -671,6 +672,8 @@ through macroquad instead, which redraws every frame – right for a game, wrong
   - **Contrast**: every text colour has at least 4.5:1 on every ground, grey text too; a switch and the focus frame have
     at least 3:1. A test computes all pairs in both themes (section 13). One exception: the track of a switch that is on
     has 2.9:1 on a dark card – its white knob carries it. Text is therefore never dimmed further.
+  - **Text fields** have a thin edge on a light page, at least 3:1: their white ground is hardly another one than the
+    page's, and on a white card an empty field could not be seen at all. In the dark their ground shows them.
   - The colours of the **live displays** in the taskbar (`kit::tray::health_color`) are others, made for that ground.
 - **Light, dark, like Windows** and the zoom are settings of the Toolbox; programs receive them in `hello` (4.3) and use
   them for their own windows. New installations follow Windows (4.3).
@@ -686,10 +689,10 @@ through macroquad instead, which redraws every frame – right for a game, wrong
   |---|---|
   | `toggle` | a switch with its label; a click on the label counts too |
   | `button` with a `Rank` | `Plain` grey, `Primary` blue (the main thing to do here, at most one per tab), `Danger` red (takes something away), `Link` text only |
-  | `status_line` with a `Shape` and a `Tone` | a status: a shape and the words for it |
+  | `status_line` with a `Shape` and a `Tone` | a status: a shape and the words for it, which can be marked and copied |
   | `notice` | a coloured box – red, yellow, blue – with a text and what can be done about it |
   | `more_menu` | the ⋯ button for what is needed less often |
-  | `ask` with a `Question` | a question over the window. Its button names what it does ("Delete", not "Yes"). Cancel has the focus, Esc and a click outside mean no; nothing behind it can be clicked or reached with Tab |
+  | `ask` with a `Question` | a question over the window. Its button names what it does ("Delete", not "Yes"). Cancel has the focus, Esc and a click outside mean no; nothing behind it can be clicked or reached with Tab. Afterwards the focus is back on the button that asked. In a window too narrow for both buttons they stand one below the other |
   | `tab_bar` | tabs as text, the chosen one underlined in the accent |
   | `segmented` | choices in one frame, the chosen one filled; an optional small number after each |
   | `program_icon_tile` | the icon in a program's exe, else a tile with the first letter of its name in a colour that belongs to its id |
@@ -714,8 +717,9 @@ through macroquad instead, which redraws every frame – right for a game, wrong
   Tab or an arrow key has reached; it goes with the next click. `page_scroll`, the scroll area around a page, scrolls to
   a widget reached that way. Both windows use both, and a list's rows and picture options answer to Enter and Space.
 - **Drawing a page** (4.4, 15.2). A text right after a switch, a slider, a choice or a text field stands small and close
-  under it. Typed text is never lost: a field sends its `set` when it is left, and also when it disappears – another tab,
-  a folded section, another program, the window closes (`PageView::leave`).
+  under it. In a list's row the tags, the button and the note go under the title when they would leave it less than 160
+  points. Typed text is never lost: a field sends its `set` when it is left, also straight into another field, and when
+  it disappears – another tab, a folded section, another program, the window closes (`PageView::leave`).
 - **Toasts** disappear by themselves: after 4 seconds, up to 12 for a long text, an error after 8 at the earliest. Only an
   error is red.
 - **A window remembers its place** (2026-12-22): the Toolbox's and a program's own settings window (the Hardware Monitor's
@@ -1328,7 +1332,8 @@ program, `\\.\pipe\windows-toolbox.toolbox` for the agent. Both sides use `min(o
 | `start`, `stop`, `show`, `quit` | – | `{"type":"start"}` |
 
 The first message on a connection must be `hello`; a program closes a connection that starts with anything else.
-A later `hello` replaces language, look and `want` of that connection.
+A later `hello` replaces language, look and `want` of that connection. A `hello` with an empty `want` leaves language and
+look alone (2026-12-22): it comes from a second start of the program, which shows nothing.
 
 **`kit.update`** is an action the kit carries out itself (2026-12-22): the background process looks for a newer
 version of its program, as "Check for updates" in the program's own tray menu does – it asks before it installs, and
@@ -1364,7 +1369,8 @@ about 4/5 of its height, the stripe 2 pixels (2026-11-27, the user's choice from
 shrunk by Windows, bold Segoe UI filled the whole icon and went soft). At most three icons per program, so one program
 cannot fill the taskbar; what the icons show and where the colour changes is decided by the program.
 
-A refused `set` is answered with a `toast` and the unchanged `page`, so a control that already moved snaps back.
+A refused `set` is answered with a `toast` and the unchanged `page`, so a control that already moved snaps back. The toast
+says in the user's language that the value does not fit; the setting's key goes to `log.txt`.
 A slider's `set` carries a float; an integer field accepts it when it is whole.
 
 A line that is no valid message is skipped, on both sides. The first one of a connection is written to the log, with its
@@ -1579,7 +1585,7 @@ Every module below exists in `kit\src\` in this form.
 | Module | Public functions |
 |---|---|
 | `lib` | `PROTOCOL` · `UPDATE_KEY` (15.6) · `Meta { id, version, dist, manifest }` · `meta!()` – the program's facts from its `Cargo.toml`, through its build script |
-| `app` | `trait Program { type Settings; const META; fn page(&self, &mut page::Builder, &Settings); fn status(&self, running: bool) -> Status; fn tray(&self) -> Tray; fn applied(&mut self, &Settings); fn action(&mut self, &str, &mut Settings) -> Option<String> – may change settings, which are then applied and saved like after a `set`; fn arranged(&mut self, order: &[usize], &mut Settings) – the live displays were dragged, `order` left to right, may change settings the same way; fn show(&mut self) – a second start, a click on a live display; without one of its own the settings: `open_in_toolbox`, else the own window (4.4); called with the runtime locked, so it must neither use the `Runtime` nor wait for the user; fn shutdown(&mut self) }` · `run(program, worker)` – role, single instance, pipe, settings, delayed saving, the program's **own tray icons** while its workers run, with and without a Toolbox (section 6: the line, its live displays, its menu, Settings – starting the Toolbox if needed –, Start with Windows, Check for updates, Quit), `autostart::repair` and `update::clean_up` at start, `AFTER` (`--after <pid>`: wait for the old version first) · `Runtime::{changed, running, wait_running, with, update, look}` · `Runtime::page_shown()` – is the page shown somewhere; if not, say a result with `tell` · `Runtime::stop()` – the worker ends its work itself (a game whose window was closed): workers off, and the program ends once nobody looks at its page · `Runtime::sleep(time)` – a worker's pause that a `set`, an action, Start or Stop end at once · `Runtime::nudge()` ends it from another thread · `Runtime::news() -> News`, `News::wait(time)` – the same news for a thread that is not the worker · `open_in_toolbox(id) -> bool` – whether a Toolbox was told, not whether it knows the program · `init(&meta)` – first thing in every exe: application id, data folder, panic → log, and the two classic mistakes (`wrong_place(folder, data)`: zip preview, no write access – a message and exit) · `data_dir()` · `program_dir()` · `log(msg)` · `message_box(title, text, error)` · `tell(title, text, error)` – the same on a thread of its own · `confirm(title, text) -> bool` (Yes/No) · `Look { language, theme, zoom }` · `WORKERS_OFF`, `PAGE_WINDOW` · `data_dir_variable(id)` for tests |
+| `app` | `trait Program { type Settings; const META; fn page(&self, &mut page::Builder, &Settings); fn status(&self, running: bool) -> Status; fn tray(&self) -> Tray; fn applied(&mut self, &Settings); fn action(&mut self, &str, &mut Settings) -> Option<String> – may change settings, which are then applied and saved like after a `set`; fn arranged(&mut self, order: &[usize], &mut Settings) – the live displays were dragged, `order` left to right, may change settings the same way; fn show(&mut self) – a second start, a click on a live display; without one of its own the settings: `open_in_toolbox`, else the own window (4.4); called with the runtime locked, so it must neither use the `Runtime` nor wait for the user; fn shutdown(&mut self) }` · `run(program, worker)` – role, single instance, pipe, settings, delayed saving, the program's **own tray icons** while its workers run, with and without a Toolbox (section 6: the line, its live displays, its menu, Settings – the page in the running Toolbox, else in the own window (4.4) –, Start with Windows, Check for updates, Quit), `autostart::repair` and `update::clean_up` at start, `AFTER` (`--after <pid>`: wait for the old version first) · `Runtime::{changed, running, wait_running, with, update, look}` · `Runtime::page_shown()` – is the page shown somewhere; if not, say a result with `tell` · `Runtime::stop()` – the worker ends its work itself (a game whose window was closed): workers off, and the program ends once nobody looks at its page · `Runtime::sleep(time)` – a worker's pause that a `set`, an action, Start or Stop end at once · `Runtime::nudge()` ends it from another thread · `Runtime::news() -> News`, `News::wait(time)` – the same news for a thread that is not the worker · `open_in_toolbox(id) -> bool` – whether a Toolbox was told, not whether it knows the program · `init(&meta)` – first thing in every exe: application id, data folder, panic → log, and the two classic mistakes (`wrong_place(folder, data)`: zip preview, no write access – a message and exit) · `data_dir()` · `program_dir()` · `log(msg)` · `message_box(title, text, error)` · `tell(title, text, error)` – the same on a thread of its own · `confirm(title, text) -> bool` (Yes/No) · `Look { language, theme, zoom }` · `WORKERS_OFF`, `PAGE_WINDOW` · `data_dir_variable(id)` for tests |
 | `file` | `read(path)` – tries a locked file again for up to 2 s · `write(path, bytes)` – written aside, on the disk, then renamed · `put_aside(path, why)` – an unreadable file becomes `<name>.broken-<time>.json` |
 | `settings` | `Settings::<T>::load(path)` – missing fields default, invalid ones fall back one by one, unknown ones kept; a file that cannot be read gives the defaults and is put aside by the next `.save()`, never overwritten · `.value` · `.existed` · `.save()` (`file::write`) · `extra(key)` / `set_extra(key, value)` – a value next to the struct's fields |
 | `page` | `Page { blocks }` · `Block` (15.2) · `ActionButton`, `ButtonLook` – the buttons of the block `buttons`, `Button` – that of an entry's row · `Builder::{section, section_closed, tab, text, status, switch, slider, choice, choice_marked, choice_pictures, entry, secret, buttons, tiles, screen, list, finish}` · `ListBuilder::{group, sort, empty, add, item, item_renamed}` · `ButtonRow::{button, primary, danger, link, ask}` – `danger` and `ask` with a question · `apply_set(&settings, key, value) -> Result<T, String>` · `lookup(&value, key)` – a key may be a path (`games.0.zone`, 15.2) · `check_keys::<Settings>(page)` for the test, `check_keys_with(&settings, page)` for a page whose keys point into a list |

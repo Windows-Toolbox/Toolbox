@@ -1,8 +1,10 @@
 //! What the two roles of `Toolbox.exe` say to each other over the agent's pipe (`windows-toolbox.toolbox`).
 //!
 //! The first three messages to the agent are public – any program may send them (DESIGN.md 15.1). Everything else
-//! is private to this exe: window and agent are always the same build, so these messages may change with any
-//! version and are deliberately not part of the protocol programs rely on.
+//! is private to this exe and deliberately not part of the protocol programs rely on. Window and agent are the same
+//! exe, but not always the same build: `build.ps1` and an update put the running exe aside, and the agent that still runs
+//! opens the next window with the new one. So a new field needs `serde(default)`, and a new message must be one the other
+//! side can do without (DESIGN.md 15.1).
 
 use std::path::PathBuf;
 

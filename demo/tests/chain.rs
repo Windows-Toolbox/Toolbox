@@ -316,6 +316,23 @@ fn a_second_start_leaves_language_and_look_alone() {
     assert_eq!(demo.settings()["_toolbox"], look);
 }
 
+/// The same at a moment when the look of the Toolbox is not in the file yet – a new program, double-clicked twice: the
+/// second start finds no settings and knows only "like Windows".
+#[test]
+fn a_second_start_before_the_look_is_saved() {
+    let _turn = turn();
+    let mut demo = Demo::start("early", false);
+    let toolbox = PretendToolbox::new();
+    let c = demo.connect("de", &[Want::Page]);
+    c.send(&Command::Hello(ToolboxHello { language: "de".into(), theme: "light".into(), want: vec![Want::Page], ..Default::default() })).unwrap();
+    demo.start_again();
+    toolbox.wait_for_show();
+    drop(toolbox);
+    c.send(&Command::Quit).unwrap();
+    demo.wait_exit(Duration::from_secs(3));
+    assert_eq!(demo.settings()["_toolbox"], serde_json::json!({"language": "de", "theme": "light", "zoom": 1.0}));
+}
+
 /// A new program follows Windows, dark or light – and still does when its first setting has been saved. Seen in the
 /// file: a `hello` with the look it has already leaves nothing but its own note there.
 #[test]
