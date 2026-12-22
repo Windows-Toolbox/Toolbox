@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
 use crate::ipc::{self, Conn};
 use crate::page::{self, Builder, Page};
@@ -21,7 +22,7 @@ mod message;
 mod place;
 mod serve;
 
-use icon::own_icon;
+use icon::{own_icon, page_window};
 pub use icon::open_in_toolbox;
 pub use message::{confirm, message_box, tell};
 pub use place::{data_dir, data_dir_variable, init, log, program_dir, wrong_place};
@@ -56,8 +57,15 @@ pub trait Program: Send + 'static {
     /// indices in `tray().live`, from left to right. It may change settings – they are applied and saved like
     /// after a `set` (the Hardware Monitor orders its status line by it).
     fn arranged(&mut self, _order: &[usize], _s: &mut Self::Settings) {}
-    /// `show`: open the program's own window and bring it to the front.
-    fn show(&mut self) {}
+    /// `show` – a second start of the exe, a click on a live display: open the program's own window and bring it to
+    /// the front. A program without one shows its settings: its page in the running Toolbox, else in a window of its
+    /// own (feature `window`; built without it, nothing happens). Called with the runtime locked – an own `show`
+    /// must neither use the `Runtime` nor wait for the user (a message box: `tell`).
+    fn show(&mut self) {
+        if cfg!(feature = "window") {
+            let _shown = open_in_toolbox(Self::META.id) || page_window();
+        }
+    }
     /// The program is about to end on purpose (`quit`, or nobody needs it any more).
     fn shutdown(&mut self) {}
 }
@@ -82,6 +90,27 @@ impl Default for Look {
 const LOOK_KEY: &str = "_toolbox";
 /// Where the Toolbox's exe lay at its last `hello` – "Settings" in the own tray menu starts it from there.
 const TOOLBOX_EXE_KEY: &str = "_toolbox_exe";
+
+/// The look a program starts with, read from its settings – the same for the background, the settings window and a
+/// second start. Only a program without a settings file, a new one, follows Windows (`system`); a missing or invalid
+/// theme in a file that is there means `dark`, as ever.
+///
+/// The `system` of a new program is noted for the next save (nothing is saved for it alone): the first changed
+/// setting writes a file, and without the note the next start would take it for an old one and turn dark. The
+/// language is not noted – it goes on following Windows until a Toolbox names one.
+fn remembered_look<T: Serialize + DeserializeOwned + Default>(settings: &mut Settings<T>) -> Look {
+    let default = Look::default();
+    if let Some(noted) = settings.extra(LOOK_KEY) {
+        let look: Look = serde_json::from_value(noted.clone()).unwrap_or_default();
+        let known = crate::ui::THEMES.contains(&look.theme.as_str());
+        return if known { look } else { Look { theme: default.theme, ..look } };
+    }
+    if settings.existed {
+        return default;
+    }
+    settings.set_extra(LOOK_KEY, serde_json::json!({"theme": "system"}));
+    Look { theme: "system".into(), ..default }
+}
 
 struct Client {
     conn: Arc<Conn>,
@@ -439,8 +468,7 @@ pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'sta
     if args.iter().any(|a| a == PAGE_WINDOW) {
         #[cfg(feature = "window")]
         {
-            let settings = Settings::<P::Settings>::load(data_dir().join("settings.json"));
-            let look: Look = settings.extra(LOOK_KEY).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            let look = remembered_look(&mut Settings::<P::Settings>::load(data_dir().join("settings.json")));
             i18n::set_language(&look.language);
             let manifest = crate::manifest::Manifest::parse(P::META.manifest).ok();
             let name = manifest.map(|m| m.name.get(&look.language).to_string()).unwrap_or_else(|| id.to_string());
@@ -457,8 +485,14 @@ pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'sta
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             if workers {
+                // A connection begins with `hello`, and `hello` sets the look: the one the running program has
+                // saved, so that a double-click changes neither its language nor its theme.
+                let look = remembered_look(&mut Settings::<P::Settings>::load(data_dir().join("settings.json")));
+                let hello = ToolboxHello { language: look.language, theme: look.theme, zoom: look.zoom, ..Default::default() };
+                // The double-click happened here; what opens for it belongs to another process.
+                unsafe { AllowSetForegroundWindow(ASFW_ANY) };
                 if let Ok(c) = ipc::connect(id) {
-                    let _ = c.send(&Command::Hello(ToolboxHello::default()));
+                    let _ = c.send(&Command::Hello(hello));
                     let _ = c.send(&Command::Start);
                     let _ = c.send(&Command::Show);
                 }
@@ -471,8 +505,8 @@ pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'sta
         }
     };
 
-    let settings = Settings::<P::Settings>::load(data_dir().join("settings.json"));
-    let look: Look = settings.extra(LOOK_KEY).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+    let mut settings = Settings::<P::Settings>::load(data_dir().join("settings.json"));
+    let look = remembered_look(&mut settings);
     i18n::set_language(&look.language);
     let mut program = program;
     program.applied(&settings.value);
@@ -565,6 +599,67 @@ mod place_tests {
         std::fs::write(ok.join("blocked"), b"").unwrap();
         assert_eq!(wrong_place(&ok, &ok.join("blocked").join("data")), Some("kit.start.read_only"));
         std::fs::remove_dir_all(&ok).ok();
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    #[derive(Serialize, Deserialize, Default)]
+    #[serde(default)]
+    struct S {
+        level: u32,
+    }
+
+    /// The look a program starts with whose `settings.json` holds this (`None`: there is none), and its settings.
+    fn start(name: &str, file: Option<&str>) -> (Look, Settings<S>) {
+        let path = std::env::temp_dir().join(format!("kit-look-{}-{name}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        if let Some(text) = file {
+            std::fs::write(&path, text).unwrap();
+        }
+        let mut settings = Settings::load(&path);
+        (remembered_look(&mut settings), settings)
+    }
+
+    #[test]
+    fn a_new_program_follows_windows_and_goes_on_doing_so() {
+        let (look, mut settings) = start("new", None);
+        assert_eq!(look, Look { theme: "system".into(), ..Look::default() });
+        assert!(!settings.path.exists(), "nothing is written for it alone");
+        // The user changes a setting, and the program starts again – twice, for the second file was made from the first.
+        for level in 1..=2 {
+            settings.value.level = level;
+            settings.save().unwrap();
+            settings = Settings::load(&settings.path);
+            assert_eq!((settings.existed, settings.value.level), (true, level));
+            assert_eq!(remembered_look(&mut settings).theme, "system");
+            assert_eq!(settings.extra(LOOK_KEY), Some(&serde_json::json!({"theme": "system"})), "the language still follows Windows");
+        }
+        std::fs::remove_file(&settings.path).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_is_there_keeps_its_look() {
+        assert_eq!(Look::default().theme, "dark");
+        let cases = [
+            ("without", r#"{"level": 3}"#, "dark"),
+            ("broken", "{ not json", "dark"),
+            ("no_theme", r#"{"_toolbox": {"language": "de", "zoom": 1.25}}"#, "dark"),
+            ("invalid", r#"{"_toolbox": {"language": "de", "theme": "pink", "zoom": 1.25}}"#, "dark"),
+            ("no_text", r#"{"_toolbox": {"theme": 5}}"#, "dark"),
+            ("light", r#"{"_toolbox": {"language": "de", "theme": "light", "zoom": 1.25}}"#, "light"),
+            ("system", r#"{"_toolbox": {"theme": "system"}}"#, "system"),
+        ];
+        for (name, file, theme) in cases {
+            let (look, settings) = start(name, Some(file));
+            assert_eq!(look.theme, theme, "{file}");
+            if file.contains("1.25") {
+                assert_eq!((look.language.as_str(), look.zoom), ("de", 1.25), "the rest stays: {file}");
+            }
+            std::fs::remove_file(&settings.path).unwrap();
+        }
     }
 }
 

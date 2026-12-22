@@ -245,7 +245,7 @@ pub fn run(open: bool) {
 
     let base = app::program_dir();
     let mut settings = Settings::<library::Settings>::load(app::data_dir().join("settings.json"));
-    settings.value = settings.value.clone().checked();
+    settings.value = settings.value.clone().at_start(settings.existed);
     if !settings.existed {
         if let Err(e) = settings.save() {
             app::log(&format!("the settings could not be saved: {e}"));

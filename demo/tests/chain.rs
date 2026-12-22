@@ -2,9 +2,12 @@
 //! file. Everything runs in a sandbox – its own pipe names and its own data folder – so a demo or a Toolbox that
 //! is really in use is never touched.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use kit::ipc::{self, Conn};
@@ -39,13 +42,17 @@ impl Demo {
     }
 
     fn start_in(data: PathBuf, workers: bool) -> Demo {
+        Demo { child: Demo::spawn(&data, workers), data }
+    }
+
+    fn spawn(data: &Path, workers: bool) -> Child {
         assert!(!ipc::exists(ID), "a demo of an earlier test is still running");
         let mut cmd = Process::new(env!("CARGO_BIN_EXE_kit-demo"));
-        cmd.env(kit::app::data_dir_variable(ID), &data);
+        cmd.env(kit::app::data_dir_variable(ID), data);
         if !workers {
             cmd.arg(kit::app::WORKERS_OFF);
         }
-        Demo { child: cmd.spawn().unwrap(), data }
+        cmd.spawn().unwrap()
     }
 
     fn connect(&self, language: &str, want: &[Want]) -> Arc<Conn> {
@@ -54,6 +61,12 @@ impl Demo {
         let State::Hello { id, pid, protocol, .. } = next(&c) else { panic!("the first answer must be hello") };
         assert_eq!((id.as_str(), pid, protocol), (ID, self.child.id(), 1));
         c
+    }
+
+    /// A double-click on the running demo.
+    fn start_again(&self) {
+        let second = Process::new(env!("CARGO_BIN_EXE_kit-demo")).env(kit::app::data_dir_variable(ID), &self.data).status().unwrap();
+        assert!(second.success());
     }
 
     fn settings(&self) -> serde_json::Value {
@@ -76,6 +89,70 @@ impl Drop for Demo {
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.data);
     }
+}
+
+/// A Toolbox that only listens. It has to be there before a second start of the demo: with none, the demo would open
+/// its settings in a real window. Its pipe is free again when this is dropped – also after a failed test.
+struct PretendToolbox {
+    told: Receiver<AgentCommand>,
+    over: Arc<AtomicBool>,
+    listens: Option<JoinHandle<()>>,
+}
+
+impl PretendToolbox {
+    fn new() -> PretendToolbox {
+        let server = ipc::Server::bind(ipc::TOOLBOX).unwrap();
+        let (tx, told) = channel();
+        let over = Arc::new(AtomicBool::new(false));
+        let listens = std::thread::spawn({
+            let over = over.clone();
+            move || {
+                while let Ok(conn) = server.accept() {
+                    if over.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    // Read elsewhere: whoever connects next is waited for at once.
+                    let tx = tx.clone();
+                    std::thread::spawn(move || {
+                        while let Some(command) = conn.read() {
+                            let _ = tx.send(command);
+                        }
+                    });
+                }
+            }
+        });
+        PretendToolbox { told, over, listens: Some(listens) }
+    }
+
+    /// Waits until the demo asks for its page. `started` comes on a connection of its own, before or after.
+    fn wait_for_show(&self) {
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            match self.told.recv_timeout(until.saturating_duration_since(Instant::now())).expect("no `show` came") {
+                AgentCommand::Show { id } => return assert_eq!(id.as_deref(), Some(ID)),
+                AgentCommand::Started { id } => assert_eq!(id, ID),
+                other => panic!("unexpected: {other:?}"),
+            }
+        }
+    }
+}
+
+impl Drop for PretendToolbox {
+    fn drop(&mut self) {
+        self.over.store(true, Ordering::SeqCst);
+        // Wakes the waiting `accept`.
+        let _ = ipc::connect(ipc::TOOLBOX);
+        let _ = self.listens.take().map(JoinHandle::join);
+    }
+}
+
+/// The demos this test and its demo have started and that still run, as process ids. A settings window would be a
+/// child of the demo.
+fn running_demos(demo: &Demo) -> Vec<u32> {
+    let (test, demo) = (std::process::id(), demo.child.id());
+    let list = format!("Get-CimInstance Win32_Process -Filter \"Name='kit-demo.exe' and (ParentProcessId={test} or ParentProcessId={demo})\" | ForEach-Object ProcessId");
+    let out = Process::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &list]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).split_whitespace().map(|pid| pid.parse().unwrap()).collect()
 }
 
 fn next(c: &Conn) -> State {
@@ -118,7 +195,7 @@ fn switch_label(state: &State) -> Option<String> {
 }
 
 /// The page of a stopped program: `set` comes back at once, a drag writes the file once, a wrong value is
-/// refused, a second start hands `start` over, `quit` ends cleanly.
+/// refused, a second start hands `start` over and shows the settings, `quit` ends cleanly.
 #[test]
 fn the_page_of_a_stopped_program() {
     let _turn = turn();
@@ -149,12 +226,19 @@ fn the_page_of_a_stopped_program() {
     c.send(&Command::Action { name: "reset".into(), confirmed: false }).unwrap();
     assert_eq!(until(&c, |s| if let State::Toast { text, error: false } = s { Some(text.clone()) } else { None }), "Counter reset");
 
-    // A second start = the single-instance lock: it sends `start` to the running one and ends.
-    let second = Process::new(env!("CARGO_BIN_EXE_kit-demo")).env(kit::app::data_dir_variable(ID), &demo.data).status().unwrap();
-    assert!(second.success());
+    // A second start = the single-instance lock: it sends `start` and `show` to the running one and ends.
+    let toolbox = PretendToolbox::new();
+    demo.start_again();
     until(&c, |s| matches!(s, State::Status(st) if st.running).then_some(()));
     // Now it measures: the status text changes by itself.
     until(&c, |s| matches!(s, State::Status(st) if st.text.starts_with("Value")).then_some(()));
+    // The demo has no window of its own: it asks the Toolbox for its page – and opens none itself. (An answer to
+    // something sent later means that `show` is through.)
+    toolbox.wait_for_show();
+    c.send(&Command::Set { key: "rate".into(), value: 4.5.into() }).unwrap();
+    until(&c, |s| (slider(s) == Some(4.5)).then_some(()));
+    assert_eq!(running_demos(&demo), [demo.child.id()], "a settings window was opened");
+    drop(toolbox);
 
     c.send(&Command::Quit).unwrap();
     until(&c, |s| matches!(s, State::Bye).then_some(()));
@@ -199,6 +283,55 @@ fn language_and_look() {
     assert_eq!(switch_label(&next(&c)).as_deref(), Some("Warn from 60"));
     c.send(&Command::Quit).unwrap();
     again.wait_exit(Duration::from_secs(3));
+}
+
+/// A second start says `hello` like everybody, but with the look the running program has saved: a double-click
+/// changes neither its language nor its theme.
+#[test]
+fn a_second_start_leaves_language_and_look_alone() {
+    let _turn = turn();
+    let mut demo = Demo::start("again", false);
+    let c = demo.connect("de", &[Want::Page]);
+    c.send(&Command::Hello(ToolboxHello { language: "de".into(), theme: "light".into(), zoom: 1.25, want: vec![Want::Page], ..Default::default() })).unwrap();
+    let look = serde_json::json!({"language": "de", "theme": "light", "zoom": 1.25});
+    let t = Instant::now();
+    while !demo.data.join("settings.json").exists() {
+        assert!(t.elapsed() < Duration::from_secs(10), "the look was not saved");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(demo.settings()["_toolbox"], look);
+
+    let toolbox = PretendToolbox::new();
+    demo.start_again();
+    // The hello was sent before it, on the same connection.
+    toolbox.wait_for_show();
+    c.send(&Command::Set { key: "rate".into(), value: 2.0.into() }).unwrap();
+    until(&c, |s| {
+        assert!(switch_label(s).is_none_or(|label| label == "Ab 60 warnen"), "it speaks another language now");
+        (slider(s) == Some(2.0)).then_some(())
+    });
+    drop(toolbox);
+    c.send(&Command::Quit).unwrap();
+    demo.wait_exit(Duration::from_secs(3));
+    assert_eq!(demo.settings()["_toolbox"], look);
+}
+
+/// A new program follows Windows, dark or light – and still does when its first setting has been saved. Seen in the
+/// file: a `hello` with the look it has already leaves nothing but its own note there.
+#[test]
+fn a_new_program_follows_windows() {
+    let _turn = turn();
+    let mut demo = Demo::start("new", false);
+    for rate in [2.0, 3.0] {
+        let c = ipc::connect_wait(ID, START).unwrap();
+        c.send(&Command::Hello(ToolboxHello { language: kit::i18n::system_language().into(), theme: "system".into(), want: vec![Want::Page], ..Default::default() })).unwrap();
+        c.send(&Command::Set { key: "rate".into(), value: rate.into() }).unwrap();
+        until(&c, |s| (slider(s) == Some(rate)).then_some(()));
+        c.send(&Command::Quit).unwrap();
+        demo.wait_exit(Duration::from_secs(3));
+        assert_eq!(demo.settings(), serde_json::json!({"rate": rate, "warn_hot": false, "_toolbox": {"theme": "system"}}));
+        demo.child = Demo::spawn(&demo.data, false);
+    }
 }
 
 /// With the workers off, only somebody who wants the page keeps the program alive (found in M0): the agent,
