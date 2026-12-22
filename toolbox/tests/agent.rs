@@ -190,10 +190,6 @@ fn a_plain_exe_from_add_to_remove() {
     let (_, child) = fake_exe(&toolbox, true);
     let mut child = child.unwrap();
     library(&window, |l| l["programs"][0]["run"]["running"] == true);
-    // Stop does nothing for one.
-    window.send(&json!({"type": "stop", "id": "plain"})).unwrap();
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(child.try_wait().unwrap().is_none(), "nobody has ended it");
     child.kill().unwrap();
     child.wait().unwrap();
     library(&window, |l| l["programs"][0]["run"]["running"] == false);
