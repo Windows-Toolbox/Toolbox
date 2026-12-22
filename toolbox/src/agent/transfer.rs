@@ -52,7 +52,7 @@ pub(super) fn import_plan(a: &Agent, file: &std::path::Path) -> Result<(Plan, ba
     Ok((plan, contents, settings))
 }
 
-/// "Import settings": first the plan, shown in the gear; nothing is changed yet.
+/// "Import settings": first the plan, shown in the settings; nothing is changed yet.
 pub(super) fn check_import(shared: &Shared, file: PathBuf) {
     let a = lock(shared);
     let plan = import_plan(&a, &file).map(|(plan, ..)| plan);

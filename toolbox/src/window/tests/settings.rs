@@ -197,7 +197,7 @@ fn the_own_switches_say_what_holds() {
 #[test]
 fn import_and_clean_up_wait_for_their_button() {
     let (mut h, agent) = settings("settings_confirm", library(collection()));
-    for (button, ask) in [("Cancel", None), ("Import", Some(Ask::Import { file: "C:\\Nowhere\\Backup.zip".into() }))] {
+    for (button, ask) in [("Import: Cancel", None), ("Import", Some(Ask::Import { file: "C:\\Nowhere\\Backup.zip".into() }))] {
         lock(&h.state().shared).plan = Some(Ok(plan()));
         h.run_steps(4);
         assert!(says(&h, "Take over from C:\\Nowhere\\Backup.zip:") && says(&h, "Not on the list, left out: Gone"));
@@ -209,7 +209,7 @@ fn import_and_clean_up_wait_for_their_button() {
         }
         assert!(silent(&h, &agent), "{button}");
     }
-    for (everything, button, ask) in [(false, "Cancel", None), (false, "Remove", Some(Ask::CleanUp { traces: traces() })), (true, "Cancel", None), (true, "Uninstall and quit", Some(Ask::Uninstall))] {
+    for (everything, button, ask) in [(false, "Remove: Cancel", None), (false, "Remove", Some(Ask::CleanUp { traces: traces() })), (true, "Uninstall and quit: Cancel", None), (true, "Uninstall and quit", Some(Ask::Uninstall))] {
         lock(&h.state().shared).traces = Some((everything, traces()));
         h.run_steps(4);
         assert!(says(&h, "C:\\Nowhere\\Gone.exe (gone)"));
@@ -232,13 +232,13 @@ fn nothing_to_import_or_to_clean_up() {
         lock(&h.state().shared).plan = Some(plan);
         h.run_steps(4);
         assert!(says(&h, text) && !button(&h, "Import"));
-        click(&mut h, Role::Button, "Cancel");
+        click(&mut h, Role::Button, "Import: Cancel");
         assert!(!says(&h, text));
     }
     lock(&h.state().shared).traces = Some((false, vec![]));
     h.run_steps(4);
     assert!(says(&h, "Nothing to clean up") && !button(&h, "Remove"));
-    click(&mut h, Role::Button, "Cancel");
+    click(&mut h, Role::Button, "Remove: Cancel");
     assert!(!says(&h, "Nothing to clean up") && silent(&h, &agent));
     // Uninstall all also ends the programs and the Toolbox, so there is something to do without a single entry.
     lock(&h.state().shared).traces = Some((true, vec![]));

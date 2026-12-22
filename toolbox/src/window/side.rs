@@ -143,6 +143,7 @@ impl App {
 
     fn side_programs(&mut self, ui: &mut egui::Ui, library: &Library) {
         let language = i18n::language();
+        let bar = ui.scope_id();
         for group in groups::programs(library) {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -163,8 +164,10 @@ impl App {
                     let mut ui = ui.new_child(UiBuilder::new().max_rect(square));
                     ui::program_icon_tile(&mut ui, facts.id, facts.name, facts.exe, facts.stamp, ICON);
                 };
-                // An id of its own: the focus stays on the program when another one comes or goes above it.
-                let clicked = ui.push_id(entry.id(), |ui| Row { name: facts.name, status: Some(status), chosen }.show(ui, picture)).inner;
+                // An id of its own, whatever stands above it: the focus stays on the program when another one comes or goes
+                // there. (`push_id` would count the ones before.)
+                let own = UiBuilder::new().scope_id(bar.with(("program", entry.id())));
+                let clicked = ui.scope_builder(own, |ui| Row { name: facts.name, status: Some(status), chosen }.show(ui, picture)).inner;
                 if clicked {
                     self.place = Place::Program(entry.id().to_string());
                 }

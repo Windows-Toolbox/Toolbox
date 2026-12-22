@@ -260,6 +260,16 @@ fn every_click_in_the_frame_does_what_it_says() {
     }
     assert_eq!(opened(), ["", "data\\log.txt", "data\\settings.json", "README.md"].map(|file| Path::new("C:\\Nowhere\\Demo").join(file)));
 
+    // What a line opens stands at the bottom while the mouse is over it. While another program is updated, "Update" waits.
+    change(&mut h, |l| drop(l.updating.insert("other".into(), Updating::Checking)));
+    click(&mut h, Role::Button, "More");
+    assert!(h.get_by_role_and_label(Role::Button, "Update").accesskit_node().is_disabled());
+    for (name, file) in [("Open folder", ""), ("Open log", "\\data\\log.txt"), ("Open settings file", "\\data\\settings.json"), ("README", "\\README.md")] {
+        h.get_by_role_and_label(Role::Button, name).hover();
+        h.run_steps(3);
+        assert!(h.query_by_label(&format!("C:\\Nowhere\\Demo{file}")).is_some(), "{name}");
+    }
+
     program.manifest.window = true;
     let (mut h, agent) = window("frame_open", &program);
     click(&mut h, Role::Button, "Open");

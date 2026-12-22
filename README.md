@@ -28,7 +28,7 @@ Each program's README describes how to set it up, use it and how it works.
 [releases](https://github.com/Windows-Toolbox/Toolbox/releases), unpack it into a folder of its own (not inside
 *Program Files*) and double-click `Toolbox.exe`. The exe is not signed (that costs money), so Windows SmartScreen
 may warn once at the first start: *More info → Run anyway*. Programs then come with one click under **Get
-programs …** in the gear; updates with **Update** – both checked against the release key.
+programs**; updates with **Update** – both checked against the release key.
 
 **From source** (needs [Rust](https://rustup.rs)):
 
@@ -42,7 +42,8 @@ cd Toolbox
 `dist\Toolbox.exe`, `dist\program.json`, and `dist\data\` with your settings (never touched by a build). It also
 works while the Toolbox is running: the running exe is renamed aside and the new one starts next time.
 
-Then start `dist\Toolbox.exe` and add programs with **Add program…** (in the gear). A program is any folder with a
+Then start `dist\Toolbox.exe` and add programs with **Add program…** (on the first page, later
+under Settings → For developers). A program is any folder with a
 `program.json` – your clone of its repo after its own `build.ps1`, or its unpacked release zip. Choosing a folder
 that holds several programs (e.g. `E:\Software\Windows Toolbox\`) adds all of them at once.
 
@@ -51,20 +52,28 @@ into every exe.
 
 ## Using the Toolbox
 
-**The window**: category tabs at the top, the programs of the tab on the left, the chosen program's page on the
-right. Around each program's own page the Toolbox adds the same frame for all of them:
+**The window** has a bar at the left with every place to go: the **Overview**, the programs in the groups Tools, Games and
+Extras (each with its icon and what it is doing), and at the bottom **Get programs** and **Settings**. The chosen place
+stands beside it. The window opens on the Overview.
 
-- status (running, not running, crashed – a program whose connection broke off without saying goodbye) and the
-  program's own status line,
-- **Start · Stop · Restart**,
+**The Overview** first shows what needs attention, if anything does – a program that crashed, one that is not well, a folder
+that is gone – and then a card for every program with its status, its main button and "Page ›".
+
+**A program's page** has the same frame around it for all programs:
+
+- its status (running, not running, crashed – a program whose connection broke off without saying goodbye) with the
+  program's own words,
+- one **main button**: **Start** (or the program's own word, "Play") – while it runs **Stop**, or **Open** if the program has a
+  window of its own; after a crash **Restart**,
+- the **⋯ menu** with the rest: Stop, Restart, **Open folder**, **Open log**, **Open settings file**, **README**, Update, and
+  **Remove from the list …**, which asks first (the folder stays untouched, and a running program keeps running),
 - **Start with Windows** for programs that keep running in the background – off until switched on. If Windows has
   switched the entry off (Task Manager → Startup) or another copy of the program starts with Windows, the page says
   so; switching on makes Windows start this copy,
 - **Restart after a crash** for the same programs – off until switched on; at most three times in ten minutes, then
   the Toolbox gives up and says so,
-- **Open folder**, **Open log**, **README**, **Remove from the list** (the folder stays untouched),
-- **Update** for a program whose manifest names its repository: asks GitHub, loads a newer release only, checks its
-  signature, swaps the files (`data\` stays as it is) and starts the program again if it ran. A copy you build
+- **Update** (in the ⋯ menu) for a program whose manifest names its repository: asks GitHub, loads a newer release only,
+  checks its signature, swaps the files (`data\` stays as it is) and starts the program again if it ran. A copy you build
   yourself shows "built here – run build.ps1" instead.
 
 A kit program's page shows its settings; a change takes effect in the running program at once. A stopped program
@@ -73,22 +82,25 @@ the page is left. A script's page shows its hint and its options. A long page ma
 deletes something asks first. Everything can be reached with Tab; a frame shows where you are.
 
 **A double-click on a program that already runs** opens its settings – in the Toolbox if it runs, else in a small window
-of the program's own (a program with a window of its own, like the Hardware Monitor, opens that instead). Programs learn
-this with their next version.
+of the program's own (a program with a window of its own, like the Hardware Monitor, opens that instead). That small window
+has the same frame as in the Toolbox, and a last row for language, colours and size. Programs learn this with their next
+version.
 
 **The tray icon**: a left click opens the window; the right-click menu lists every program
 with its status and its own entries (Start, Stop, Restart, Settings, whatever the program adds), and at the end
 **Quit ▸ Only the Toolbox · Toolbox and all programs · Restart the Toolbox**. A running program also
 shows icons of its own, with and without the Toolbox – its live displays (the temperatures) or its symbol. Windows 11 hides new icons in the
-overflow (`^`) – the gear explains how to show it and has a button for the Windows settings page.
+overflow (`^`) – the settings explain how to show it and have a button for the Windows settings page.
 
-**The gear**: colours (dark, light, like Windows – a new installation starts like Windows), language (German,
-English), size (also Ctrl + mouse wheel), the list of programs with **Get programs …** (the signed list in this repo,
-`programs.json`, loaded from GitHub when it is opened; "Get" installs a program into `programs\<id>\` next to
-`Toolbox.exe`), **Add program…** and **Update all**, the tray icon, and for the Toolbox itself **Start with Windows**
-(only the tray icon), **Show in the Start menu**, **Update**, **Restart** and **Quit**. Language, colours and size are
-handed to every running kit program, so their own windows look the same. Closing the window ends nothing – the Toolbox
-and the programs keep running. It opens again where you closed it, in the same size.
+**Get programs**: the signed list in this repo, `programs.json`, loaded from GitHub when you open the page. "Get" installs a
+program into `programs\<id>\` next to `Toolbox.exe`; **Update all** brings every program up to date, one after the other.
+
+**Settings**: colours (dark, light, like Windows – a new installation starts like Windows), language (German, English), size
+(also Ctrl + mouse wheel); for the Toolbox itself **Start the Toolbox with Windows** (only the tray icon), **Show in the Start
+menu**, **Update the Toolbox**, **Restart** and **Quit**; and, folded under **For developers**, **Add program…** with the folders of
+all programs on the list. Language, colours and size are handed to every running kit program, so their own windows look the
+same. Closing the window ends nothing – the Toolbox and the programs keep running. It opens again where you closed it, in
+the same size. Also there:
 
 - **Back up settings**: *Export…* writes one zip with the settings of the Toolbox and everything every program on the
   list keeps in its `data\` (settings, logins, backups, saves – no logs); *Import…* shows first what it will take
@@ -103,25 +115,26 @@ second one (your own build next to a release) asks which of the two to keep.
 
 **Your data**: `dist\data\settings.json` (look, language, the list of program folders), `dist\data\window.json` (where
 the window stood) and `dist\data\log.txt`. The folders are remembered relative to the Toolbox where possible, so
-moving everything together keeps the list valid. Every program keeps its own settings in its own `dist\data\`; Gear →
-Back up settings takes all of them along in one zip.
+moving everything together keeps the list valid. Every program keeps its own settings in its own `dist\data\`;
+Settings → Back up settings takes all of them along in one zip.
 
 ### Checklist
 
 Everything the Toolbox can do today, to go through by hand after a rebuild:
 
 - [ ] Double-click opens the window; a second double-click brings the same window to the front
-- [ ] Tabs and list: every program under its category, the dot shows running / stopped / crashed
+- [ ] The bar at the left: every program in its group with icon and status; Overview, Get programs, Settings
+- [ ] The Overview: a card per program, its button works, "Page ›" leads to the page; a crashed program stands on top
 - [ ] The window opens where it was closed, in the same size, also maximised
-- [ ] Start, Stop, Restart – for a kit program and a game
+- [ ] Start, Stop, Restart (in ⋯) – for a kit program and a game; Open for the Hardware Monitor and a running Cube Game
 - [ ] A setting on a program's page takes effect at once; a stopped program shows its page too
-- [ ] Text typed into a field is kept when another program or tab is clicked, or the window is closed
+- [ ] Text typed into a field is kept when another program, place or tab is clicked, or the window is closed
 - [ ] A second double-click on a running program (Kit Demo) opens its settings, with and without the Toolbox
 - [ ] Tab moves a visible frame through the page, and the page scrolls along
 - [ ] Start with Windows and Restart after a crash, on and off
-- [ ] Open folder, README, Remove from the list and add it again
+- [ ] ⋯: Open folder, README, Remove from the list (asks first) and add it again (Settings → For developers)
 - [ ] Colours, language and size – also with Ctrl + mouse wheel; running programs follow
-- [ ] Get programs shows the list; Update says "built here" or finds a release
+- [ ] Get programs shows the list in its groups; Update (in ⋯) says "built here" or finds a release
 - [ ] Export, then Import shows its plan before anything changes
 - [ ] Clean up lists first; Uninstall all lists first (cancel it)
 - [ ] The tray icon: tooltip with status lines, menu with every program, Quit and Restart the Toolbox

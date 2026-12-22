@@ -258,7 +258,7 @@ impl App {
             if (*everything || !traces.is_empty()) && ui::button(ui, &label, Rank::Danger).clicked() {
                 go = true;
             }
-            if ui.button(t!("gear.cancel")).clicked() {
+            if cancel_button(ui, &label).clicked() {
                 close = true;
             }
         });

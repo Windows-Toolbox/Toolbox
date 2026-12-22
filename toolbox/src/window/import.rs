@@ -43,7 +43,7 @@ impl App {
             Some(Err(why)) => {
                 ui.add_space(4.0);
                 warning(ui, t!("toast.import_failed", why = why));
-                if ui.button(t!("gear.cancel")).clicked() {
+                if cancel_button(ui, &t!("gear.import.do")).clicked() {
                     answer = Some(None);
                 }
             }
@@ -65,7 +65,7 @@ impl App {
                     if something && ui.button(t!("gear.import.do")).clicked() {
                         answer = Some(Some(plan.file.clone()));
                     }
-                    if ui.button(t!("gear.cancel")).clicked() {
+                    if cancel_button(ui, &t!("gear.import.do")).clicked() {
                         answer = Some(None);
                     }
                 });

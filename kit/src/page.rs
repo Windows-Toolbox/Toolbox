@@ -440,7 +440,7 @@ impl<'a> Builder<'a> {
         self.blocks.push(Block::Entry { label: label.into(), key: key.into(), value, secret: true });
     }
 
-    /// A row of buttons: `p.buttons(|b| b.button("Open log", "open_log"));`
+    /// A row of buttons: `p.buttons(|b| { b.button("Open log", "open_log"); });`
     pub fn buttons(&mut self, f: impl FnOnce(&mut ButtonRow)) {
         let mut row = ButtonRow { buttons: vec![] };
         f(&mut row);

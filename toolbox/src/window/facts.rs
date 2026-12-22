@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use kit::ui::frame::{self, Event, Facts, PageState};
+use kit::ui::frame::{self, Event, Facts, PageState, Paths};
 
 use super::*;
 
@@ -15,6 +15,8 @@ pub(super) struct Known<'a> {
     start_link: Option<String>,
     exe: Option<PathBuf>,
     missing: Option<PathBuf>,
+    log: PathBuf,
+    settings_file: PathBuf,
     own_window: bool,
 }
 
@@ -29,6 +31,8 @@ impl<'a> Known<'a> {
             start_link: entry.manifest.launch.clone().or_else(|| target.as_ref().map(|t| t.to_string_lossy().into_owned())),
             exe: entry.exe(),
             missing: target.filter(|_| entry.files.start_missing),
+            log: entry.log(),
+            settings_file: crate::backup::settings_file(entry),
             own_window: entry.own_window() && !older_agent,
         }
     }
@@ -68,6 +72,7 @@ impl<'a> Known<'a> {
             log: entry.files.log,
             settings_file: entry.files.settings,
             readme: entry.files.readme.is_some(),
+            paths: Paths { folder: Some(&entry.folder), log: Some(&self.log), settings_file: Some(&self.settings_file), readme: entry.files.readme.as_deref() },
             ..Default::default()
         }
     }
@@ -79,6 +84,7 @@ impl<'a> Known<'a> {
         Facts {
             // One update at a time.
             can_update: updatable == Updatable::Yes && library.updating.is_empty(),
+            update_waits: updatable == Updatable::Yes && !library.updating.is_empty(),
             built_here: updatable == Updatable::Built,
             autostart: self.entry.has_autostart().then(|| autostart(self.entry)),
             restart_after_crash: self.entry.restart_after_crash(&library.settings),
@@ -242,7 +248,7 @@ mod tests {
         assert_eq!(Known::of(&plain, &library(vec![]), false).on_page(&library(vec![]), PageState::NotNeeded).autostart, None);
     }
 
-    /// Only one update at a time; while one is under way the entry is not there.
+    /// Only one update at a time; while another one is under way the entry waits.
     #[test]
     fn what_can_be_updated() {
         let mut e = demo(Run::default());
@@ -250,19 +256,21 @@ mod tests {
         let can = |e: &Entry, library: &Library| {
             let known = Known::of(e, library, false);
             let facts = known.on_page(library, PageState::Here);
-            (facts.can_update, facts.built_here, facts.step.is_some())
+            (facts.can_update, facts.update_waits, facts.step.is_some())
         };
         assert_eq!(can(&e, &library), (false, false, false), "it names no source");
         e.manifest.repository = Some("o/r".into());
         e.manifest.update_key = Some(kit::update::KEY.into());
         assert_eq!(can(&e, &library), (true, false, false));
         library.updating.insert("other".into(), Updating::Checking);
-        assert_eq!(can(&e, &library), (false, false, false));
+        assert_eq!(can(&e, &library), (false, true, false));
         library.updating.insert("demo".into(), Updating::Checking);
-        assert_eq!(can(&e, &library), (false, false, true));
+        assert_eq!(can(&e, &library), (false, true, true));
         // This repo's own `toolbox` folder holds a Cargo.toml.
         e.home = env!("CARGO_MANIFEST_DIR").into();
-        assert!(can(&e, &library).1);
+        let known = Known::of(&e, &library, false);
+        let facts = known.on_page(&library, PageState::Here);
+        assert!(facts.built_here && !facts.can_update && !facts.update_waits);
     }
 
     #[test]

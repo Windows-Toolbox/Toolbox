@@ -131,7 +131,7 @@ pub fn state(id: &str) -> State {
     read(id).state
 }
 
-/// The ids of every program that has an entry – ours are the values named `WindowsToolbox.<id>` (Gear → Clean up,
+/// The ids of every program that has an entry – ours are the values named `WindowsToolbox.<id>` (Settings → Clean up,
 /// Uninstall all; DESIGN.md 9).
 pub fn all() -> Vec<String> {
     let Ok(key) = open(&key_path(RUN), false) else { return vec![] };

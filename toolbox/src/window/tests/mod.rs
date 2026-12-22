@@ -474,3 +474,302 @@ fn the_footer_shows_the_target_or_the_last_message() {
     assert!(says(&h, "C:\\Nowhere\\Rayman\\r.ps1") && !says(&h, "Saved"));
     assert_eq!(h.get_by_role_and_label(Role::Tab, "Settings").rect(), settings);
 }
+
+// ---------- the whole window: every place, every size, with the mouse and by keyboard ----------
+
+/// Every program that needs one has a page with this: something of every kind that can be clicked or typed into.
+const PAGE: &str = r#"{"blocks":[
+    {"type":"section","title":"First","tab":"first","blocks":[
+        {"type":"switch","label":"A switch","key":"on","value":true},
+        {"type":"slider","label":"A slider","key":"rate","value":2.5,"min":0,"max":10,"step":0.5,"unit":"s"},
+        {"type":"choice","label":"A choice","key":"size","value":"m","options":[{"value":"s","label":"Small"},{"value":"m","label":"Medium"}]},
+        {"type":"choice","label":"Pictures","key":"zone","value":"l","options":[{"value":"l","label":"Left","text":"","picture":{"frame":[5120,1440],"rect":[0,0,2560,1440]}},{"value":"r","label":"Right","text":"","picture":{"frame":[5120,1440],"rect":[2560,0,2560,1440]}}]},
+        {"type":"entry","label":"Text","key":"name","value":"Anna"},
+        {"type":"buttons","buttons":[{"label":"Test","action":"a","look":"primary"},{"label":"Delete","action":"c","look":"danger","confirm":"Sure?"},{"label":"Help","action":"d","look":"link"}]}
+    ]},
+    {"type":"section","title":"Second","tab":"second","blocks":[]},
+    {"type":"list","key":"games","groups":[{"id":"on","label":"Active","open":true}],"sorts":[],"empty":"None","items":[
+        {"id":"a","title":"One","subtitle":"a.exe","state":"ok","text":"held","group":"on","button":{"label":"Play","action":"play"}},
+        {"id":"b","title":"Two","subtitle":"b.exe","state":"warn","text":"waits","group":"on"}
+    ]}
+]}"#;
+
+/// So many programs: first one of every kind in a state of its own, then plain ones. None: the welcome.
+fn mixed(count: usize) -> Library {
+    if count == 0 {
+        return library(vec![]);
+    }
+    let kit = |id: &str, name: &str, background: bool, run: Run, start_missing: bool| {
+        let json = format!(
+            r#"{{"id":"{id}","name":"{name}","version":"1.0.3","description":"What it does, in a line that is too long for a small window with large text","exe":"P.exe","protocol":1,"background":{background},"repository":"o/r","update_key":"k"}}"#
+        );
+        let files = crate::library::Files { looked: true, readme: Some("C:\\Nowhere\\README.md".into()), log: true, settings: true, start_missing, ..Default::default() };
+        Entry { files, ..entry(&format!("C:\\Nowhere\\{name}"), &json, run) }
+    };
+    let running = |text: &str| Run { running: Some(true), text: text.into(), ..Default::default() };
+    let mut programs = collection();
+    programs.push(kit("hardware_monitor", "Hardware Monitor", true, running("CPU 54 °C · GPU 48 °C · 3 fans at 2150 rpm"), false));
+    programs.push(kit("window_whole", "Whole", true, running(""), false));
+    programs.push(kit("window_tired", "Tired", true, Run { running: Some(false), crashed: true, gave_up: true, ..Default::default() }, false));
+    programs.push(kit("window_lost", "Lost", false, Run { running: Some(false), ..Default::default() }, true));
+    programs.extend(many(count.saturating_sub(programs.len())));
+    let missing = vec![Missing { stored: "..\\Gone".into(), folder: "C:\\Gone".into(), problem: Problem::NotFound }];
+    Library { missing, ..library(programs) }
+}
+
+/// Fills the place that is shown with everything it can hold.
+fn fill(h: &mut Window) {
+    match h.state().place.clone() {
+        Place::Overview => h.state_mut().home.conflicts = vec![conflict(), Conflict { new: "D:\\Other\\Game".into(), ..conflict() }],
+        Place::Get => lock(&h.state().shared).catalog = Some(Ok(vec![offer("game", "Game"), offer("new_one", "New one"), offer("cube_game", "Cube Game")])),
+        Place::Settings => {
+            h.state_mut().import.plan = Some(Ok(Plan { file: "C:\\Nowhere\\Backup.zip".into(), toolbox: true, programs: vec!["Game".into()], skipped: vec!["Gone".into()] }));
+            h.state_mut().settings.traces = Some((true, vec![Trace::Shortcut { path: "C:\\Nowhere\\S.lnk".into(), target: None }]));
+            if h.query_by_label("Add program…").is_none() {
+                h.get_by_label("For developers").scroll_to_me();
+                h.run_steps(20);
+                h.get_by_label("For developers").click();
+                h.run_steps(30);
+            }
+        }
+        Place::Program(id) => {
+            let shared = h.state().shared.clone();
+            let mut s = lock(&shared);
+            if s.library.as_ref().unwrap().programs.iter().any(|e| e.id() == id && e.kind == Kind::Kit && !e.files.start_missing) {
+                // Another number than the thread that looks for the program: it does not exist.
+                s.page = PageLink { id, serial: s.page.serial + 1, page: Some(page(PAGE)), connecting: true, ..Default::default() };
+            }
+        }
+    }
+    h.run_steps(4);
+}
+
+/// A window with so many programs, and the names of all rows in its bar.
+fn whole(name: &str, size: [f32; 2], zoom: f32, count: usize, theme: &str) -> (Window, Arc<Conn>, Vec<String>) {
+    let mut library = themed(theme, mixed(count));
+    library.settings.zoom = zoom;
+    let (h, agent) = open(name, size, library, None);
+    let rows: Vec<String> = h.get_all_by_role(Role::Tab).map(|n| n.accesskit_node().label().unwrap_or_default()).collect();
+    assert_eq!(rows.len(), count + 3, "the programs, the Overview, \"Get programs\" and the settings");
+    (h, agent, rows)
+}
+
+/// Which place a row of the bar opens.
+fn place_of(h: &Window, row: &str) -> Place {
+    match row {
+        "Overview" => Place::Overview,
+        "Get programs" => Place::Get,
+        "Settings" => Place::Settings,
+        name => program_page(lock(&h.state().shared).library.as_ref().unwrap().programs.iter().find(|e| e.manifest.name.get("en") == name).unwrap().id()),
+    }
+}
+
+/// Something to click, to drag or to type into, as a screen reader hears it.
+struct Thing {
+    id: egui::accesskit::NodeId,
+    role: Role,
+    name: String,
+    enabled: bool,
+}
+
+fn things(h: &Window) -> Vec<Thing> {
+    let nodes = h.root().children_recursive().map(|n| n.accesskit_node());
+    let input = nodes.filter(|n| egui::accessibility::is_input(n.role()) && !n.is_hidden() && !n.data().is_read_only());
+    input.map(|n| Thing { id: n.locate().0, role: n.role(), name: n.label().unwrap_or_default(), enabled: !n.is_disabled() }).collect()
+}
+
+/// These stand twice on a page and mean the same both times: a program's page (its notice and its card), its log and
+/// "Restart the Toolbox" (the notice and the usual place).
+fn may_stand_twice(name: &str) -> bool {
+    name.ends_with(": Page ›") || ["Open log", "Restart the Toolbox"].contains(&name)
+}
+
+/// What must hold on every page: everything that reacts to a click has a name, no two of them the same one, and nothing
+/// stands beside the page or over something else.
+fn look_over(h: &Window, at: &str) {
+    let things = things(h);
+    let widgets: Vec<egui::WidgetRect> = h.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.to_vec()).collect());
+    // Not a scroll bar or a text that can be marked: those take a click, but never the focus.
+    let widgets: Vec<_> = widgets.into_iter().filter(|w| w.sense.senses_click() && w.sense.is_focusable() && w.rect.is_positive()).collect();
+    let nodes = h.root().children_recursive().map(|n| n.accesskit_node());
+    let names: std::collections::HashMap<_, _> = nodes.map(|n| (n.locate().0, n.label().unwrap_or_default())).collect();
+    let name = |w: &egui::WidgetRect| names.get(&w.id.accesskit_id()).cloned().unwrap_or_default();
+    let screen = h.ctx.content_rect();
+    for (i, widget) in widgets.iter().enumerate() {
+        assert!(!name(widget).trim().is_empty(), "{at}: no name at {:?}", widget.rect);
+        assert!(widget.rect.min.x >= -0.5 && widget.rect.max.x <= screen.max.x + 0.5, "{at}: {:?} stands beside the page at {:?}", name(widget), widget.rect);
+        // A row of a list holds its own button.
+        let holds = |a: &egui::WidgetRect, b: &egui::WidgetRect| a.rect.contains_rect(b.rect);
+        for other in widgets[..i].iter().filter(|o| o.layer_id == widget.layer_id && !holds(o, widget) && !holds(widget, o)) {
+            let both = other.interact_rect.intersect(widget.interact_rect);
+            assert!(both.width() < 1.0 || both.height() < 1.0, "{at}: {:?} and {:?} overlap at {both:?}", name(other), name(widget));
+        }
+    }
+    for (i, thing) in things.iter().enumerate() {
+        assert!(!thing.name.trim().is_empty(), "{at}: a {:?} without a name", thing.role);
+        let twice = things[..i].iter().any(|t| t.role == thing.role && t.name == thing.name);
+        assert!(!twice || may_stand_twice(&thing.name), "{at}: two {:?} are called {:?}", thing.role, thing.name);
+    }
+}
+
+/// Clicks on the rows of the bar with 0, 7 and 30 programs, in both themes.
+fn with_the_mouse(name: &str, size: [f32; 2], zoom: f32) {
+    for (count, theme) in [0, 7, 30].into_iter().flat_map(|count| [(count, "dark"), (count, "light")]) {
+        let (mut h, _agent, mut rows) = whole(&format!("{name}_{count}_{theme}"), size, zoom, count, theme);
+        // The plain ones among thirty are all alike: the first and the last of them will do.
+        if count == 30 {
+            let plain: Vec<_> = rows.iter().filter(|r| r.starts_with("Program ")).cloned().collect();
+            rows.retain(|r| !plain[1..plain.len() - 1].contains(r));
+        }
+        for row in &rows {
+            let at = format!("{row}, {size:?} at {zoom}, {count} programs, {theme}");
+            h.get_by_role_and_label(Role::Tab, row).scroll_to_me();
+            h.run_steps(8);
+            go(&mut h, row);
+            assert_eq!(h.state().place, place_of(&h, row), "{at}");
+            look_over(&h, &at);
+            fill(&mut h);
+            look_over(&h, &at);
+        }
+    }
+}
+
+#[test]
+fn every_place_with_the_mouse() {
+    with_the_mouse("mouse", SIZE, 1.0);
+}
+
+#[test]
+fn every_place_with_the_mouse_in_the_smallest_window() {
+    with_the_mouse("mouse_small", SMALLEST, 1.0);
+}
+
+#[test]
+fn every_place_with_the_mouse_at_200_percent() {
+    with_the_mouse("mouse_large", SMALLEST, 2.0);
+}
+
+/// The widget with the focus, and whether all of it that has room is in sight.
+fn focused(h: &Window) -> Option<(egui::accesskit::NodeId, bool)> {
+    let id = h.ctx.memory(|m| m.focused())?;
+    let widget = h.ctx.read_response(id)?;
+    let room = h.ctx.content_rect().height() / 4.0;
+    Some((id.accesskit_id(), widget.interact_rect.height() >= widget.rect.height().min(room) - 0.5))
+}
+
+/// One press of Tab, until the page has followed.
+fn tab(h: &mut Window) -> Option<egui::accesskit::NodeId> {
+    h.key_press(egui::Key::Tab);
+    h.run_steps(3);
+    for _ in 0..12 {
+        if focused(h).is_none_or(|(_, seen)| seen) {
+            break;
+        }
+        h.run_steps(1);
+    }
+    focused(h).map(|(id, seen)| {
+        let name = || things(h).into_iter().find(|t| t.id == id).map(|t| t.name);
+        assert!(seen, "{:?}: the focus is on {:?}, out of sight", h.state().place, name());
+        id
+    })
+}
+
+/// Everything Tab reaches until it comes round again.
+fn tab_round(h: &mut Window) -> Vec<egui::accesskit::NodeId> {
+    let mut reached = vec![];
+    for _ in 0..200 {
+        match tab(h) {
+            Some(id) if reached.contains(&id) => return reached,
+            Some(id) => reached.push(id),
+            None => {}
+        }
+    }
+    panic!("Tab does not come round");
+}
+
+/// Without a mouse: Tab reaches everything on every page and never leaves the focus out of sight, and Enter on a row of
+/// the bar opens its place.
+fn by_keyboard(name: &str, size: [f32; 2], zoom: f32) {
+    for count in [0, 7] {
+        let (mut h, _agent, rows) = whole(&format!("{name}_{count}"), size, zoom, count, "dark");
+        for row in &rows {
+            let at = format!("{row}, {size:?} at {zoom}, {count} programs");
+            let target = h.get_by_role_and_label(Role::Tab, row).accesskit_node().locate().0;
+            let mut presses = 0;
+            while tab(&mut h) != Some(target) {
+                presses += 1;
+                assert!(presses < 200, "{at}: Tab never comes to it");
+            }
+            h.key_press(egui::Key::Enter);
+            h.run_steps(4);
+            assert_eq!(h.state().place, place_of(&h, row), "{at}");
+            assert_eq!(focused(&h).map(|(id, _)| id), Some(target), "{at}: the focus stays on the row");
+            fill(&mut h);
+            let reached = tab_round(&mut h);
+            let left_out: Vec<_> = things(&h).into_iter().filter(|t| t.enabled && !reached.contains(&t.id)).map(|t| (t.role, t.name)).collect();
+            assert!(left_out.is_empty(), "{at}: Tab does not reach {left_out:?}");
+        }
+    }
+}
+
+#[test]
+fn every_place_by_keyboard() {
+    by_keyboard("keys", SIZE, 1.0);
+}
+
+#[test]
+fn every_place_by_keyboard_in_the_smallest_window() {
+    by_keyboard("keys_small", SMALLEST, 1.0);
+}
+
+#[test]
+fn every_place_by_keyboard_at_200_percent() {
+    by_keyboard("keys_large", SMALLEST, 2.0);
+}
+
+/// Thirty programs in the bar do not keep the keyboard from the page beside it.
+#[test]
+fn thirty_programs_by_keyboard() {
+    let (mut h, _agent, _) = whole("keys_thirty", SMALLEST, 2.0, 30, "light");
+    go(&mut h, "Settings");
+    fill(&mut h);
+    let reached = tab_round(&mut h);
+    assert!(things(&h).iter().all(|t| !t.enabled || reached.contains(&t.id)));
+}
+
+/// The focus is on a program in the bar, by keyboard. It stays there when another program comes above it or goes.
+#[test]
+fn the_focus_stays_on_its_program() {
+    let (mut h, _agent) = open("focus_stays", SIZE, library(collection()), None);
+    h.get_by_role_and_label(Role::Tab, "Broken").focus();
+    h.run_steps(4);
+    let focused = |h: &Window| h.get_by_role_and_label(Role::Tab, "Broken").accesskit_node().is_focused();
+    assert!(focused(&h));
+    change(&mut h, |l| l.programs.insert(0, demo("above")));
+    assert!(focused(&h), "one came");
+    change(&mut h, |l| drop(l.programs.drain(..2)));
+    assert!(focused(&h), "two are gone");
+}
+
+/// No text without a use: every id in the Toolbox's own `i18n.json` stands somewhere in its code. (`check_ids` finds the
+/// opposite: an id without a text.)
+#[test]
+fn every_text_is_used() {
+    fn read(dir: &Path, code: &mut String) {
+        for file in std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()) {
+            if file.is_dir() {
+                // The tests name texts too.
+                if !file.ends_with("tests") {
+                    read(&file, code);
+                }
+            } else {
+                *code += &std::fs::read_to_string(&file).unwrap();
+            }
+        }
+    }
+    let mut code = String::new();
+    read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut code);
+    let texts: std::collections::BTreeMap<String, serde_json::Value> = serde_json::from_str(include_str!("../../../assets/i18n.json")).unwrap();
+    let unused: Vec<_> = texts.keys().filter(|id| !code.contains(&format!("\"{id}\""))).collect();
+    assert!(unused.is_empty(), "{unused:?}");
+}

@@ -213,13 +213,16 @@ impl App {
             ui.scope_builder(UiBuilder::new().scope_id(id), |ui| match item {
                 Attention::Conflict(conflict) => {
                     let text = t!("gear.conflict", name = conflict.name.get(&language), listed = conflict.listed.display(), new = conflict.new.display());
+                    // There may be several of them, even about the same program: a screen reader hears which one is meant.
+                    let which = format!("{} ({})", conflict.name.get(&language), conflict.new.display());
                     ui::notice(ui, Tone::Warn, &text, |ui| {
-                        // The conflicts stand first, so `i` is also their number.
-                        if ui.button(t!("gear.conflict.keep")).clicked() {
-                            answered = Some((i, false));
-                        }
-                        if ui.button(t!("gear.conflict.replace")).clicked() {
-                            answered = Some((i, true));
+                        for (label, replace) in [(t!("gear.conflict.keep"), false), (t!("gear.conflict.replace"), true)] {
+                            let button = ui.button(&label);
+                            named(ui, &button, Role::Button, &format!("{which}: {label}"));
+                            if button.clicked() {
+                                // The conflicts stand first, so `i` is also their number.
+                                answered = Some((i, replace));
+                            }
                         }
                     });
                 }

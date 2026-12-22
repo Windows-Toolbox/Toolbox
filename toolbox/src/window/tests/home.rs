@@ -64,7 +64,7 @@ fn a_conflict_is_answered_here() {
     for button in ["Keep the listed one", "Use the new folder"] {
         h.state_mut().home.conflicts = vec![conflict()];
         h.run_steps(4);
-        click(&mut h, Role::Button, button);
+        click(&mut h, Role::Button, &format!("Game (D:\\Copy\\Game): {button}"));
         assert!(h.state().home.conflicts.is_empty() && !says(&h, "D:\\Copy\\Game"));
     }
     assert_eq!(agent.read::<Ask>(), Some(Ask::Replace { folder: "D:\\Copy\\Game".into() }), "and nothing for Keep");
@@ -134,7 +134,7 @@ fn the_welcome_stands_below_what_needs_attention() {
     h.run_steps(2);
     assert!(h.get_by_role_and_label(Role::Button, "Add program…").accesskit_node().is_disabled(), "a dialog is open already");
 
-    click(&mut h, Role::Button, "Use the new folder");
+    click(&mut h, Role::Button, "Game (D:\\Copy\\Game): Use the new folder");
     click(&mut h, Role::Button, "C:\\Broken: Remove from the list");
     assert_eq!([agent.read(), agent.read()], [Some(Ask::Replace { folder: "D:\\Copy\\Game".into() }), Some(Ask::Remove { stored: "..\\Broken".into() })]);
     change(&mut h, |l| l.missing.clear());
