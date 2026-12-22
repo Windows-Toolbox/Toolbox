@@ -1,6 +1,7 @@
 //! The program's own tray icons and their menu (DESIGN.md 6): settings, autostart, update.
 
 use super::*;
+use crate::ui::frame::Autostart;
 
 /// Menu ids of the own icon; a program's own entries follow from `MENU_PROGRAM` on.
 pub(super) const MENU_SETTINGS: u32 = 1;
@@ -108,7 +109,7 @@ pub(super) fn own_icon<P: Program>(rt: Runtime<P>) {
                     items.extend(tray.menu.iter().enumerate().map(|(i, m)| tray::Item::entry(MENU_PROGRAM + i as u32, m.label.clone())));
                     items.push(tray::Item::entry(MENU_SETTINGS, crate::t!("kit.tray.settings")));
                     if background {
-                        items.push(tray::Item::entry(MENU_AUTOSTART, autostart_label::<P>()));
+                        items.push(tray::Item::entry(MENU_AUTOSTART, autostart_label(&P::META)));
                     }
                     if updatable {
                         items.push(tray::Item::entry(MENU_UPDATE, crate::t!("kit.tray.update")));
@@ -118,7 +119,7 @@ pub(super) fn own_icon<P: Program>(rt: Runtime<P>) {
                     return items;
                 }
                 tray::Event::Chosen(MENU_SETTINGS) => settings(&rt, &name),
-                tray::Event::Chosen(MENU_AUTOSTART) => toggle_autostart::<P>(&name),
+                tray::Event::Chosen(MENU_AUTOSTART) => toggle_autostart(&P::META, &name),
                 tray::Event::Chosen(MENU_UPDATE) => update_alone(&rt, &name),
                 tray::Event::Chosen(MENU_QUIT) => finish(&rt, rt.lock()),
                 // Windows shuts down or logs off: like Quit, so that the worker saves what it holds.
@@ -224,9 +225,9 @@ pub(super) fn to_front(pid: u32) {
 
 /// The program's exe by the name in its manifest – not necessarily the running file: `build.ps1` and an update
 /// rename a running exe aside and put the new one under the name. What autostart and a restart are meant to start.
-pub(super) fn installed_exe<P: Program>() -> PathBuf {
+pub(crate) fn installed_exe(meta: &Meta) -> PathBuf {
     let running = std::env::current_exe().unwrap_or_default();
-    let named = crate::manifest::Manifest::parse(P::META.manifest).ok().and_then(|m| m.exe).map(|exe| program_dir().join(exe));
+    let named = crate::manifest::Manifest::parse(meta.manifest).ok().and_then(|m| m.exe).map(|exe| program_dir().join(exe));
     named.filter(|p| p.is_file()).unwrap_or(running)
 }
 
@@ -240,25 +241,43 @@ pub(super) fn autostart_mine(entry: &crate::autostart::Entry, exe: &Path) -> boo
     entry.target.as_ref().is_some_and(|t| !t.exists() || same_file(t, exe))
 }
 
-/// "Start with Windows" in the own menu – with a check mark when on, as the Toolbox's switch would show it.
-pub(super) fn autostart_label<P: Program>() -> String {
+/// What Windows does with this copy when it starts.
+pub(crate) fn autostart_now(meta: &Meta) -> Autostart {
     use crate::autostart::State;
-    let entry = crate::autostart::read(P::META.id);
-    match entry.state {
-        State::On if autostart_mine(&entry, &installed_exe::<P>()) => format!("✓ {}", crate::t!("kit.tray.autostart")),
-        State::DisabledByWindows if autostart_mine(&entry, &installed_exe::<P>()) => crate::t!("kit.tray.autostart_disabled"),
-        _ => crate::t!("kit.tray.autostart"),
+    let entry = crate::autostart::read(meta.id);
+    let mine = autostart_mine(&entry, &installed_exe(meta));
+    match (entry.state, entry.target) {
+        (State::On, _) if mine => Autostart::On,
+        (State::DisabledByWindows, _) if mine => Autostart::OffByWindows,
+        (State::On | State::DisabledByWindows, Some(other)) => Autostart::OtherCopy(other.display().to_string()),
+        _ => Autostart::Off,
     }
 }
 
 /// The same as the switch on the program's page in the Toolbox: on writes the entry for this exe (and switches on
 /// one Windows had switched off), off removes it – only if it is this copy's.
-pub(super) fn toggle_autostart<P: Program>(name: &str) {
-    use crate::autostart::{self, State};
-    let (id, exe) = (P::META.id, installed_exe::<P>());
-    let entry = autostart::read(id);
-    let on = entry.state == State::On && autostart_mine(&entry, &exe);
-    if let Err(e) = autostart::set(id, if on { None } else { Some(&exe) }) {
+pub(crate) fn set_autostart(meta: &Meta, on: bool) -> std::io::Result<()> {
+    if on {
+        return crate::autostart::set(meta.id, Some(&installed_exe(meta)));
+    }
+    match autostart_now(meta) {
+        Autostart::On | Autostart::OffByWindows => crate::autostart::set(meta.id, None),
+        Autostart::Off | Autostart::OtherCopy(_) => Ok(()),
+    }
+}
+
+/// "Start with Windows" in the own menu – with a check mark when on, as the Toolbox's switch would show it.
+pub(super) fn autostart_label(meta: &Meta) -> String {
+    match autostart_now(meta) {
+        Autostart::On => format!("✓ {}", crate::t!("kit.tray.autostart")),
+        Autostart::OffByWindows => crate::t!("kit.tray.autostart_disabled"),
+        Autostart::Off | Autostart::OtherCopy(_) => crate::t!("kit.tray.autostart"),
+    }
+}
+
+/// A click on it.
+pub(super) fn toggle_autostart(meta: &Meta, name: &str) {
+    if let Err(e) = set_autostart(meta, autostart_now(meta) != Autostart::On) {
         tell(name, &crate::t!("kit.tray.autostart_failed", why = e), true);
     }
 }
@@ -293,7 +312,7 @@ pub(super) fn update_alone<P: Program>(rt: &Runtime<P>, name: &str) {
             crate::update::install(&zip, &home, P::META.id, Some(P::META.version))?;
             log(&format!("updated to {} – the new version starts", release.version));
             let pid = std::process::id().to_string();
-            crate::process::spawn(&installed_exe::<P>(), &[AFTER, &pid]).map_err(|e| e.to_string())?;
+            crate::process::spawn(&installed_exe(&P::META), &[AFTER, &pid]).map_err(|e| e.to_string())?;
             finish(&rt, rt.lock())
         })();
         BUSY.store(false, Ordering::SeqCst);
@@ -303,4 +322,63 @@ pub(super) fn update_alone<P: Program>(rt: &Runtime<P>, name: &str) {
             Err(why) => message_box(&name, &crate::t!("kit.update.failed", why = why), true),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::autostart::tests::{forget, note, sandboxed};
+    use crate::autostart::{Entry, State, read, set};
+
+    const META: Meta = Meta { id: "kit_icon_test", version: "1.0.0", dist: "", manifest: r#"{"id":"kit_icon_test","name":"Icon Test","exe":"IconTest.exe","protocol":1,"background":true}"# };
+
+    /// The entry of the own menu through all it can meet – and the switch in the own window, which says on or off
+    /// rather than "the other one".
+    #[test]
+    fn autostart_in_the_menu_and_as_a_switch() {
+        let _guard = sandboxed();
+        forget();
+        let (plain, off_by_windows) = (crate::t!("kit.tray.autostart"), crate::t!("kit.tray.autostart_disabled"));
+        let ticked = format!("✓ {plain}");
+        let me = std::env::current_exe().unwrap();
+        assert_eq!(installed_exe(&META), me, "no IconTest.exe beside the test: the running file");
+        let click = || toggle_autostart(&META, "Icon Test");
+        let shown = || (autostart_now(&META), autostart_label(&META));
+        let mine = || Entry { state: State::On, target: Some(me.clone()) };
+
+        assert_eq!(shown(), (Autostart::Off, plain.clone()));
+        click();
+        assert_eq!((shown(), read(META.id)), ((Autostart::On, ticked.clone()), mine()));
+        click();
+        assert_eq!((shown(), read(META.id)), ((Autostart::Off, plain.clone()), Entry::default()));
+
+        // Switched off in Task Manager: a click allows it again.
+        click();
+        note(META.id, 3);
+        assert_eq!(shown(), (Autostart::OffByWindows, off_by_windows));
+        click();
+        assert_eq!(shown(), (Autostart::On, ticked.clone()));
+        note(META.id, 3);
+        set_autostart(&META, false).unwrap();
+        assert_eq!(shown().0, Autostart::Off);
+
+        // Another copy's entry: off leaves it alone, on takes it over.
+        let other = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("ping.exe");
+        set(META.id, Some(&other)).unwrap();
+        assert_eq!(shown(), (Autostart::OtherCopy(other.display().to_string()), plain));
+        set_autostart(&META, false).unwrap();
+        assert_eq!(read(META.id).target, Some(other));
+        click();
+        assert_eq!((shown().0, read(META.id)), (Autostart::On, mine()));
+
+        // An exe that is gone: this copy's, in a folder that was moved.
+        set(META.id, Some(Path::new(r"C:\No Such Folder\IconTest.exe"))).unwrap();
+        assert_eq!(shown(), (Autostart::On, ticked));
+        // Said twice, it stays what was said.
+        for on in [true, true, false, false] {
+            set_autostart(&META, on).unwrap();
+            assert_eq!(shown().0, if on { Autostart::On } else { Autostart::Off });
+        }
+        forget();
+    }
 }
