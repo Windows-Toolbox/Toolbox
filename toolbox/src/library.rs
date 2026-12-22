@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
-use kit::autostart::{self, State as Autostart};
+use kit::autostart;
 use kit::i18n;
 use kit::manifest::{Kind, Manifest, Text, value_text};
 use kit::page::{Block, ChoiceOption, Page};
@@ -571,6 +571,7 @@ pub fn replace(settings: &mut Settings, programs: &[Entry], base: &Path, folder:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kit::autostart::State as Autostart;
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("toolbox-library-{}-{name}", std::process::id()));
