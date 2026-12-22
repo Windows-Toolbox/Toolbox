@@ -334,6 +334,25 @@ fn aside(target: &Path, stamp: &str) -> PathBuf {
 /// for a first install. Programs that run keep running from the files put aside; the caller restarts them.
 /// Returns the manifest that is installed now.
 pub fn install(zip_bytes: &[u8], folder: &Path, id: &str, newer_than: Option<&str>) -> Result<Manifest, String> {
+    put_in_place(zip_bytes, folder, id, |version| match newer_than {
+        Some(installed) if compare_versions(version, installed) != Ordering::Greater => {
+            Err(format!("the zip holds version {version}, which is not newer than the installed {installed}"))
+        }
+        _ => Ok(()),
+    })
+}
+
+/// Like `install`, but the zip may hold the installed version again: for a program whose files are damaged or gone.
+/// An older version is refused.
+pub fn reinstall(zip: &[u8], folder: &Path, id: &str, installed: &str) -> Result<Manifest, String> {
+    put_in_place(zip, folder, id, |version| match compare_versions(version, installed) {
+        Ordering::Less => Err(format!("the zip holds version {version}, which is older than the installed {installed}")),
+        _ => Ok(()),
+    })
+}
+
+/// What `install` and `reinstall` share. `allowed` decides about the version in the zip before a file is touched.
+fn put_in_place(zip_bytes: &[u8], folder: &Path, id: &str, allowed: impl FnOnce(&str) -> Result<(), String>) -> Result<Manifest, String> {
     let files = zip::read(zip_bytes, MAX_ZIP)?;
     let mut placed = Vec::with_capacity(files.len());
     for (name, content) in &files {
@@ -344,11 +363,7 @@ pub fn install(zip_bytes: &[u8], folder: &Path, id: &str, newer_than: Option<&st
     if manifest.id != id {
         return Err(format!("the zip holds the program \"{}\", not \"{id}\"", manifest.id));
     }
-    if let Some(installed) = newer_than {
-        if compare_versions(&manifest.version, installed) != Ordering::Greater {
-            return Err(format!("the zip holds version {}, which is not newer than the installed {installed}", manifest.version));
-        }
-    }
+    allowed(&manifest.version)?;
 
     let io = |what: &Path, e: std::io::Error| format!("{}: {e}", what.display());
     // 1. Everything is written aside. A full disk or a folder without write access shows here, before a single
@@ -405,8 +420,7 @@ pub fn install(zip_bytes: &[u8], folder: &Path, id: &str, newer_than: Option<&st
             }
         }
     }
-    let _ = std::fs::create_dir_all(folder.join("data"));
-    let _ = std::fs::write(&record, serde_json::to_string_pretty(&Installed { version: manifest.version.clone(), files: now }).unwrap_or_default());
+    let _ = crate::file::write(&record, serde_json::to_string_pretty(&Installed { version: manifest.version.clone(), files: now }).unwrap_or_default().as_bytes());
     let _ = std::fs::remove_dir_all(&staging);
     clean_up(folder);
     Ok(manifest)
@@ -522,6 +536,39 @@ mod tests {
         }
         assert!(refused(zip::write(&[("Demo.exe".into(), b"x".to_vec())]), "demo").contains("no program.json"));
         assert!(refused(b"garbage".to_vec(), "demo").contains("no zip"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_same_version_can_be_installed_again() {
+        let dir = temp("again");
+        let zip = release("1.5", &[("Demo.exe", "whole"), ("assets/a.txt", "a")]);
+        install(&zip, &dir, "demo", None).unwrap();
+        std::fs::write(dir.join("data/settings.json"), "mine").unwrap();
+        std::fs::remove_file(dir.join("Demo.exe")).unwrap();
+        std::fs::write(dir.join("assets/a.txt"), "damaged").unwrap();
+        // Every file below the folder with its content.
+        fn all(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+            let entries = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+            entries.flat_map(|p| if p.is_dir() { all(&p) } else { [(p.clone(), std::fs::read(&p).unwrap())].into() }).collect()
+        }
+
+        // Refused: an older version, another program. Not a single file is touched by that.
+        let before = all(&dir);
+        assert!(reinstall(&release("1.4", &[("Demo.exe", "old")]), &dir, "demo", "1.5").unwrap_err().contains("older"));
+        assert!(reinstall(&zip, &dir, "another", "1.5").unwrap_err().contains("not \"another\""));
+        assert_eq!(all(&dir), before);
+
+        assert_eq!(reinstall(&zip, &dir, "demo", "1.5").unwrap().version, "1.5");
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+        assert_eq!((read("Demo.exe").as_str(), read("assets/a.txt").as_str(), read("data/settings.json").as_str()), ("whole", "a", "mine"));
+        let record: Installed = serde_json::from_str(&read("data/installed.json")).unwrap();
+        assert_eq!((record.version.as_str(), record.files.len()), ("1.5", 3));
+        assert!(!dir.join(STAGING).exists() && !std::fs::read_dir(&dir).unwrap().flatten().any(|e| is_leftover(&e.path())));
+
+        // A newer one is fine too.
+        assert_eq!(reinstall(&release("1.6", &[("Demo.exe", "new")]), &dir, "demo", "1.5").unwrap().version, "1.6");
+        assert_eq!(read("Demo.exe"), "new");
         std::fs::remove_dir_all(&dir).ok();
     }
 

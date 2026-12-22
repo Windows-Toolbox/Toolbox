@@ -1,8 +1,11 @@
 //! Starting and finding processes (DESIGN.md 5): scripts in named job objects, programs without a console
 //! window, "open this file or address", waiting for an exit. Direct API calls – no hidden PowerShell.
 
+use std::ffi::OsString;
 use std::io;
-use std::path::Path;
+use std::os::windows::ffi::OsStringExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::time::Duration;
 
@@ -12,6 +15,7 @@ use windows_sys::Win32::System::JobObjects::*;
 use windows_sys::Win32::System::SystemServices::{JOB_OBJECT_ASSIGN_PROCESS, JOB_OBJECT_QUERY, JOB_OBJECT_TERMINATE};
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
 
 use crate::ipc::{sandbox, wide};
 
@@ -156,8 +160,68 @@ pub fn quote(arg: &str) -> String {
     out
 }
 
-/// Starts a program in its own folder, without a console window. Returns the process id.
-pub fn spawn(exe: &Path, args: &[&str]) -> io::Result<u32> {
+/// A process held by a handle: as long as this lives, Windows gives its id to no other process.
+pub struct Process {
+    handle: OwnedHandle,
+    pid: u32,
+}
+
+impl Process {
+    /// Holds a process that is there. Asks only for the rights to wait and to look, so this works for a process with
+    /// admin rights too.
+    pub fn open(pid: u32) -> io::Result<Process> {
+        let h = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if h.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Process { handle: unsafe { OwnedHandle::from_raw_handle(h) }, pid })
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// Waits until the process has ended – at most `timeout`. `true` = ended.
+    pub fn wait(&self, timeout: Duration) -> bool {
+        wait_handle(self.handle.as_raw_handle(), timeout)
+    }
+
+    /// The code it ended with. `None`: it still runs, or the code cannot be read.
+    pub fn exit_code(&self) -> Option<u32> {
+        // Windows says 259 for a process that runs, but one can also end with 259: only the wait tells the two apart.
+        if !self.wait(Duration::ZERO) {
+            return None;
+        }
+        let mut code = 0;
+        (unsafe { GetExitCodeProcess(self.handle.as_raw_handle(), &mut code) } != 0).then_some(code)
+    }
+
+    /// The full path of the file it runs, upper and lower case as Windows has it. `None` if it cannot be read, which
+    /// can be so once the process has ended.
+    pub fn exe(&self) -> Option<PathBuf> {
+        image_name(self.handle.as_raw_handle()).map(PathBuf::from)
+    }
+
+    /// Ends the process at once, without asking it: what it has not saved is lost. The right to do so is asked for only
+    /// here. `Ok` does not mean that it is gone already (`wait`), but also when it had ended before.
+    pub fn end(&self) -> io::Result<()> {
+        // By its id: the handle held here makes sure that it is still this process.
+        let ended = unsafe {
+            let h = OpenProcess(PROCESS_TERMINATE, 0, self.pid);
+            if h.is_null() {
+                Err(io::Error::last_os_error())
+            } else {
+                let h = OwnedHandle::from_raw_handle(h);
+                if TerminateProcess(h.as_raw_handle(), 1) == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+            }
+        };
+        // Windows refuses to end what has ended.
+        if self.wait(Duration::ZERO) { Ok(()) } else { ended }
+    }
+}
+
+/// Starts a program in its own folder, without a console window, and holds it.
+pub fn start(exe: &Path, args: &[&str]) -> io::Result<Process> {
     use std::os::windows::process::CommandExt;
     let mut cmd = std::process::Command::new(exe);
     cmd.args(args).creation_flags(CREATE_NO_WINDOW);
@@ -165,7 +229,18 @@ pub fn spawn(exe: &Path, args: &[&str]) -> io::Result<u32> {
         cmd.current_dir(dir);
     }
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    cmd.spawn().map(|child| child.id())
+    let child = cmd.spawn()?;
+    Ok(Process { pid: child.id(), handle: child.into() })
+}
+
+/// Starts a program in its own folder, without a console window. Returns the process id.
+pub fn spawn(exe: &Path, args: &[&str]) -> io::Result<u32> {
+    start(exe, args).map(|p| p.pid())
+}
+
+/// Is Windows logging off, shutting down or restarting right now?
+pub fn windows_ends() -> bool {
+    unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
 }
 
 fn shell_execute(verb: &str, target: &str, dir: Option<&Path>) -> bool {
@@ -247,10 +322,15 @@ pub fn wait_exit(pid: u32, timeout: Duration) -> bool {
         if h.is_null() {
             return GetLastError() == ERROR_INVALID_PARAMETER;
         }
-        let r = WaitForSingleObject(h, timeout.as_millis().min(u32::MAX as u128 - 1) as u32);
+        let ended = wait_handle(h, timeout);
         CloseHandle(h);
-        r == WAIT_OBJECT_0
+        ended
     }
+}
+
+fn wait_handle(h: HANDLE, timeout: Duration) -> bool {
+    // The largest number would mean "for ever".
+    unsafe { WaitForSingleObject(h, timeout.as_millis().min(u32::MAX as u128 - 1) as u32) == WAIT_OBJECT_0 }
 }
 
 /// The ids of all processes that run this exe file (compared by full path, upper and lower case ignored).
@@ -309,12 +389,17 @@ fn image_path(pid: u32) -> Option<String> {
         if h.is_null() {
             return None;
         }
-        let mut buf = vec![0u16; 1024];
-        let mut len = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
+        let name = image_name(h);
         CloseHandle(h);
-        (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize]).to_lowercase())
+        name.map(|n| n.to_string_lossy().to_lowercase())
     }
+}
+
+fn image_name(h: HANDLE) -> Option<OsString> {
+    let mut buf = vec![0u16; 1024];
+    let mut len = buf.len() as u32;
+    let ok = unsafe { QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len) };
+    (ok != 0).then(|| OsString::from_wide(&buf[..len as usize]))
 }
 
 #[cfg(test)]
@@ -333,6 +418,7 @@ mod tests {
     /// A folder can be reached through a junction: the same file, another path.
     #[test]
     fn a_process_and_its_exe_through_a_junction() {
+        let _turn = my_turn();
         let me = std::env::current_exe().unwrap();
         let link = std::env::temp_dir().join(format!("kit-junction-{}", std::process::id()));
         // `mklink` belongs to cmd, and a junction needs no admin rights.
@@ -347,6 +433,65 @@ mod tests {
         assert!(me.is_file());
         assert_eq!((same, gone), (Some(true), Some(false)));
         assert!(other.is_none_or(|o| o == Some(false)), "{other:?}");
+    }
+
+    /// A program of Windows that does nothing: `ping.exe` waits half a minute, `cmd.exe` ends with a code.
+    fn system(name: &str) -> PathBuf {
+        PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join(name)
+    }
+
+    const LONG: Duration = Duration::from_secs(20);
+
+    /// Tests that start processes take turns. The handle a script inherits (`Job::spawn`) can for a moment be inherited
+    /// by any process this one starts; a slow one then keeps the job's name for longer than the job's test waits.
+    fn my_turn() -> std::sync::MutexGuard<'static, ()> {
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        TURN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn a_started_process_and_its_exit_code() {
+        let _turn = my_turn();
+        // 259 is what Windows says for "still running": here it is a real code.
+        for code in [0, 7, 259] {
+            let p = start(&system("cmd.exe"), &["/d", "/c", "exit", &code.to_string()]).unwrap();
+            assert!(p.wait(LONG));
+            assert_eq!(p.exit_code(), Some(code));
+            assert!(p.wait(Duration::ZERO), "waiting after the end returns at once");
+        }
+        assert!(start(Path::new(r"C:\nowhere\nothing.exe"), &[]).is_err());
+        let pid = spawn(&system("cmd.exe"), &["/d", "/c", "exit"]).unwrap();
+        assert!(wait_exit(pid, LONG));
+    }
+
+    #[test]
+    fn a_process_is_ended() {
+        let _turn = my_turn();
+        let started = start(&system("ping.exe"), &["-n", "30", "127.0.0.1"]).unwrap();
+        // The same process, held a second time by its id: this is how the agent gets it.
+        let opened = Process::open(started.pid()).unwrap();
+        assert_eq!(opened.pid(), started.pid());
+        assert!(opened.exe().unwrap().to_string_lossy().eq_ignore_ascii_case(&system("ping.exe").to_string_lossy()));
+        assert!(!opened.wait(Duration::from_millis(50)));
+        assert_eq!(opened.exit_code(), None, "it still runs");
+        opened.end().unwrap();
+        assert!(opened.wait(LONG) && started.wait(LONG));
+        assert_eq!((opened.exit_code(), started.exit_code()), (Some(1), Some(1)));
+        opened.end().expect("ending what has ended is no error");
+    }
+
+    #[test]
+    fn a_process_by_its_id() {
+        let me = Process::open(std::process::id()).unwrap();
+        // As a text: comparing paths would be fine with it too, but the case is what counts here.
+        assert_eq!(me.exe().unwrap().as_os_str(), std::env::current_exe().unwrap().as_os_str());
+        assert_eq!((me.pid(), me.wait(Duration::ZERO), me.exit_code()), (std::process::id(), false, None));
+        assert!(Process::open(u32::MAX - 3).is_err());
+    }
+
+    #[test]
+    fn windows_does_not_end_while_this_test_runs() {
+        assert!(!windows_ends());
     }
 
     #[test]
@@ -371,6 +516,7 @@ mod tests {
     /// stopped as a whole.
     #[test]
     fn a_script_in_its_job() {
+        let _turn = my_turn();
         let id = format!("kit-test-{}", std::process::id());
         assert!(Job::open(&id).is_none());
         let job = Job::create(&id).unwrap();
