@@ -46,6 +46,9 @@ use updates::*;
 /// Fixed identities of the tray icons – Windows remembers "show this icon" per exe path and uid (DESIGN.md 6).
 const ICON_TOOLBOX: u32 = 1;
 const ICON_FIRST_LIVE: u32 = 2;
+/// The key in `settings.json`, beside the settings themselves, that says whether the welcome is still to be shown. Only a
+/// new file gets it, so whoever has settings already never sees the welcome.
+const WELCOME: &str = "_welcome";
 /// "Any process may come to the front" – for `AllowSetForegroundWindow`.
 const ANY_PROCESS: u32 = u32::MAX;
 
@@ -163,6 +166,8 @@ struct Agent {
     restarts: BTreeMap<String, Vec<Instant>>,
     /// What the Toolbox itself has in Windows.
     own: Own,
+    /// It lies in Downloads, Documents, on the desktop or in OneDrive (`system::awkward_place`). `false` until that is known.
+    awkward_place: bool,
     /// Uninstall all happened: the folders that can now be deleted, said once the Toolbox has ended.
     uninstalled: Option<Vec<PathBuf>>,
 }
@@ -203,8 +208,14 @@ impl Agent {
             recent: self.recent.value.messages.clone(),
             crashes: self.recent.value.crashes.clone(),
             stuck: self.stuck.keys().cloned().collect(),
-            ..Default::default()
+            welcome: self.welcome(),
+            awkward_place: self.awkward_place,
         }
+    }
+
+    /// The welcome is still to be shown: until "Got it" (`Ask::Welcomed`), over every restart.
+    fn welcome(&self) -> bool {
+        self.settings.extra(WELCOME) == Some(&true.into())
     }
 
     /// `true`: at least one window took it.
@@ -353,6 +364,51 @@ fn note_end(reason: &str) {
     }
 }
 
+/// Where the Toolbox that runs already lies and where this one does – if those are two folders. `None` also if one of them
+/// cannot be read. Another build in the same folder (`Toolbox.<time>.old.exe`) is no second copy.
+fn two_folders(running: &Path, own: &Path) -> Option<(PathBuf, PathBuf)> {
+    let (running, own) = (running.parent()?, own.parent()?);
+    let real = |folder: &Path| std::fs::canonicalize(folder).ok();
+    (real(running)? != real(own)?).then(|| (running.to_path_buf(), own.to_path_buf()))
+}
+
+/// What is said to somebody who starts a second copy of the Toolbox.
+fn second_text(running: &Path, own: &Path) -> String {
+    let with = |folder: &Path, version: &str| match version {
+        "" => folder.display().to_string(),
+        version => t!("second.version", folder = folder.display(), version = version),
+    };
+    let version = std::fs::read_to_string(running.join("program.json")).ok().and_then(|json| kit::manifest::Manifest::parse(&json).ok()).map(|m| m.version).unwrap_or_default();
+    t!("second.text", running = with(running, &version), own = with(own, crate::META.version))
+}
+
+/// An agent runs already: this start only opens its window. If that one lies in another folder, this is said first – the
+/// window would show another list and other settings than one expects here.
+fn show_running() {
+    let running = ipc::connect(crate::PIPE).ok().and_then(|conn| conn.server_pid()).and_then(|pid| Process::open(pid).ok()?.exe());
+    let folders = running.and_then(|running| two_folders(&running, &std::env::current_exe().ok()?));
+    if let Some((running, own)) = folders {
+        // Only read: this copy may have none yet, and it does not start.
+        let settings = Settings::<library::Settings>::load(app::data_dir().join("settings.json"));
+        i18n::set_language(&settings.value.checked().language);
+        app::message_box(crate::NAME, &second_text(&running, &own), false);
+    }
+    unsafe { AllowSetForegroundWindow(ANY_PROCESS) };
+    // A new connection: the message may have been open for a long time.
+    if let Ok(conn) = ipc::connect(crate::PIPE) {
+        let _ = conn.send(&Ask::Show { id: None });
+    }
+}
+
+/// Finds out whether the Toolbox lies in an awkward place, once. The lock stays free meanwhile: nobody waits for it.
+fn note_place(shared: &Shared, awkward: impl FnOnce(&Path) -> bool) {
+    let folder = lock(shared).base.clone();
+    let awkward = awkward(&folder);
+    let mut a = lock(shared);
+    a.awkward_place = awkward;
+    a.changed();
+}
+
 /// Runs the agent until it is asked to quit. `open`: also open the window (a double-click) – not when started
 /// with Windows.
 pub fn run(open: bool) {
@@ -361,10 +417,7 @@ pub fn run(open: bool) {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             // An agent runs already: the second double-click only opens its window.
             if open {
-                unsafe { AllowSetForegroundWindow(ANY_PROCESS) };
-                if let Ok(conn) = ipc::connect(crate::PIPE) {
-                    let _ = conn.send(&Ask::Show { id: None });
-                }
+                show_running();
             }
             return;
         }
@@ -377,6 +430,7 @@ pub fn run(open: bool) {
     let mut settings = Settings::<library::Settings>::load(app::data_dir().join("settings.json"));
     settings.value = settings.value.clone().at_start(settings.existed);
     if !settings.existed {
+        settings.set_extra(WELCOME, true.into());
         if let Err(e) = settings.save() {
             app::log(&format!("the settings could not be saved: {e}"));
         }
@@ -414,6 +468,7 @@ pub fn run(open: bool) {
         ends: BTreeMap::new(),
         restarts: BTreeMap::new(),
         own: Own::default(),
+        awkward_place: false,
         uninstalled: None,
     };
     let shared: Shared = Arc::new(Mutex::new(agent));
@@ -425,6 +480,8 @@ pub fn run(open: bool) {
             let mut a = lock(&shared);
             read_own(&mut a);
             a.changed();
+            drop(a);
+            note_place(&shared, system::awkward_place);
         });
     }
 
@@ -571,6 +628,7 @@ mod tests {
             ends: BTreeMap::new(),
             restarts: BTreeMap::new(),
             own: Own::default(),
+            awkward_place: false,
             uninstalled: None,
         }
     }
@@ -1068,6 +1126,208 @@ mod tests {
         for (proof, may) in table {
             assert_eq!(proven(&proof), may, "{proof:?}");
         }
+    }
+
+    /// Windows takes its time to say where Downloads is: nobody waits for it.
+    #[test]
+    fn the_place_holds_up_nobody() {
+        let shared: Shared = Arc::new(Mutex::new(agent(vec![])));
+        lock(&shared).base = r"C:\Users\a\Downloads\Toolbox".into();
+        let (answer, wait) = std::sync::mpsc::channel::<bool>();
+        let (asked, begun) = std::sync::mpsc::channel::<PathBuf>();
+        let looking = {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                note_place(&shared, |folder| {
+                    asked.send(folder.to_path_buf()).unwrap();
+                    wait.recv().unwrap()
+                })
+            })
+        };
+        assert_eq!(begun.recv_timeout(Duration::from_secs(10)).unwrap(), Path::new(r"C:\Users\a\Downloads\Toolbox"));
+        assert!(!shared.try_lock().expect("the lock is free meanwhile").library().awkward_place);
+        answer.send(true).unwrap();
+        looking.join().unwrap();
+        assert!(lock(&shared).library().awkward_place);
+    }
+
+    #[test]
+    fn whether_it_is_a_second_copy() {
+        let root = temp("copies");
+        files(&root, &["One/Toolbox.exe", "One/Toolbox.153012.old.exe", "Two/Toolbox.exe"]);
+        let (one, two) = (root.join("One"), root.join("Two"));
+        let exe = one.join("Toolbox.exe");
+        assert_eq!(two_folders(&two.join("Toolbox.exe"), &exe), Some((two.clone(), one.clone())));
+        assert_eq!(two_folders(&exe, &exe), None);
+        assert_eq!(two_folders(&one.join("Toolbox.153012.old.exe"), &exe), None, "another build of the same folder");
+        assert_eq!(two_folders(&root.join("two/../ONE/TOOLBOX.EXE"), &exe), None, "written in another way");
+        assert_eq!(two_folders(&root.join("Gone/Toolbox.exe"), &exe), None, "it cannot be found out");
+
+        // Both folders are named, with their versions as far as they are known.
+        i18n::load(include_str!("../assets/i18n.json"));
+        i18n::set_language("en");
+        let own = format!("{} (version {})", one.display(), crate::META.version);
+        let lines = |text: &str| text.lines().map(str::to_string).collect::<Vec<_>>();
+        let text = lines(&second_text(&two, &one));
+        assert!(text.contains(&two.display().to_string()) && text.contains(&own), "{text:?}");
+        std::fs::write(two.join("program.json"), r#"{"id":"toolbox","name":"Windows Toolbox","exe":"Toolbox.exe","version":"0.9.1"}"#).unwrap();
+        let text = lines(&second_text(&two, &one));
+        assert!(text.contains(&format!("{} (version 0.9.1)", two.display())) && text.contains(&own), "{text:?}");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn which_release_is_loaded() {
+        let table = [
+            (Mode::Update, "1.0.1", "1.0.0", Decision::Go),
+            (Mode::Update, "1.0.0", "1.0.0", Decision::UpToDate),
+            (Mode::Update, "0.9.9", "1.0.0", Decision::UpToDate),
+            (Mode::Again, "1.0.1", "1.0.0", Decision::Go),
+            (Mode::Again, "1.0.0", "1.0.0", Decision::Go),
+            (Mode::Again, "0.9.9", "1.0.0", Decision::Older),
+            // By number, not by letter.
+            (Mode::Update, "1.10.0", "1.9.0", Decision::Go),
+            (Mode::Again, "1.9.0", "1.10.0", Decision::Older),
+        ];
+        for (mode, release, installed, decision) in table {
+            assert_eq!(decide(mode, release, installed), decision, "{mode:?}: {release} over {installed}");
+        }
+    }
+
+    /// A window that takes what it is told, without a process behind it.
+    fn listening(shared: &Shared, name: &str) -> (std::sync::mpsc::Receiver<String>, ipc::Server) {
+        let id = format!("toolbox-{name}-window-{}", std::process::id());
+        let server = ipc::Server::bind(&id).unwrap();
+        let (tx, told) = std::sync::mpsc::sync_channel(64);
+        lock(shared).windows.push(WindowLink { conn: ipc::connect(&id).unwrap(), tx });
+        (told, server)
+    }
+
+    fn next_toast(told: &std::sync::mpsc::Receiver<String>) -> (String, bool) {
+        loop {
+            let line = told.recv_timeout(Duration::from_secs(10)).expect("a message");
+            if let Tell::Toast { text, error } = serde_json::from_str(&line).unwrap() {
+                return (text, error);
+            }
+        }
+    }
+
+    /// "Download again" from the checked zip on: the exe is back, what is in `data\` stays, and an older version is refused.
+    #[test]
+    fn a_program_is_whole_again() {
+        use kit::update::zip;
+        let root = temp("again");
+        let id = format!("toolbox_again_test_{}", std::process::id());
+        let manifest = |version: &str| format!(r#"{{"id":"{id}","name":"P","exe":"P.exe","protocol":1,"version":"{version}"}}"#);
+        let release = |version: &str| zip::write(&[("program.json".into(), manifest(version).into_bytes()), ("P.exe".into(), format!("exe {version}").into_bytes())]);
+        files(&root, &["P/data/settings.json"]);
+        std::fs::write(root.join("P/program.json"), manifest("1.1.0")).unwrap();
+        let mut a = agent(vec![]);
+        a.settings.value.programs = vec![root.join("P").display().to_string()];
+        a.reload();
+        let shared: Shared = Arc::new(Mutex::new(a));
+        let target = || target_of(&lock(&shared), &id).unwrap();
+        let exe = || std::fs::read_to_string(root.join("P/P.exe")).ok();
+
+        let why = swap(&shared, &target(), Mode::Again, &release("1.0.0")).unwrap_err();
+        assert!(why.contains("older") && exe().is_none(), "{why}");
+        assert!(lock(&shared).programs[0].files.start_missing, "looked at, and still gone");
+        assert!(swap(&shared, &target(), Mode::Update, &release("1.1.0")).is_err(), "an update wants something newer");
+
+        assert_eq!(swap(&shared, &target(), Mode::Again, &release("1.1.0")), Ok("1.1.0".into()));
+        assert_eq!(exe().as_deref(), Some("exe 1.1.0"));
+        assert!(!lock(&shared).programs[0].files.start_missing, "the page knows it at once");
+        assert_eq!(swap(&shared, &target(), Mode::Again, &release("1.2.0")), Ok("1.2.0".into()));
+        assert_eq!((exe().as_deref(), target().version.as_str()), (Some("exe 1.2.0"), "1.2.0"));
+        assert_eq!(std::fs::read_to_string(root.join("P/data/settings.json")).unwrap(), "x");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn what_download_again_says() {
+        let _ = agent(vec![]);
+        let target = Target { id: "p".into(), name: "P".into(), home: PathBuf::new(), version: "1.1.0".into(), repository: None, key: None };
+        let older = t!("update.older", version = "1.0.0", installed = "1.1.0");
+        let table = [
+            (Outcome::Updated("1.2.0".into()), "P 1.2.0 is complete again.", false),
+            (Outcome::NoRelease, "P could not be got: there is no release on GitHub yet", true),
+            (Outcome::Failed(older), "P could not be got: GitHub only has version 1.0.0, here it was 1.1.0 already", true),
+        ];
+        for (outcome, text, error) in table {
+            assert_eq!(fetched_text(&target, &outcome), (text.to_string(), error));
+        }
+    }
+
+    /// Two clicks on Get, one right after the other: the second one finds the first one's step, whatever the first one's
+    /// thread has got to by then. The same goes for Download again and Update. No test asks GitHub: the repository here is no
+    /// name of one, so it is refused before.
+    #[test]
+    fn two_clicks_at_once() {
+        let id = format!("toolbox_twice_test_{}", std::process::id());
+        let json = |id: &str| format!(r#"{{"id":"{id}","name":"Listed","exe":"P.exe","protocol":1,"repository":"none","update_key":"none"}}"#);
+        let mut a = agent(vec![entry(&json("listed"), Some(false))]);
+        a.catalog = vec![serde_json::from_str(&format!(r#"{{"id":"{id}","name":"Offered","repository":"none","update_key":"none"}}"#)).unwrap()];
+        let shared: Shared = Arc::new(Mutex::new(a));
+        let (told, _server) = listening(&shared, "twice");
+        let busy_text = (t!("toast.update.busy"), false);
+        {
+            // Under one lock, so that no thread comes in between.
+            let mut a = lock(&shared);
+            assert_eq!(begin_get(&mut a, &id).map(|(offer, _)| offer.id), Some(id.clone()));
+            assert_eq!(a.updating.get(&id), Some(&Updating::Checking));
+            assert!(begin_get(&mut a, &id).is_none());
+        }
+        assert_eq!(next_toast(&told), busy_text);
+        // The first one is still at it: nothing else begins.
+        for ask in [Ask::Get { id: id.clone() }, Ask::Fetch { id: "listed".into() }, Ask::Update { id: "listed".into() }, Ask::UpdateAll] {
+            handle(&shared, ask);
+            assert_eq!(next_toast(&told), busy_text);
+        }
+        assert_eq!(lock(&shared).updating.len(), 1);
+        lock(&shared).updating.clear();
+
+        // Each by itself, to its end: one message, and the way is free again.
+        for (ask, name) in [(Ask::Get { id: id.clone() }, "Offered could not be got: "), (Ask::Fetch { id: "listed".into() }, "Listed could not be got: ")] {
+            handle(&shared, ask);
+            let (text, error) = next_toast(&told);
+            assert!(text.starts_with(name) && error, "{text}");
+            assert!(lock(&shared).updating.is_empty());
+        }
+        // Not on the list of programs to get, not on this list, and the Toolbox itself: nothing begins, nothing is said.
+        for ask in [Ask::Get { id: "nobody".into() }, Ask::Fetch { id: "nobody".into() }, Ask::Fetch { id: library::OWN_ID.into() }] {
+            handle(&shared, ask);
+            assert!(lock(&shared).updating.is_empty());
+        }
+        assert!(told.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    /// After Get: a program that runs already, from another folder, is followed and shown – and not asked to quit.
+    #[test]
+    fn what_was_got_is_followed() {
+        let root = temp("got");
+        let id = format!("toolbox_got_test_{}", std::process::id());
+        files(&root, &["programs/p/P.exe"]);
+        std::fs::write(root.join("programs/p/program.json"), format!(r#"{{"id":"{id}","name":"P","exe":"P.exe","protocol":1}}"#)).unwrap();
+        let mut a = agent(vec![]);
+        a.base = root.clone();
+        a.settings = Settings::load(root.join("settings.json"));
+        let shared: Shared = Arc::new(Mutex::new(a));
+        let server = ipc::Server::bind(&id).unwrap();
+        put_on_list(&shared, &root.join("programs").join("p")).unwrap();
+        let conn = server.accept().unwrap();
+        assert!(matches!(conn.read::<Command>(), Some(Command::Hello(_))));
+        // The process behind the pipe is this test: another copy.
+        conn.send(&State::Hello { protocol: 1, id: id.clone(), version: String::new(), pid: std::process::id(), own_icons: true }).unwrap();
+        conn.send(&State::Status(kit::proto::Status { running: true, ..Default::default() })).unwrap();
+        assert!(wait_until(Duration::from_secs(5), || lock(&shared).programs[0].run.running == Some(true)));
+        // Looked at by now or not: the next thing it hears is this, and no Quit.
+        std::thread::sleep(Duration::from_millis(300));
+        lock(&shared).links[&id].conn.send(&Command::Show).unwrap();
+        assert_eq!(conn.read::<Command>(), Some(Command::Show));
+        assert!(put_on_list(&shared, &root.join("programs").join("p")).is_ok(), "loaded once more into a folder on the list");
+        assert!(put_on_list(&shared, &root.join("nothing")).is_err());
+        conn.send(&State::Bye).unwrap();
+        std::fs::remove_dir_all(&root).ok();
     }
 
     /// What the update of the Toolbox itself came to is kept: its window closes right after.

@@ -278,8 +278,16 @@ pub(super) fn handle(shared: &Shared, ask: Ask) {
             a.save_recent();
             a.changed();
         }
-        // Nothing sends these yet.
-        Ask::Welcomed | Ask::Fetch { .. } => {}
+        Ask::Welcomed => {
+            let mut a = lock(shared);
+            // Settings from before the welcome do not get the key.
+            if a.welcome() {
+                a.settings.set_extra(WELCOME, false.into());
+                a.save();
+                a.changed();
+            }
+        }
+        Ask::Fetch { id } => fetch_program(shared, id),
         Ask::Window | Ask::Unknown => {}
     }
 }

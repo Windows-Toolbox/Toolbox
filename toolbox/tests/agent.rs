@@ -84,7 +84,12 @@ impl Toolbox {
 
     fn agent(root: &Path) -> Child {
         let data = root.join("Toolbox").join("data");
-        Process::new(env!("CARGO_BIN_EXE_toolbox")).arg("--background").env(kit::app::data_dir_variable(ipc::TOOLBOX), data).spawn().unwrap()
+        // Not this PC's OneDrive: the test's folder is in none, except where a test makes it one.
+        let cloud = std::fs::read_to_string(root.join("onedrive.txt")).unwrap_or_default();
+        let mut agent = Process::new(env!("CARGO_BIN_EXE_toolbox"));
+        agent.arg("--background").env(kit::app::data_dir_variable(ipc::TOOLBOX), data);
+        agent.env("OneDrive", cloud).env_remove("OneDriveConsumer").env_remove("OneDriveCommercial");
+        agent.spawn().unwrap()
     }
 
     /// Quits the agent and starts it once more, with everything it has written.
@@ -1192,6 +1197,129 @@ fn a_second_start_ends_at_once() {
     let second = Process::new(env!("CARGO_BIN_EXE_toolbox")).arg("--background").env(kit::app::data_dir_variable(ipc::TOOLBOX), toolbox.root.join("Other").join("data")).status().unwrap();
     assert!(second.success());
     assert!(!toolbox.root.join("Other").exists(), "the second start must not write settings of its own");
+    window.send(&json!({"type": "quit"})).unwrap();
+    toolbox.wait_exit();
+}
+
+/// A second start by a double-click, with a data folder of its own. The agent then has a window to show already – this test –,
+/// so none opens. What stood in the log of the second one when the window was asked to come to the front.
+fn double_click(exe: &Path, data: &Path, window: &Conn) -> String {
+    let mut second = Process::new(exe).env(kit::app::data_dir_variable(ipc::TOOLBOX), data).spawn().unwrap();
+    let show = until(window, |told| (told["type"] == "show").then(|| told.clone()));
+    let log = std::fs::read_to_string(data.join("log.txt")).unwrap_or_default();
+    assert_eq!(show["id"], json!(null));
+    assert!(second.wait().unwrap().success());
+    log
+}
+
+/// A second copy of the Toolbox, in another folder, says so before it shows the window of the one that runs. A message box
+/// goes to the log here.
+#[test]
+fn a_second_copy_says_so() {
+    let _turn = turn();
+    let mut toolbox = Toolbox::start("copy");
+    let (window, first) = toolbox.window();
+    let running = Path::new(env!("CARGO_BIN_EXE_toolbox"));
+    let copy = toolbox.root.join("Copy").join("Toolbox.exe");
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::copy(running, &copy).unwrap();
+
+    // From the same folder: only the window.
+    let data = toolbox.root.join("Same").join("data");
+    assert_eq!(double_click(running, &data, &window), "");
+    assert!(!data.exists(), "it writes nothing of its own");
+
+    // From another one: first the message – in its own language –, then the window.
+    let data = copy.parent().unwrap().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("settings.json"), r#"{"language": "en"}"#).unwrap();
+    let log = double_click(&copy, &data, &window);
+    assert_eq!(log.matches("message box: Windows Toolbox: A Toolbox from another folder is running already:").count(), 1, "{log}");
+    let own = format!("{} (version {})", copy.parent().unwrap().display(), env!("CARGO_PKG_VERSION"));
+    let other = running.parent().unwrap().components().collect::<PathBuf>();
+    assert!(log.contains(&own), "{own} in {log}");
+    assert!(log.to_lowercase().contains(&other.display().to_string().to_lowercase()), "{other:?} in {log}");
+    assert!(log.find(&own) > log.to_lowercase().find(&other.display().to_string().to_lowercase()), "the running one first: {log}");
+    assert_eq!(std::fs::read_to_string(data.join("settings.json")).unwrap(), r#"{"language": "en"}"#);
+
+    // Started with Windows, it says and shows nothing.
+    let data = toolbox.root.join("Quiet").join("data");
+    for argument in ["--background", kit::autostart::ARGUMENT] {
+        let status = Process::new(&copy).arg(argument).env(kit::app::data_dir_variable(ipc::TOOLBOX), &data).status().unwrap();
+        assert!(status.success() && !data.exists());
+    }
+    window.send(&json!({"type": "look", "language": "en", "theme": "light", "zoom": 1.0})).unwrap();
+    until(&window, |told| {
+        assert_ne!(told["type"], "show");
+        (told["type"] == "library" && told["settings"]["theme"] == "light").then_some(())
+    });
+    assert_eq!(library_pid(&toolbox), first["pid"], "still the same agent");
+    window.send(&json!({"type": "quit"})).unwrap();
+    toolbox.wait_exit();
+}
+
+fn library_pid(toolbox: &Toolbox) -> Value {
+    toolbox.window().1["pid"].clone()
+}
+
+/// The welcome: only with a new `settings.json`, over a restart, and gone for good after "Got it".
+#[test]
+fn the_welcome_comes_once() {
+    let _turn = turn();
+    let mut toolbox = Toolbox::start_with("welcome", |root| std::fs::remove_file(root.join("Toolbox/data/settings.json")).unwrap());
+    let (window, first) = toolbox.window();
+    assert_eq!((&first["welcome"], &toolbox.settings()["_welcome"]), (&json!(true), &json!(true)));
+    drop(window);
+    toolbox.again();
+    let (window, first) = toolbox.window();
+    assert_eq!(first["welcome"], true, "closing the window is not \"Got it\"");
+    // Another change of the settings keeps it.
+    window.send(&json!({"type": "look", "language": "en", "theme": "light", "zoom": 1.0})).unwrap();
+    assert_eq!(library(&window, |l| l["settings"]["theme"] == "light")["welcome"], true);
+
+    window.send(&json!({"type": "welcomed"})).unwrap();
+    library(&window, |l| l["welcome"] == false);
+    assert_eq!(toolbox.settings()["_welcome"], false);
+    drop(window);
+    toolbox.again();
+    let (window, first) = toolbox.window();
+    assert_eq!((&first["welcome"], &first["settings"]["theme"]), (&json!(false), &json!("light")));
+    window.send(&json!({"type": "quit"})).unwrap();
+    toolbox.wait_exit();
+}
+
+/// Whoever has settings never sees the welcome, and his file gets no key for it. The advice about the place is there all the
+/// same (the window shows it only in the welcome): the folder of this test is a OneDrive for this agent.
+#[test]
+fn no_welcome_with_settings() {
+    let _turn = turn();
+    let mut toolbox = Toolbox::start_with("no-welcome", |root| std::fs::write(root.join("onedrive.txt"), root.display().to_string()).unwrap());
+    let (window, first) = toolbox.window();
+    assert_eq!(first["welcome"], false);
+    if first["awkward_place"] == false {
+        library(&window, |l| l["awkward_place"] == true);
+    }
+    window.send(&json!({"type": "welcomed"})).unwrap();
+    window.send(&json!({"type": "look", "language": "en", "theme": "light", "zoom": 1.0})).unwrap();
+    library(&window, |l| l["settings"]["theme"] == "light" && l["welcome"] == false);
+    assert_eq!(toolbox.settings().get("_welcome"), None);
+    window.send(&json!({"type": "quit"})).unwrap();
+    toolbox.wait_exit();
+}
+
+/// "Download again" as far as it goes without GitHub: a program that names no place to load it from.
+#[test]
+fn download_again_without_a_source() {
+    let _turn = turn();
+    let mut toolbox = Toolbox::start("fetch");
+    toolbox.write("Fake/program.json", FAKE);
+    let (window, _) = toolbox.window();
+    window.send(&json!({"type": "add", "folder": toolbox.root.join("Fake")})).unwrap();
+    library(&window, |l| l["programs"][0]["manifest"]["id"] == "fake_kit");
+    window.send(&json!({"type": "fetch", "id": "toolbox"})).unwrap();
+    window.send(&json!({"type": "fetch", "id": "fake_kit"})).unwrap();
+    assert_eq!(toast(&window), "Fake could not be got: the program names no repository or no key for updates");
+    assert_eq!(library(&window, |_| true)["updating"], json!({}));
     window.send(&json!({"type": "quit"})).unwrap();
     toolbox.wait_exit();
 }

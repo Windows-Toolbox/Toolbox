@@ -1,17 +1,17 @@
 //! What the Toolbox leaves in Windows, and how it takes it out again (DESIGN.md 8, 9): its own "Start with Windows",
 //! the Start menu shortcut, and Settings → Clean up / Uninstall all. Everything it writes there carries the name
-//! `WindowsToolbox`, so it can be found again without a list of its own.
+//! `WindowsToolbox`, so it can be found again without a list of its own. And whether the Toolbox lies in a good place.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use kit::{autostart, ipc};
 use serde::{Deserialize, Serialize};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Variant::VT_LPWSTR;
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemAlloc, CoUninitialize, IPersistFile, STGM_READ};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemAlloc, CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-use windows::Win32::UI::Shell::{IShellLinkW, SLGP_RAWPATH, ShellLink};
+use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, IShellLinkW, KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath, SLGP_RAWPATH, ShellLink};
 use windows::core::{HSTRING, Interface, PWSTR};
 
 use crate::library;
@@ -228,9 +228,76 @@ pub fn repair_own(exe: &Path) {
     }
 }
 
+// ---------- where the Toolbox lies ----------
+
+/// Does the Toolbox lie where things are often cleaned up or copied to the cloud: Downloads, Documents, the desktop,
+/// OneDrive? Asks Windows; a folder that was moved to another drive is found there.
+pub fn awkward_place(folder: &Path) -> bool {
+    let known = [FOLDERID_Downloads, FOLDERID_Documents, FOLDERID_Desktop].iter().filter_map(|id| unsafe {
+        // Only the name, without a look whether the folder is there: its drive may be asleep.
+        let path = SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, None).ok()?;
+        let name = path.to_hstring();
+        CoTaskMemFree(Some(path.0 as *const _));
+        Some(PathBuf::from(name.to_os_string()))
+    });
+    let cloud = ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"].iter().filter_map(std::env::var_os).map(PathBuf::from);
+    known.chain(cloud).any(|place| lies_in(folder, &place))
+}
+
+/// Is `folder` this place, or below it? Part by part, upper and lower case alike. A bare drive is no such place: whoever
+/// keeps his documents in `D:\` has everything else there too. Nor is an empty name.
+fn lies_in(folder: &Path, place: &Path) -> bool {
+    let parts = |path: &Path| path.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect::<Vec<_>>();
+    place.components().any(|c| matches!(c, Component::Normal(_))) && parts(folder).starts_with(&parts(place))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_lies_in_an_awkward_place() {
+        let table = [
+            (r"C:\Users\a\Downloads\Toolbox", r"C:\Users\a\Downloads", true),
+            (r"C:\Users\a\Downloads", r"C:\Users\a\Downloads", true),
+            (r"C:\Users\a\Downloads\x\y\Toolbox", r"C:\Users\a\Downloads\", true),
+            // Another case, also beyond ASCII.
+            (r"c:\USERS\A\downloads\Toolbox", r"C:\Users\a\Downloads", true),
+            (r"C:\Users\Jörg\Downloads\Toolbox", r"C:\Users\JÖRG\Downloads", true),
+            // A similar name, and the folder above.
+            (r"C:\Users\a\Downloads2", r"C:\Users\a\Downloads", false),
+            (r"C:\Users\a\Downloads2\Toolbox", r"C:\Users\a\Downloads", false),
+            (r"C:\Users\a", r"C:\Users\a\Downloads", false),
+            (r"D:\Users\a\Downloads\Toolbox", r"C:\Users\a\Downloads", false),
+            (r"C:\Tools\Toolbox", r"C:\Users\a\Downloads", false),
+            // OneDrive, as its variables name it – a firm's has a space in it, some are written with `/`.
+            (r"C:\Users\a\OneDrive\Desktop\Toolbox", r"C:\Users\a\OneDrive", true),
+            (r"C:\Users\a\OneDrive - Firma\Toolbox", r"C:\Users\a\OneDrive - Firma", true),
+            (r"C:\Users\a\OneDrive - Firma\Toolbox", r"C:\Users\a\OneDrive", false),
+            (r"C:\Users\a\OneDrive\Toolbox", "C:/Users/a/OneDrive/", true),
+            // No such folder: a variable that is there and empty; and a whole drive.
+            (r"C:\Tools\Toolbox", "", false),
+            (r"D:\Tools\Toolbox", r"D:\", false),
+            (r"D:\Tools\Toolbox", "D:", false),
+            (r"\\nas\home\Downloads\Toolbox", r"\\nas\home\Downloads", true),
+            (r"\\nas\home\Toolbox", r"\\nas\home", false),
+        ];
+        for (folder, place, lies) in table {
+            assert_eq!(lies_in(Path::new(folder), Path::new(place)), lies, "{folder} in {place}");
+        }
+    }
+
+    /// Windows names the three folders, and the answer goes by them.
+    #[test]
+    fn windows_names_the_folders() {
+        let profile = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+        assert!(!awkward_place(&profile), "the folder above all of them");
+        assert!(!awkward_place(Path::new(r"C:\No Such Folder\Toolbox")));
+        let documents = unsafe { SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DONT_VERIFY, None) }.unwrap();
+        let folder = PathBuf::from(unsafe { documents.to_hstring() }.to_os_string());
+        unsafe { CoTaskMemFree(Some(documents.0 as *const _)) };
+        assert!(awkward_place(&folder.join("Toolbox")) || folder.parent().is_none(), "{folder:?}");
+    }
 
     /// A real shortcut, written and read back – into a folder of the test, never the Start menu.
     #[test]
