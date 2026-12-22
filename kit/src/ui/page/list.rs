@@ -2,7 +2,8 @@
 //! folding heading per group, or one flat list) and **Detail** (an entry's settings beside the list, or opening
 //! under its row) – so there are four ways, all from the same entries. Filter, chips, sort and the switches are the
 //! renderer's own business – nothing of it goes to the program, so typing costs no round trip. What the user chose
-//! is kept in egui's memory under the list's `key`, so it survives leaving the page (for as long as the window runs).
+//! is kept in egui's memory under the program and the list's `key`, so it survives leaving the page (for as long as the
+//! window runs; nothing of it goes to the disk).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -60,13 +61,20 @@ struct State {
     renaming: Option<String>,
 }
 
+/// What a list's state is kept under, and the id scope it is drawn in. `scope` is the page's (`PageView::scope`), not
+/// that of the `Ui` around the list: a section's id has its place on the page in it, so a block added above would
+/// change it, and a `screen` block reads the state from another place on the page.
+fn list_id(scope: Option<Id>, key: &str) -> Id {
+    Id::unique(("kit.list", scope, key))
+}
+
 /// The entry a `screen` block shows the place of (DESIGN.md 15.2): the row under the mouse, else the chosen entry
-/// (Detail) or the open one – as of the last frame the list `key` was drawn.
-pub(super) fn focus(ctx: &egui::Context, key: &str) -> Option<String> {
+/// (Detail) or the open one – as of the last frame the list `key` was drawn on the page with this `scope`.
+pub(super) fn focus(ctx: &egui::Context, scope: Option<Id>, key: &str) -> Option<String> {
     if key.is_empty() {
         return None;
     }
-    let st: State = ctx.data(|d| d.get_temp(Id::unique(("kit.list", key))))?;
+    let st: State = ctx.data(|d| d.get_temp(list_id(scope, key)))?;
     st.hovered.or(if st.side { st.chosen } else { st.open })
 }
 
@@ -195,7 +203,16 @@ impl<'a> Part<'a> {
 
 impl PageView {
     pub(super) fn list(&mut self, ui: &mut egui::Ui, list: &List, out: &mut Vec<Command>) {
-        let id = Id::unique(("kit.list", &list.key));
+        let id = list_id(self.scope, &list.key);
+        // Everything in it hangs on this id: folded groups, scrolling and the focus, too, are the program's own and stay
+        // when the page gets another block above the list.
+        ui.scope_builder(UiBuilder::new().scope_id(id), |ui| self.bar_and_rows(ui, id, list, out));
+        if !list.items.is_empty() {
+            ui.add_space(8.0);
+        }
+    }
+
+    fn bar_and_rows(&mut self, ui: &mut egui::Ui, id: Id, list: &List, out: &mut Vec<Command>) {
         let mut st: State = ui.data(|d| d.get_temp(id)).unwrap_or_default();
         // Without groups there is nothing to group by.
         let grouped = st.grouped && !list.groups.is_empty();
@@ -255,7 +272,6 @@ impl PageView {
             if side { self.detail(ui, &rows, &mut st, out, entries) } else { entries(self, ui, &mut st, out) }
         }
         st.rect = Some(egui::Rect::from_min_max(top, egui::pos2(ui.max_rect().right(), ui.cursor().min.y)));
-        ui.add_space(8.0);
         if !st.flash.is_empty() {
             ui.ctx().request_repaint_after(Duration::from_millis(40));
         }
@@ -324,7 +340,7 @@ impl PageView {
     fn rows(&mut self, ui: &mut egui::Ui, list: &List, rows: &[&Item], st: &mut State, side: bool, out: &mut Vec<Command>) {
         for (n, item) in rows.iter().enumerate() {
             // By the entry, not by its place: the keyboard's focus stays on it when the order changes.
-            let id = Id::unique(("kit.list.row", &list.key, &item.id));
+            let id = list_id(self.scope, &list.key).with(("row", &item.id));
             if side {
                 let chosen = st.chosen.as_deref() == Some(item.id.as_str());
                 let r = self.row(ui, id, item, st, chosen, true, out);
@@ -606,8 +622,15 @@ mod tests {
         screen.nodes().map(|(_, n)| n).find(|n| n.label() == Some(title)).unwrap_or_else(|| panic!("no {title:?}"))
     }
 
+    /// The state of the list `t` on a page that is drawn straight into the window.
+    fn state_id() -> Id {
+        let mut window = None;
+        Screen::default().draw(vec![], |ui| window = Some(ui.scope_id()));
+        list_id(window, "t")
+    }
+
     fn state(screen: &Screen) -> State {
-        screen.ctx.data(|d| d.get_temp(Id::unique(("kit.list", "t")))).unwrap()
+        screen.ctx.data(|d| d.get_temp(state_id())).unwrap()
     }
 
     /// Without Detail a row unfolds with Enter and folds with Space, the focus stays on it – also when the order
@@ -794,12 +817,156 @@ mod tests {
         for (theme, edges) in [("light", 2), ("dark", 0)] {
             let (mut screen, mut view) = (Screen::default(), PageView::default());
             crate::ui::theme(&screen.ctx, theme, 1.0);
-            screen.ctx.data_mut(|d| d.insert_temp(Id::unique(("kit.list", "t")), State { adding: true, ..State::default() }));
+            screen.ctx.data_mut(|d| d.insert_temp(state_id(), State { adding: true, ..State::default() }));
             draw(&mut screen, &mut view, &l, vec![]);
             let fields = screen.places_of(Role::TextInput);
             assert_eq!(fields.len(), 2, "the filter and the one under Add");
             let edged = |field: &egui::Rect| screen.shapes().iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.rect.center().distance(field.center()) < 2.0 && (r.rect.width() - field.width()).abs() < 3.0 && r.stroke.width == 1.0 && r.stroke.color.a() == 255));
             assert_eq!(fields.iter().filter(|f| edged(f)).count(), edges, "{theme}");
+        }
+    }
+
+    /// One frame of a program's page, drawn as the windows do: under the program's id.
+    fn draw_of(screen: &mut Screen, view: &mut PageView, program: &str, blocks: &[Block], events: Vec<egui::Event>) {
+        let page = Page { blocks: blocks.to_vec() };
+        screen.draw(events, |ui| assert_eq!(ui.push_id(program, |ui| view.show(ui, &page)).inner, []));
+    }
+
+    fn click_on(screen: &mut Screen, view: &mut PageView, program: &str, blocks: &[Block], name: &str) {
+        let at = screen.nodes().map(|(_, n)| n).find(|n| n.label() == Some(name)).and_then(|n| n.bounds()).unwrap_or_else(|| panic!("no {name:?}"));
+        for events in click(egui::pos2((at.x0 + at.x1) as f32 / 2.0, (at.y0 + at.y1) as f32 / 2.0)) {
+            draw_of(screen, view, program, blocks, events);
+        }
+        draw_of(screen, view, program, blocks, vec![]);
+    }
+
+    fn filter_for(screen: &mut Screen, view: &mut PageView, program: &str, blocks: &[Block], text: &str) {
+        let find = egui::Event::Key { key: Key::F, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+        draw_of(screen, view, program, blocks, vec![find]);
+        draw_of(screen, view, program, blocks, vec![egui::Event::Text(text.into())]);
+        draw_of(screen, view, program, blocks, vec![]);
+    }
+
+    /// The list with something inside every entry.
+    fn filled() -> List {
+        let mut l = list();
+        for i in &mut l.items {
+            i.blocks = vec![Block::Text { text: format!("inside {}", i.id) }];
+        }
+        l
+    }
+
+    fn section(title: &str, tab: &str, blocks: Vec<Block>) -> Block {
+        Block::Section { title: title.into(), blocks, open: true, tab: tab.into() }
+    }
+
+    fn says(screen: &Screen, text: &str) -> bool {
+        screen.spoken().iter().any(|s| s == text)
+    }
+
+    fn tall() -> Screen {
+        let mut screen = Screen::default();
+        screen.size.y = 1200.0;
+        screen
+    }
+
+    /// What the filter field holds.
+    fn filter(screen: &Screen) -> String {
+        screen.node(Role::TextInput).value().unwrap_or_default().to_string()
+    }
+
+    /// Two programs whose lists have the same key, shown in turn by one window: each keeps its own filter, open entry
+    /// and place on its `screen` block, and the focus does not go over from one to the other.
+    #[test]
+    fn programs_with_the_same_key_share_nothing() {
+        use crate::page::{Area, Look, Screen as Picture};
+        let area = |item: &str| Area { rect: [0, 0, 100, 100], label: format!("place of {item}"), text: String::new(), look: Look::Chosen, item: item.into() };
+        let picture = Picture { list: "t".into(), size: [200, 100], areas: vec![area("a"), area("r")], ..Picture::default() };
+        let page = [section("Places", "", vec![Block::Screen(picture)]), section("Games", "", vec![Block::List(filled())])];
+        let (mut screen, mut view) = (tall(), PageView::default());
+        let shown = |screen: &Screen| (filter(screen), ["a", "r"].map(|i| says(screen, &format!("inside {i}"))), screen.node(Role::Image).description().map(str::to_string));
+
+        draw_of(&mut screen, &mut view, "one", &page, vec![]);
+        click_on(&mut screen, &mut view, "one", &page, "Anno");
+        filter_for(&mut screen, &mut view, "one", &page, "ann");
+        draw_of(&mut screen, &mut view, "one", &page, vec![egui::Event::PointerGone]);
+        draw_of(&mut screen, &mut view, "one", &page, vec![]);
+        let one = ("ann".to_string(), [true, false], Some("place of a".to_string()));
+        assert_eq!(shown(&screen), one);
+
+        view.leave();
+        draw_of(&mut screen, &mut view, "two", &page, vec![]);
+        draw_of(&mut screen, &mut view, "two", &page, vec![egui::Event::Text("x".into())]);
+        draw_of(&mut screen, &mut view, "two", &page, vec![]);
+        assert_eq!(shown(&screen), (String::new(), [false, false], None), "nothing came over, nor the typing");
+        click_on(&mut screen, &mut view, "two", &page, "rayman");
+        filter_for(&mut screen, &mut view, "two", &page, "ray");
+        draw_of(&mut screen, &mut view, "two", &page, vec![egui::Event::PointerGone]);
+        draw_of(&mut screen, &mut view, "two", &page, vec![]);
+        let two = ("ray".to_string(), [false, true], Some("place of r".to_string()));
+        assert_eq!(shown(&screen), two);
+
+        for (program, want) in [("one", &one), ("two", &two)] {
+            view.leave();
+            draw_of(&mut screen, &mut view, program, &page, vec![]);
+            draw_of(&mut screen, &mut view, program, &page, vec![]);
+            assert_eq!(&shown(&screen), want, "{program}");
+        }
+    }
+
+    /// The filter and its focus, the open entry and an unfolded group stay when a pushed page has another block above the
+    /// list (its section then has another place), when the section is folded, in another tab, and with another program's
+    /// page in between.
+    #[test]
+    fn the_state_stays_with_the_list() {
+        let news = || Block::Text { text: "news".into() };
+        let games = |above: Vec<Block>| section("Games", "", above.into_iter().chain([Block::List(filled())]).collect());
+        let info = || section("Info", "info", vec![Block::Text { text: "in info".into() }]);
+        let plain = [games(vec![])];
+        let tabbed = [section("Home", "home", vec![games(vec![])]), info()];
+        for (tabs, page, more) in [
+            (false, &plain[..], &[news(), games(vec![news()])][..]),
+            (true, &tabbed[..], &[news(), section("Home", "home", vec![news(), games(vec![news()])]), info()][..]),
+        ] {
+            let (mut screen, mut view) = (tall(), PageView::default());
+            let (s, v) = (&mut screen, &mut view);
+            draw_of(s, v, "one", page, vec![]);
+            click_on(s, v, "one", page, &t!("kit.list.groups"));
+            assert!(!says(s, "Anno"), "its group is folded at first");
+            click_on(s, v, "one", page, "Others  2");
+            click_on(s, v, "one", page, "Anno");
+            // The group must be open by itself, not because of the filter: that comes after.
+            let kept = |s: &Screen, text: &str, when: &str| {
+                assert!(says(s, "Celeste") == text.is_empty() && says(s, "inside a"), "tabs {tabs}, {when}: {:?}", s.spoken());
+                assert_eq!(filter(s), text, "tabs {tabs}, {when}");
+            };
+            for text in ["", "ann"] {
+                if !text.is_empty() {
+                    filter_for(s, v, "one", page, text);
+                }
+                kept(s, text, "at first");
+                for (blocks, when) in [(more, "a block above"), (page, "gone again")] {
+                    draw_of(s, v, "one", blocks, vec![]);
+                    kept(s, text, when);
+                    if !text.is_empty() {
+                        assert_eq!(s.focused_name(), t!("kit.list.filter"), "tabs {tabs}, {when}");
+                    }
+                }
+                let [hide, show] = if tabs { ["Info", "Home"] } else { ["Games", "Games"] };
+                for (name, shown) in [(hide, false), (show, true)] {
+                    click_on(s, v, "one", page, name);
+                    // The section takes a moment to fold.
+                    (0..10).for_each(|_| draw_of(s, v, "one", page, vec![]));
+                    assert_eq!(says(s, "inside a"), shown, "tabs {tabs}, {name}");
+                }
+                kept(s, text, "hidden and shown");
+                v.leave();
+                draw_of(s, v, "two", page, vec![]);
+                assert!(!says(s, "inside a") && filter(s).is_empty());
+                v.leave();
+                draw_of(s, v, "one", page, vec![]);
+                kept(s, text, "another program in between");
+            }
         }
     }
 
@@ -823,7 +990,7 @@ mod tests {
                     let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0))), ..Default::default() };
                     let mut commands = vec![];
                     ctx.run_ui(input, |ui| {
-                        ui.data_mut(|d| d.insert_temp(Id::unique(("kit.list", "t")), std::mem::take(&mut st)));
+                        ui.data_mut(|d| d.insert_temp(state_id(), std::mem::take(&mut st)));
                         commands = pv.show(ui, &page);
                     })
                     .textures_delta
@@ -847,9 +1014,11 @@ mod tests {
             let mut pv = PageView::default();
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 2000.0))), ..Default::default() };
             let mut out = ctx.run_ui(input, |ui| {
-                ui.data_mut(|d| d.insert_temp(Id::unique(("kit.list", "t")), std::mem::take(&mut st)));
                 // What a page low in a scrolling window has left: hardly any height, though all of it can be seen.
-                ui.allocate_ui(egui::vec2(width, 40.0), |ui| pv.show(ui, &page));
+                ui.allocate_ui(egui::vec2(width, 40.0), |ui| {
+                    ui.data_mut(|d| d.insert_temp(list_id(Some(ui.scope_id()), "t"), std::mem::take(&mut st)));
+                    pv.show(ui, &page)
+                });
             });
             out.textures_delta.clear();
             let clip = out

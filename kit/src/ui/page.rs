@@ -26,6 +26,8 @@ pub struct PageView {
     sent: Vec<Sent>,
     /// The question of a button that is open, and the button's action.
     asking: Option<(Question, String)>,
+    /// The id scope the page is drawn in, the program's: the lists keep their state under it. Set by `show`.
+    scope: Option<Id>,
 }
 
 struct Typing {
@@ -56,10 +58,11 @@ struct Held {
 
 impl PageView {
     /// Draws `page`; returns the commands the user's input caused (`set`, `action`) – the caller sends them to
-    /// the program. Call it inside `ui.push_id(<the program's id>, …)`: the chosen tab and the folded sections are
-    /// remembered by it.
+    /// the program. Call it inside `ui.push_id(<the program's id>, …)`: the chosen tab, the folded sections and
+    /// the state of the lists are remembered by it.
     pub fn show(&mut self, ui: &mut egui::Ui, page: &Page) -> Vec<Command> {
         let mut out = vec![];
+        self.scope = Some(ui.scope_id());
         // A released slider waits for the program's page to show its value (or half a second) before pushed values
         // count again – otherwise the handle jumps back for one frame.
         if let Some(h) = &self.held {
@@ -159,7 +162,7 @@ impl PageView {
             }
             Block::List(list) => self.list(ui, list, out),
             Block::Tiles { tiles } => figures::tiles(ui, tiles),
-            Block::Screen(screen) => figures::screen(ui, screen, list::focus(ui.ctx(), &screen.list)),
+            Block::Screen(screen) => figures::screen(ui, screen, list::focus(ui.ctx(), self.scope, &screen.list)),
             Block::Text { text } => {
                 ui.label(RichText::new(text).color(muted(ui)));
             }
