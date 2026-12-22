@@ -60,19 +60,51 @@ pub(super) fn watch(shared: &Shared) {
     });
 }
 
-/// Looks at the files of every program on the list. Not part of `Agent::refresh`, which the tray's thread calls too: a
-/// drive that is asleep or gone makes one wait for seconds. So the lock is free while this looks.
-pub(super) fn look_at_files(shared: &Shared) {
-    let programs = lock(shared).programs.clone();
-    let look = |e: Entry| {
-        let files = e.look();
-        (e, files)
+/// The drives (or shares) one has to wait for when one looks at a program: where it lies, and where the exe lies that
+/// Windows starts for it.
+pub(super) type Drives = [Option<String>; 2];
+
+fn drives(e: &Entry) -> Drives {
+    let drive = |path: &Path| match path.components().next() {
+        Some(Component::Prefix(p)) => Some(p.as_os_str().to_string_lossy().to_lowercase()),
+        _ => None,
     };
-    let seen = programs.into_iter().map(look).collect();
-    let mut a = lock(shared);
-    if a.saw(seen) {
-        a.changed();
+    [drive(&e.home), e.autostart.as_ref().and_then(|a| a.target.as_deref()).and_then(drive)]
+}
+
+/// Looks at the files of every program on the list. Not part of `Agent::refresh`, which the tray's thread calls too: a
+/// drive that is asleep or gone makes one wait for seconds. So the lock is free meanwhile, nobody waits for it – and one
+/// drive not for another: each is looked at on a thread of its own, that ends with it. One that has not answered since the
+/// last round is not asked again.
+pub(super) fn look_at_files(shared: &Shared) -> Vec<JoinHandle<()>> {
+    look_at_files_with(shared, Entry::look)
+}
+
+pub(super) fn look_at_files_with(shared: &Shared, look: impl Fn(&Entry) -> Files + Clone + Send + 'static) -> Vec<JoinHandle<()>> {
+    let mut by_drives: BTreeMap<Drives, Vec<Entry>> = BTreeMap::new();
+    {
+        let mut a = lock(shared);
+        for e in &a.programs {
+            by_drives.entry(drives(e)).or_default().push(e.clone());
+        }
+        by_drives.retain(|drives, _| a.looking.insert(drives.clone()));
     }
+    let start = |(drives, programs): (Drives, Vec<Entry>)| {
+        let (shared, look) = (shared.clone(), look.clone());
+        std::thread::spawn(move || {
+            let look = |e: Entry| {
+                let files = look(&e);
+                (e, files)
+            };
+            let seen = programs.into_iter().map(look).collect();
+            let mut a = lock(&shared);
+            a.looking.remove(&drives);
+            if a.saw(seen) {
+                a.changed();
+            }
+        })
+    };
+    by_drives.into_iter().map(start).collect()
 }
 
 pub(super) fn serve(shared: Shared, conn: Arc<Conn>) {

@@ -1,6 +1,7 @@
 //! Between the list and the kit's frame: what the frame has to know about a program (`Known`), and what a click in
 //! it means (`act`).
 
+use std::cell::OnceCell;
 use std::path::PathBuf;
 
 use kit::ui::frame::{self, Event, Facts, PageState, Paths};
@@ -12,6 +13,8 @@ pub(super) struct Known<'a> {
     entry: &'a Entry,
     language: String,
     step: Option<String>,
+    /// `usual_steps`, put into words only for the program that is shown.
+    steps: OnceCell<Vec<String>>,
     start_link: Option<String>,
     exe: Option<PathBuf>,
     missing: Option<PathBuf>,
@@ -28,6 +31,7 @@ impl<'a> Known<'a> {
             entry,
             language: i18n::language(),
             step: library.updating.get(entry.id()).map(step_text),
+            steps: OnceCell::new(),
             start_link: entry.manifest.launch.clone().or_else(|| target.as_ref().map(|t| t.to_string_lossy().into_owned())),
             exe: entry.exe(),
             missing: target.filter(|_| entry.files.start_missing),
@@ -77,11 +81,13 @@ impl<'a> Known<'a> {
         }
     }
 
-    /// With what only the program's own page shows: updates and the switches. This asks the disk (where the program
-    /// lies, whom the entry in Windows starts), so it is for the one program that is shown.
+    /// With what only the program's own page shows: updates and the switches.
     pub fn on_page(&self, library: &Library, page: PageState) -> Facts<'_> {
-        let updatable = self.entry.target().updatable();
+        let updatable = self.entry.updatable();
+        // Also before anybody has looked where it lies: the head would else change when that is known.
+        let steps = updatable != Updatable::Built && self.entry.target().has_source();
         Facts {
+            steps: if steps { self.steps.get_or_init(usual_steps) } else { &[] },
             // One update at a time.
             can_update: updatable == Updatable::Yes && library.updating.is_empty(),
             update_waits: updatable == Updatable::Yes && !library.updating.is_empty(),
@@ -94,13 +100,14 @@ impl<'a> Known<'a> {
     }
 }
 
+/// Whom Windows starts, as far as somebody has looked (`Files::other_copy`): the drawing thread asks no disk.
 fn autostart(entry: &Entry) -> frame::Autostart {
     let Some(kit::autostart::Entry { state, target: Some(target) }) = &entry.autostart else { return frame::Autostart::Off };
     match state {
         Autostart::Off => frame::Autostart::Off,
-        _ if entry.autostart_on() => frame::Autostart::On,
-        _ if !entry.autostart_is_mine() => frame::Autostart::OtherCopy(target.display().to_string()),
-        Autostart::On | Autostart::DisabledByWindows => frame::Autostart::OffByWindows,
+        _ if entry.files.other_copy.as_ref() == Some(target) => frame::Autostart::OtherCopy(target.display().to_string()),
+        Autostart::On => frame::Autostart::On,
+        Autostart::DisabledByWindows => frame::Autostart::OffByWindows,
     }
 }
 
@@ -111,6 +118,11 @@ pub(super) fn step_text(step: &Updating) -> String {
         Updating::Downloading(version) => t!("update.downloading", version = version),
         Updating::Installing(version) => t!("update.installing", version = version),
     }
+}
+
+/// Every step in words, with a version as long as they usually are: the room that is kept for them.
+pub(super) fn usual_steps() -> Vec<String> {
+    [Updating::Checking, Updating::Downloading("10.10.10".into()), Updating::Installing("10.10.10".into())].iter().map(step_text).collect()
 }
 
 /// What a click in the frame of a program does.
@@ -231,18 +243,22 @@ mod tests {
     #[test]
     fn whom_windows_starts() {
         use kit::autostart::Entry as Noted;
+        // This exe is there and is not the program's – but only what the agent has seen counts, nobody looks here.
         let me = std::env::current_exe().unwrap();
-        let gone = PathBuf::from("C:\\Nowhere\\Old\\D.exe");
-        let says = |state, target: Option<&PathBuf>| {
-            let e = Entry { autostart: Some(Noted { state, target: target.cloned() }), ..demo(Run::default()) };
+        let old = PathBuf::from("C:\\Nowhere\\Old\\D.exe");
+        let says = |state, target: Option<&PathBuf>, other: Option<&PathBuf>| {
+            let files = Files { other_copy: other.cloned(), ..Default::default() };
+            let e = Entry { autostart: Some(Noted { state, target: target.cloned() }), files, ..demo(Run::default()) };
             Known::of(&e, &library(vec![]), false).on_page(&library(vec![]), PageState::Loading).autostart
         };
-        assert_eq!(says(Autostart::Off, None), Some(frame::Autostart::Off));
-        // The exe of a moved folder is gone; the entry counts as this copy's.
-        assert_eq!(says(Autostart::On, Some(&gone)), Some(frame::Autostart::On));
-        assert_eq!(says(Autostart::DisabledByWindows, Some(&gone)), Some(frame::Autostart::OffByWindows));
+        assert_eq!(says(Autostart::Off, None, None), Some(frame::Autostart::Off));
+        // Seen for another entry: that says nothing about this one.
+        for other in [None, Some(&old)] {
+            assert_eq!(says(Autostart::On, Some(&me), other), Some(frame::Autostart::On));
+            assert_eq!(says(Autostart::DisabledByWindows, Some(&me), other), Some(frame::Autostart::OffByWindows));
+        }
         for state in [Autostart::On, Autostart::DisabledByWindows] {
-            assert_eq!(says(state, Some(&me)), Some(frame::Autostart::OtherCopy(me.display().to_string())));
+            assert_eq!(says(state, Some(&me), Some(&me)), Some(frame::Autostart::OtherCopy(me.display().to_string())));
         }
         let plain = entry("C:\\Nowhere\\G", r#"{"id":"g","name":"G","exe":"G.exe"}"#, Run::default());
         assert_eq!(Known::of(&plain, &library(vec![]), false).on_page(&library(vec![]), PageState::NotNeeded).autostart, None);
@@ -256,21 +272,25 @@ mod tests {
         let can = |e: &Entry, library: &Library| {
             let known = Known::of(e, library, false);
             let facts = known.on_page(library, PageState::Here);
+            assert_eq!(facts.steps.len(), if e.manifest.repository.is_some() { 3 } else { 0 }, "the room for them is kept all the time");
             (facts.can_update, facts.update_waits, facts.step.is_some())
         };
         assert_eq!(can(&e, &library), (false, false, false), "it names no source");
         e.manifest.repository = Some("o/r".into());
         e.manifest.update_key = Some(kit::update::KEY.into());
+        assert_eq!(can(&e, &library), (false, false, false), "nobody has looked where it lies");
+        // This repo's own `toolbox` folder holds a Cargo.toml – but nobody looks here, the agent has.
+        e.home = env!("CARGO_MANIFEST_DIR").into();
+        e.files.looked = true;
         assert_eq!(can(&e, &library), (true, false, false));
         library.updating.insert("other".into(), Updating::Checking);
         assert_eq!(can(&e, &library), (false, true, false));
         library.updating.insert("demo".into(), Updating::Checking);
         assert_eq!(can(&e, &library), (false, true, true));
-        // This repo's own `toolbox` folder holds a Cargo.toml.
-        e.home = env!("CARGO_MANIFEST_DIR").into();
+        e.files.built = true;
         let known = Known::of(&e, &library, false);
         let facts = known.on_page(&library, PageState::Here);
-        assert!(facts.built_here && !facts.can_update && !facts.update_waits);
+        assert!(facts.built_here && !facts.can_update && !facts.update_waits && facts.steps.is_empty());
     }
 
     #[test]

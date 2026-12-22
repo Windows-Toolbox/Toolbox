@@ -232,8 +232,8 @@
     "en": "Remove {name} from the list?"
   },
   "kit.frame.remove.text": {
-    "de": "Es verschwindet aus der Liste und startet nicht mehr mit Windows. Ordner und Einstellungen bleiben; mit „Programm hinzufügen…“ kommt es wieder dazu. Läuft es gerade, läuft es weiter.",
-    "en": "It disappears from the list and no longer starts with Windows. Its folder and settings stay; “Add program…” brings it back. If it is running, it keeps running."
+    "de": "Es startet dann auch nicht mehr mit Windows. Ordner und Einstellungen bleiben; läuft es gerade, läuft es weiter. Zurückholen: Einstellungen → Für Entwickler → „Programm hinzufügen…“.",
+    "en": "It then no longer starts with Windows either. Its folder and settings stay; if it is running, it keeps running. To bring it back: Settings → For developers → “Add program…”."
   },
   "kit.frame.remove.yes": {
     "de": "Von der Liste nehmen",
@@ -272,8 +272,16 @@
     "en": "Another copy starts with Windows: {file}. Switching on starts this one instead."
   },
   "kit.frame.no_page": {
-    "de": "Das Programm hat seine Seite nicht geschickt. Einzelheiten stehen in seinem Protokoll (⋯ → Protokoll öffnen).",
-    "en": "The program did not send its page. Details are in its log (⋯ → Open log)."
+    "de": "Das Programm hat seine Seite nicht geschickt.",
+    "en": "The program did not send its page."
+  },
+  "kit.frame.no_page.why": {
+    "de": "Windows konnte es nicht starten: {why}",
+    "en": "Windows could not start it: {why}"
+  },
+  "kit.frame.no_page.log": {
+    "de": "Einzelheiten stehen in seinem Protokoll (⋯ → Protokoll öffnen).",
+    "en": "Details are in its log (⋯ → Open log)."
   },
   "kit.frame.retry": {
     "de": "Noch einmal versuchen",

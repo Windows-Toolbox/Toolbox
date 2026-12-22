@@ -87,6 +87,9 @@ pub struct Facts<'a> {
     pub status: &'a str,
     /// An update (or getting it) is under way: how far it is.
     pub step: Option<&'a str>,
+    /// What `step` usually says if the program can be updated. The room for it is kept beside the name from the start, so
+    /// that nothing moves when an update begins.
+    pub steps: &'a [String],
     /// What the manifest calls the start button, "" = Start.
     pub start_label: &'a str,
     /// What the start button opens, shown while the mouse is over it.
@@ -112,6 +115,8 @@ pub struct Facts<'a> {
     pub autostart: Option<Autostart>,
     pub restart_after_crash: bool,
     pub page: PageState,
+    /// Why it did not come (`PageState::Failed`), if Windows gave a reason.
+    pub page_error: Option<&'a str>,
 }
 
 /// Where the things lie that the frame can open; its buttons are links to them (`ui::link_target`).
@@ -240,10 +245,26 @@ fn status(f: &Facts) -> Status {
         Run::Stopped if f.missing.is_some() => (Shape::Triangle, Tone::Bad, t!("kit.frame.stopped")),
         Run::Stopped => (Shape::Ring, Tone::Muted, t!("kit.frame.stopped")),
     };
-    // The program's own words, unless they only repeat ours – in either language, it may speak the other one.
-    let text = if f.run == Run::Running { f.status.trim() } else { "" };
-    let repeats = ["läuft", "running"].contains(&text.to_lowercase().as_str());
-    Status { shape, tone, word, text: if repeats { String::new() } else { text.to_string() } }
+    let text = if f.run == Run::Running { own_words(f.status).to_string() } else { String::new() };
+    Status { shape, tone, word, text }
+}
+
+/// What the program says itself, without a "Running" at its beginning that only repeats ours: "Running – no game yet" is
+/// "no game yet", but "Running late" is not "late". In either language, for it may speak the other one.
+fn own_words(status: &str) -> &str {
+    let status = status.trim();
+    let word = status.find(|c: char| !c.is_alphabetic()).unwrap_or(status.len());
+    if !["läuft", "running"].contains(&status[..word].to_lowercase().as_str()) {
+        return status;
+    }
+    let rest = status[word..].trim_start();
+    // A dash between two words only: "Running -5 °C" has a sign.
+    let divided = |c: char| rest.strip_prefix(c).filter(|r| c != '-' || r.starts_with(' '));
+    match ['–', '—', '-', '·', ':', ',', ';', '.', '…', '|'].into_iter().find_map(divided) {
+        Some(words) => words.trim_start(),
+        None if rest.is_empty() || rest.starts_with('(') => rest,
+        None => status,
+    }
 }
 
 /// The first that applies. What is said about a running program comes before the missing file: it can still be
@@ -335,7 +356,15 @@ fn notices(f: &Facts) -> Vec<Notice> {
         }
     }
     if f.page == PageState::Failed {
-        say(Tone::Warn, t!("kit.frame.no_page"), Some((t!("kit.frame.retry"), Event::Retry)));
+        let mut text = t!("kit.frame.no_page");
+        if let Some(why) = f.page_error {
+            text = format!("{text} {}", t!("kit.frame.no_page.why", why = why));
+        }
+        // Only if ⋯ has that entry: a program that never ran has written none.
+        if f.log {
+            text = format!("{text} {}", t!("kit.frame.no_page.log"));
+        }
+        say(Tone::Warn, text, Some((t!("kit.frame.retry"), Event::Retry)));
     }
     notices
 }
@@ -423,7 +452,11 @@ pub fn show(ui: &mut egui::Ui, f: &Facts, host: Host) -> Vec<Event> {
 /// Icon, name, status and description, the buttons at the right – or below, where it is too narrow. `true`: "Remove
 /// from the list …" was clicked.
 fn head(ui: &mut egui::Ui, f: &Facts, frame: &Frame, id: Id, events: &mut Vec<Event>) -> bool {
-    let buttons_width = buttons_width(ui, frame);
+    // As without an update: when one begins, neither the text nor what stands below may move.
+    let usual = if f.step.is_some() { main_button(&Facts { step: None, ..f.clone() }) } else { frame.main.clone() };
+    let (own, usual_width) = (buttons_width(ui, &frame.main, &frame.menu), buttons_width(ui, &usual, &frame.menu));
+    let steps = f.steps.iter().map(|step| buttons_width(ui, &Main::Step(step.clone()), &frame.menu));
+    let buttons_width = steps.fold(own.max(usual_width), f32::max).ceil();
     let right = if buttons_width > 0.0 { buttons_width + GAP } else { 0.0 };
     let left = ICON + GAP;
     let beside = ui.available_width() - left - right >= TEXT;
@@ -446,13 +479,15 @@ fn head(ui: &mut egui::Ui, f: &Facts, frame: &Frame, id: Id, events: &mut Vec<Ev
             }
         });
         if beside {
+            // The room that is kept stands before the buttons: ⋯ is at the edge, whatever there is beside it.
+            ui.add_space((buttons_width - usual_width.ceil() + usual_width - own).max(0.0));
             ui.spacing_mut().item_spacing = spacing;
-            asked = buttons(ui, f, frame, id, false, events);
+            asked = buttons(ui, f, frame, id, None, events);
         }
     });
     if !beside && buttons_width > 0.0 {
         ui.add_space(2.0);
-        asked = buttons(ui, f, frame, id, true, events);
+        asked = buttons(ui, f, frame, id, Some(&usual), events);
     }
     asked
 }
@@ -475,16 +510,26 @@ fn keep_height(ui: &mut egui::Ui, slot: Id, width: f32, height: f32) {
     }
 }
 
-/// The main button and ⋯, in a row of their own (`wrapped`) or beside the text.
-fn buttons(ui: &mut egui::Ui, f: &Facts, frame: &Frame, id: Id, wrapped: bool, events: &mut Vec<Event>) -> bool {
+/// The main button and ⋯, beside the text or – `usual`: what the main button is without an update – in a row of their own.
+/// There an update turns its circle in the place of the button and says how far it is behind ⋯, which so stays where it is.
+fn buttons(ui: &mut egui::Ui, f: &Facts, frame: &Frame, id: Id, usual: Option<&Main>, events: &mut Vec<Event>) -> bool {
+    let wrapped = usual.is_some();
     let mut row = |ui: &mut egui::Ui| {
-        match &frame.main {
-            Main::None => {}
-            Main::Step(step) => {
+        let mut behind = None;
+        match (&frame.main, usual) {
+            (Main::None, _) => {}
+            (Main::Step(step), Some(usual @ Main::Button { .. })) => {
+                let around = (main_width(ui, usual) - ui.spacing().interact_size.y).max(0.0) / 2.0;
+                ui.add_space(around);
+                ui.spinner();
+                ui.add_space(around);
+                behind = Some(step);
+            }
+            (Main::Step(step), _) => {
                 ui.spinner();
                 ui.label(RichText::new(step).color(muted(ui)));
             }
-            Main::Button { label, event, link } => {
+            (Main::Button { label, event, link }, _) => {
                 let response = button(ui, label, Rank::Primary);
                 if let Some(link) = link {
                     link_target(&response, link.as_str());
@@ -497,6 +542,9 @@ fn buttons(ui: &mut egui::Ui, f: &Facts, frame: &Frame, id: Id, wrapped: bool, e
         let mut asked = false;
         if !frame.menu.is_empty() {
             more_menu(ui, |ui| asked = menu_items(ui, f, &frame.menu, events));
+        }
+        if let Some(step) = behind {
+            ui.label(RichText::new(step).color(muted(ui)));
         }
         asked
     };
@@ -562,18 +610,23 @@ fn removed(ctx: &egui::Context, f: &Facts, asked: bool) -> bool {
     answer == Some(true)
 }
 
-/// How much room `buttons` takes on one line; 0 = there are none.
-fn buttons_width(ui: &egui::Ui, frame: &Frame) -> f32 {
+fn main_width(ui: &egui::Ui, main: &Main) -> f32 {
     let spacing = ui.spacing();
-    let main = match &frame.main {
+    match main {
         Main::None => 0.0,
         Main::Step(step) => spacing.interact_size.y + spacing.item_spacing.x + text_width(ui, step, TextStyle::Body),
         Main::Button { label, .. } => text_width(ui, label, TextStyle::Button) + 2.0 * spacing.button_padding.x,
-    };
+    }
+}
+
+/// How much room `buttons` takes on one line; 0 = there are none.
+fn buttons_width(ui: &egui::Ui, main: &Main, menu: &[Item]) -> f32 {
+    let spacing = ui.spacing();
+    let main = main_width(ui, main);
     // As wide as `more_menu` makes it.
-    let more = if frame.menu.is_empty() { 0.0 } else { 16.0 + 2.0 * spacing.button_padding.x };
+    let more = if menu.is_empty() { 0.0 } else { 16.0 + 2.0 * spacing.button_padding.x };
     let between = if main > 0.0 && more > 0.0 { spacing.item_spacing.x } else { 0.0 };
-    (main + between + more).ceil()
+    main + between + more
 }
 
 /// How wide `text` is on one line.
@@ -778,7 +831,19 @@ mod tests {
             let s = words(Run::Running, same);
             assert_eq!((s.text.as_str(), s.line()), ("", s.word.clone()), "{same:?}");
         }
-        for other in ["52 °C", "läuft seit 3 Stunden", "Running late"] {
+        // As Screen Zones 1.0.x says it: only what comes after the word is new.
+        for (says, new) in [
+            ("Läuft – noch kein Spiel eingetragen (oben „+ Spiel hinzufügen“)", "noch kein Spiel eingetragen (oben „+ Spiel hinzufügen“)"),
+            ("Running – No game entered yet", "No game entered yet"),
+            ("running: 3 games", "3 games"),
+            ("Läuft · 3 Spiele", "3 Spiele"),
+            ("Running - 3 games", "3 games"),
+            ("Running (3 games)", "(3 games)"),
+            ("Läuft …", ""),
+        ] {
+            assert_eq!(words(Run::Running, says).text, new, "{says:?}");
+        }
+        for other in ["52 °C", "läuft seit 3 Stunden", "Running late", "Running -5 °C", "Läufts – ja", "– nothing –"] {
             let s = words(Run::Running, other);
             assert_eq!((s.text.as_str(), s.line()), (other, format!("{} · {other}", s.word)));
         }
@@ -807,7 +872,15 @@ mod tests {
             let copy = Facts { autostart: Some(Autostart::OtherCopy(other.into())), ..demo() };
             assert_eq!(notices(copy.clone(), host), one(Tone::Accent, t!("kit.frame.autostart_other", file = other), None));
             assert_eq!(notices(Facts { background: false, ..copy }, host), [], "without the switch no word about it");
-            assert_eq!(notices(Facts { page: PageState::Failed, ..demo() }, host), one(Tone::Warn, t!("kit.frame.no_page"), Some((t!("kit.frame.retry"), Event::Retry))));
+            // The log is named only if the menu can open it, and the reason only if there is one.
+            for (log, page_error) in [(true, None), (false, None), (true, Some("Access is denied.")), (false, Some("Access is denied."))] {
+                let f = Facts { page: PageState::Failed, log, page_error, ..demo() };
+                let parts = [Some(t!("kit.frame.no_page")), page_error.map(|why| t!("kit.frame.no_page.why", why = why)), log.then(|| t!("kit.frame.no_page.log"))];
+                let text = parts.into_iter().flatten().collect::<Vec<_>>().join(" ");
+                assert_eq!((text.contains(&t!("kit.frame.log")), text.contains("denied")), (log, page_error.is_some()), "{text}");
+                assert_eq!(entries(&describe(&f, host)).contains(&Event::Log), log);
+                assert_eq!(notices(f, host), one(Tone::Warn, text, Some((t!("kit.frame.retry"), Event::Retry))));
+            }
             for page in [PageState::NotNeeded, PageState::Loading, PageState::Here] {
                 assert_eq!(notices(Facts { page, ..demo() }, host), []);
             }
@@ -1033,6 +1106,36 @@ mod tests {
                 assert!((width - 8.0 - more.max.x).abs() <= 2.0, "at the right edge: {more:?}");
             }
         }
+    }
+
+    /// An update begins, goes on and ends: the text, ⋯, the switches and the page below stay where they are, at every width.
+    /// Without the room that is kept the buttons went below the text at some of them, and came back up afterwards.
+    #[test]
+    fn nothing_moves_when_an_update_begins() {
+        let steps = ["Suche nach Updates …", "Lade Version 10.10.10 …", "Installiere Version 10.10.10 …"].map(String::from);
+        let still = Facts { description: "Temperatures, fans and power, in the taskbar and in a window of its own.", autostart: Some(Autostart::On), steps: &steps, ..demo() };
+        let (mut above, mut below) = (0, 0);
+        for width in (300..=900).step_by(20) {
+            for run in [Run::Running, Run::Stopped] {
+                let f = Facts { run, own_window: true, ..still.clone() };
+                let mut app = App::new(Host::Toolbox, vec2(width as f32, 600.0));
+                let mut places = |f: &Facts| {
+                    app.draw(f, vec![]);
+                    app.draw(f, vec![]);
+                    [f.name, f.description, &t!("kit.more"), &t!("kit.frame.autostart"), &t!("kit.frame.restart_crash")].map(|name| app.screen.place(name))
+                };
+                let before = places(&f);
+                if before[2].min.y < before[1].min.y { above += 1 } else { below += 1 }
+                for step in ["Suche nach Updates …", "Lade Version 1.0.4 …", "Installiere Version 1.0.4 …"] {
+                    // Less than half a point: egui rounds what it adds up from the left.
+                    let during = places(&Facts { step: Some(step), ..f.clone() });
+                    let still = during.iter().zip(&before).all(|(a, b)| (a.min - b.min).length() < 0.5 && (a.max - b.max).length() < 0.5);
+                    assert!(still, "{width}, {run:?}, {step}: {during:?}, before {before:?}");
+                }
+                assert_eq!(places(&f), before, "{width}: afterwards");
+            }
+        }
+        assert!(above > 5 && below > 5, "both layouts were looked at: {above}, {below}");
     }
 
     /// 640×400 at 200 % is 320×200 points. Everything to click and to read is inside the width, whatever the state;

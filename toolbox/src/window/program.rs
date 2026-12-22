@@ -1,6 +1,6 @@
 //! A program's page: the kit's frame around it, and below what the program itself shows.
 
-use kit::ui::frame::{self, Host, PageState};
+use kit::ui::frame::{self, Facts, Host, PageState};
 
 use super::*;
 
@@ -23,7 +23,8 @@ impl App {
             Kind::Exe => (PageState::NotNeeded, None),
         };
         let known = self.known(entry, library);
-        for event in frame::show(ui, &known.on_page(library, state), Host::Toolbox) {
+        let why = self.page_error(entry);
+        for event in frame::show(ui, &Facts { page_error: why.as_deref(), ..known.on_page(library, state) }, Host::Toolbox) {
             self.act(entry, event);
         }
         if let Some(page) = &page {

@@ -318,7 +318,7 @@ The first message in each direction is `hello`:
 
 - from the Toolbox: `{ "protocol": 1, "language": "de", "theme": "dark", "zoom": 1.0, "want": ["status", "page"] }`.
   `want` names the states this connection is interested in: the agent wants `status` and `tray`, the window
-  `status` and `page` of the program it is showing.
+  `page` of the program it is showing, the program's own window (4.4) `page`, `status` and `look`.
 - from the program: `{ "protocol": 1, "id": …, "version": …, "pid": … }`.
 
 **States** – sent by the program: once after `hello`, then again on every change.
@@ -329,6 +329,7 @@ The first message in each direction is `hello`:
 | `page` | the program's settings page as data: sections, building blocks, current values (4.4) |
 | `tray` | what the program wants in the tray, as data: a status line, its menu entries, optionally small live displays (section 6) |
 | `toast` | a one-off message for the bottom bar: the result of an `action`, or that a `set` was refused – only that is marked as an error (15.1) |
+| `look` | another connection has changed language, colours or size: what holds now. Only the program's own window wants it (4.4) |
 | `bye` | the program is about to end on purpose. A pipe that closes without it means: crashed (section 8). |
 
 **Commands** – sent to the program:
@@ -428,8 +429,11 @@ and in a program's own window (`Host::Alone`). It is plain facts in (`Facts`), a
 function that holds every rule), then the drawing (`show`), which says what the user wants (`Event`). The frame does
 nothing itself.
 
-- **Head**: icon, name, the status – shape, word, the program's own text (left out when it only says "running" again) and
-  the version –, the description, at the right **one main button** and `⋯`. In a narrow window the buttons stand below.
+- **Head**: icon, name, the status – shape, word, the program's own text (a "running" at its beginning is
+  left out: "Running – no game yet" becomes "Running · no game yet") and the version –, the description, at the right **one
+  main button** and `⋯`. In a narrow window the buttons stand below. When an update begins nothing moves: the room for its
+  steps is kept from the start (`Facts::steps`), and below the text the step stands behind `⋯`. Only where not even that fits
+  – the smallest window at 200 % – it takes a line of its own.
 - **The main button**, the first that applies:
 
   | Situation | Button |
@@ -448,7 +452,9 @@ nothing itself.
   and last, in red, "Remove from the list …"\*, the one entry that asks: the program leaves the list and no longer starts
   with Windows, its folder and settings stay, and if it runs it keeps running. (\* only in the Toolbox.)
 - **Notices**: the start file is missing · crashed, with "Open log" · crashed three times in ten minutes · switched off by
-  Windows · another copy starts with Windows · the page did not come, with "Try again".
+  Windows · another copy starts with Windows · the page did not come, with why Windows did not start the program if
+  that was it (`Facts::page_error`), the way to the log if there is one, and "Try again". A program that starts to run is
+  asked for its page again by itself.
 - **Switches** of a program with `background`: "Start with Windows" and, only in the Toolbox, "Restart after a crash"
   (section 8). They never stand inside a notice (contrast, section 7).
 
@@ -460,7 +466,8 @@ below jumps while a program tells its temperatures.
 
 **In the program's own window** the last row holds language, colours and size, as long as no Toolbox runs – else they are the
 Toolbox's. A change counts at once, and the program saves it (a new `hello`). The window looks for a Toolbox, for the
-autostart entry and for its files when the program says something and when it gets the focus, never on a timer. It asks for
+autostart entry and for its files when the program says something and when it gets the focus, never on a timer. What a
+Toolbox changes meanwhile the program passes on to it (`look`, 15.1), so the row never brings an old look back. It asks for
 the Toolbox in daily use only: next to a preview alone (section 13) the row stays.
 
 In the Toolbox the line at the bottom says which folder or file an entry of the menu opens, and "Update" is grey while another
@@ -737,9 +744,11 @@ through macroquad instead, which redraws every frame – right for a game, wrong
   | `segmented` | choices in one frame, the chosen one filled; an optional small number after each |
   | `program_icon_tile` | the icon in a program's exe, else a tile with the first letter of its name in a colour that belongs to its id |
   | `heading`, `hint`, `caption` | a page's title; the small line that explains; a column heading in small spaced capitals |
-  | `section`, `bar_button` | from the editor: a blue heading that folds shut with a click; the buttons of the bar at the top |
+  | `section` | from the editor: a blue heading that folds shut with a click |
+  | `bar_button` | **not for anything new**: the buttons of the bar at the top the window had until 2026-12-22. Nothing uses it any more; it stays because names under `kit::ui` do |
 
   The side bar, the cards and the list of "Get programs" are the Toolbox's own (`toolbox\src\window\`), made of these.
+  The side bar brings the chosen program into sight when it was chosen elsewhere and when the size changes.
 - **A status is a shape and a word**, never a colour alone. The shapes are painted, not letters: a screen reader reads
   the word only. The frame, the side bar, the Overview, a page's `status` lines and a list's entries use them.
 
@@ -801,9 +810,11 @@ second while a window is open. With the window closed there is no timer at all.
 a preview (section 13) would go on calling it stopped. After Start the agent therefore waits for the program's pipe itself, on a
 thread of its own: for at most 20 s, and only until the program is followed, has ended or has left the list.
 
-**The files** of the programs – is the start file there, a log, a settings file, a README, which exe – are looked at in the
-same round, once a second and only while a window is open. Not under the agent's lock: a drive that is asleep makes one wait
-for seconds. The start file counts as missing only if its folder can be reached.
+**The files** of the programs – is the start file there, a log, a settings file, a README, which exe, is it built here, does
+Windows start another copy – are looked at in the same rhythm, once a second and only while a window is open. A drive that is
+asleep makes one wait for seconds, so nobody waits for it: not under the agent's lock, each drive on a thread of its own that
+ends with the look, and not asked again before it has answered. The window asks no disk about a program, it believes what the
+agent has seen (`library::Files`). The start file counts as missing only if its folder can be reached.
 
 **Crashes.** The agent is connected to every running kit program anyway. If such a pipe closes without a `bye`
 (4.3), the program did not end on purpose: its entry shows "crashed" with a link to its `log.txt` (the kit writes
@@ -1292,10 +1303,10 @@ parts that matter are data:
   - **Golden files** (`kit\tests\golden\`, `toolbox\tests\golden\`), recorded once from v1.0.1: today's code writes them
     byte for byte and reads the same values; v1.0.1 does too; v1.0.0 finds everything it knows. There is no switch that
     writes them again, on purpose: when such a test fails, the format broke, and the code is repaired, not the file.
-  - What came later (tabs, looks and questions of buttons, `confirmed`, errors in toasts, `window`): both old readers read
-    it and find what they know. It is not in golden files, because v1.0.1 could not write it.
-  - A new variant of a block, state or command does not compile there until it is named, and then needs a golden file of
-    its own.
+  - What came later (tabs, looks and questions of buttons, `confirmed`, errors in toasts, `window`, `look`): both old readers
+    read it and find what they know. It is not in golden files, because v1.0.1 could not write it.
+  - A new variant of a block, state or command does not compile there until it is named, and then needs a test of its own
+    among what came later.
   - The `programs.json` in this repo can be read by both old versions, entry for entry.
 - **Contrast** (`everything_can_be_read` in `kit\src\ui\theme.rs`): the ratio of every text colour on every ground, as the
   functions and egui's style hand them out, in both themes (section 7). A new colour or ground is added to its lists.
@@ -1331,6 +1342,9 @@ parts that matter are data:
   `UPDATE_SNAPSHOTS=1` writes the pictures anew, and the changed ones are looked at before they are committed. They
   hold for this PC's Windows fonts. One test after the other makes its renderer: several at the same moment crashed the
   graphics driver.
+- **In German** (`tests\german.rs`), whose words are longer: every place at four sizes, and pictures (`german_*`) of the main
+  ones at 150 % and in the smallest window. The language belongs to the process, so these tests run in one of their own; all
+  others are in English.
 - **The whole window** (2026-12-22, `tests\mod.rs`): with 0, 7 and 30 programs, at 1000×660, 640×400 and 640×400 with the text
   twice as large, every place is opened with the mouse and filled with everything it can hold. Then everything that
   reacts to a click has a name, no two different buttons have the same one, nothing stands beside the page and
@@ -1423,7 +1437,7 @@ program, `\\.\pipe\windows-toolbox.toolbox` for the agent. Both sides use `min(o
 
 | `type` | Fields | Example |
 |---|---|---|
-| `hello` | `protocol` (number), `language` (`"de"`, `"en"`), `theme` (`"dark"`, `"light"`, `"system"`), `zoom` (number, 1.0 = 100 %), `want` (list of `"status"`, `"page"`, `"tray"`), `exe` (string, optional: where the Toolbox's exe lies – sent by the agent, remembered by the program for "Settings" without a running Toolbox, section 6; added 2026-12-09) | `{"type":"hello","protocol":1,"language":"de","theme":"dark","zoom":1.0,"want":["status","page"]}` |
+| `hello` | `protocol` (number), `language` (`"de"`, `"en"`), `theme` (`"dark"`, `"light"`, `"system"`), `zoom` (number, 1.0 = 100 %), `want` (list of `"status"`, `"page"`, `"tray"`, `"look"`), `exe` (string, optional: where the Toolbox's exe lies – sent by the agent, remembered by the program for "Settings" without a running Toolbox, section 6; added 2026-12-09) | `{"type":"hello","protocol":1,"language":"de","theme":"dark","zoom":1.0,"want":["status","page"]}` |
 | `set` | `key` (string), `value` (any JSON) | `{"type":"set","key":"icon_interval","value":1.0}` |
 | `action` | `name` (string), `confirmed` (bool, missing = false: the user was asked the button's question and said yes – 15.2; added 2026-12-22) | `{"type":"action","name":"connect"}` |
 | `start`, `stop`, `show`, `quit` | – | `{"type":"start"}` |
@@ -1449,6 +1463,7 @@ icons would hand it to the program.
 | `page` | `blocks` (list, 15.2) | after `hello` if wanted, then on every change |
 | `tray` | `line` (string), `menu` (list of `{"label","action"}`), `live` (list of `{"text","state"}`, optionally `"stripe"`, `"logo"`, `"click"`; at most 3, text at most 3 characters; see below) | after `hello` if wanted, then on every change |
 | `toast` | `text`, `error` (bool, missing = false; added 2026-12-22) | once, only to the connection whose command caused it: a refused `set` (`error` is true, and only then), the result of an `action`, "Press again to confirm." (15.2) |
+| `look` | `language`, `theme`, `zoom` (as in `hello`; added 2026-12-22) | if wanted, when the `hello` of another connection has changed them; an older kit sends none |
 | `bye` | – | to every connection, right before the program ends on purpose |
 
 **Live displays** (`live` in `tray`): each entry becomes one tray icon of the program itself (uids 2, 3, 4 – section
@@ -1688,10 +1703,10 @@ Every module below exists in `kit\src\` in this form.
 | `page` | `Page { blocks }` · `Block` (15.2) · `ActionButton`, `ButtonLook` – the buttons of the block `buttons`, `Button` – that of an entry's row · `Builder::{section, section_closed, tab, text, status, switch, slider, choice, choice_marked, choice_pictures, entry, secret, buttons, tiles, screen, list, finish}` · `ListBuilder::{group, sort, empty, add, item, item_renamed}` · `ButtonRow::{button, primary, danger, link, ask}` – `danger` and `ask` with a question · `apply_set(&settings, key, value) -> Result<T, String>` · `lookup(&value, key)` – a key may be a path (`games.0.zone`, 15.2) · `check_keys::<Settings>(page)` for the test, `check_keys_with(&settings, page)` for a page whose keys point into a list |
 | `proto` | `Command`, `State`, `Status`, `Health`, `Tray`, `MenuEntry`, `Live`, `ToolboxHello`, `Want`, `AgentCommand`, `PROTOCOL`, `KIT_UPDATE` (`kit.update`, 15.1) – the messages of 15.1 as serde types |
 | `ipc` | `pipe_name(id)` · `Server::bind(id)` (`AlreadyExists` = runs already) · `Server::accept()` · `connect(id)` · `connect_wait(id, timeout)` · `exists(id)` · `Conn::{send, send_line, read, read_line, close}` · `TOOLBOX` · `sandbox()` |
-| `ui` | **Look**: `theme(ctx, theme, zoom)` · `theme_with(ctx, theme, zoom, Density)` · `THEMES` · `ACCENT`, `GOOD`, `WARN`, `BAD`, for a light ground `ACCENT_ON_LIGHT`, `GOOD_ON_LIGHT`, `WARN_ON_LIGHT`, `BAD_ON_LIGHT` · `accent(ui)`, `good`, `warn`, `bad`, `muted`, `health_color(ui, Health)` · the grounds `card_fill(ui)`, `side_fill`, `chosen_fill`, `notice_bad_fill`, `notice_info_fill`, `notice_warn_fill`, `primary_fill`, `primary_hover_fill`, `danger_fill`, `danger_hover_fill`, `danger_border`, `switch_off_fill`, `switch_on_fill` · **Widgets** (section 7): `toggle(ui, &mut on, label)` · `button(ui, label, Rank)` · `status_line(ui, Shape, Tone, text)` · `notice(ui, Tone, text, add)` · `more_menu(ui, add)` · `ask(ctx, &Question) -> Option<bool>` – call it in every frame until it answers · `tab_bar(ui, labels, chosen)` · `segmented(ui, salt, choices, chosen)` · `section(ui, title, salt, add)` / `section_folded(…, open, add)` · `bar_button(ui, text, chosen)` · `heading(ui, text)`, `hint(ui, text)`, `caption(ui, text)` / `caption_galley` · `program_icon_tile(ui, id, name, exe, stamp, side)` – reads the icon on a thread of its own; `load_icons_directly(ctx)` for tests · **Keyboard**: `focus_frame(ctx)` · `page_scroll(ui, add)` · **Frame** (4.4; under its own name `ui::frame::…`): `describe(&Facts, Host) -> Frame` – what is to be shown, as data · `show(ui, &Facts, Host) -> Vec<Event>` – draws it and says what the user wants; `Remove` comes after yes · `Facts` (`Default`: a stopped kit program), `Paths`, `Host`, `Kind`, `Run`, `Autostart`, `PageState`, `Event`; `Frame { status, main, menu, notices, switches }` with `Status::line()` · **Page**: `PageView::show(ui, &Page) -> Vec<Command>` – inside `push_id(<the program's id>)` · `PageView::leave() -> Vec<Command>` – before another page is shown or the window closes: what was typed and not sent yet · **Messages**: `Toast::{show, ui}` · `link_target(&response, target)` / `hovered_target(ctx)` – the bottom bar · **Window**: `viewport(title)` – how every window starts out · `viewport_remembered(title, size, file) -> (ViewportBuilder, WindowPlace)` – where it was closed, else in the corner · `WindowPlace::settle(ctx)` once it exists, `::note(ctx)` in every `App::logic`, `::write()` in `App::on_exit` · `viewport_in_corner(title, size)` / `bottom_right(size)` – at the bottom right of the screen the mouse is on · `system_scale()` · `work_area(x, y)` · `use_program_icon()` · `no_window(title, error)` – the message when OpenGL is missing |
+| `ui` | **Look**: `theme(ctx, theme, zoom)` · `theme_with(ctx, theme, zoom, Density)` · `THEMES` · `ACCENT`, `GOOD`, `WARN`, `BAD`, for a light ground `ACCENT_ON_LIGHT`, `GOOD_ON_LIGHT`, `WARN_ON_LIGHT`, `BAD_ON_LIGHT` · `accent(ui)`, `good`, `warn`, `bad`, `muted`, `health_color(ui, Health)` · the grounds `card_fill(ui)`, `side_fill`, `chosen_fill`, `notice_bad_fill`, `notice_info_fill`, `notice_warn_fill`, `primary_fill`, `primary_hover_fill`, `danger_fill`, `danger_hover_fill`, `danger_border`, `switch_off_fill`, `switch_on_fill` · **Widgets** (section 7): `toggle(ui, &mut on, label)` · `button(ui, label, Rank)` · `status_line(ui, Shape, Tone, text)` · `notice(ui, Tone, text, add)` · `more_menu(ui, add)` · `ask(ctx, &Question) -> Option<bool>` – call it in every frame until it answers · `tab_bar(ui, labels, chosen)` · `segmented(ui, salt, choices, chosen)` · `section(ui, title, salt, add)` / `section_folded(…, open, add)` · `bar_button(ui, text, chosen)` (unused, section 7) · `heading(ui, text)`, `hint(ui, text)`, `caption(ui, text)` / `caption_galley` · `program_icon_tile(ui, id, name, exe, stamp, side)` – reads the icon on a thread of its own; `load_icons_directly(ctx)` for tests · **Keyboard**: `focus_frame(ctx)` · `page_scroll(ui, add)` · **Frame** (4.4; under its own name `ui::frame::…`): `describe(&Facts, Host) -> Frame` – what is to be shown, as data · `show(ui, &Facts, Host) -> Vec<Event>` – draws it and says what the user wants; `Remove` comes after yes · `Facts` (`Default`: a stopped kit program), `Paths`, `Host`, `Kind`, `Run`, `Autostart`, `PageState`, `Event`; `Frame { status, main, menu, notices, switches }` with `Status::line()` · **Page**: `PageView::show(ui, &Page) -> Vec<Command>` – inside `push_id(<the program's id>)` · `PageView::leave() -> Vec<Command>` – before another page is shown or the window closes: what was typed and not sent yet · **Messages**: `Toast::{show, ui}` · `link_target(&response, target)` / `hovered_target(ctx)` – the bottom bar · **Window**: `viewport(title)` – how every window starts out · `viewport_remembered(title, size, file) -> (ViewportBuilder, WindowPlace)` – where it was closed, else in the corner · `WindowPlace::settle(ctx)` once it exists, `::note(ctx)` in every `App::logic`, `::write()` in `App::on_exit` · `viewport_in_corner(title, size)` / `bottom_right(size)` – at the bottom right of the screen the mouse is on · `system_scale()` · `work_area(x, y)` · `use_program_icon()` · `no_window(title, error)` – the message when OpenGL is missing |
 | `icon` | `exe_icon(path, px) -> Option<Vec<u8>>` – the icon in an exe as `px`×`px` RGBA, `None` if it has none; the exe is only mapped as data, a damaged file does no harm. Reads the file, so not for the thread that draws |
 | `tray` | `create(handler) -> Waker` · `run_loop()` · `Tray::{set_icon(uid, Icon, tip), remove_icon, quit}` – setting what an icon shows already costs nothing · `Tray::left(uid)` – where an icon stands in the taskbar (`None` in the overflow) · `Icon::{Program, Text(text, color, stripe), Logo(text, color)}` · `program_icon(size)` · `text_icon(text, color, stripe)` · `logo_icon(text, color)` – the program's icon small with one character beside it · `health_color(Health)` – the colour of a live display (not that of `ui`) · `Event::{LeftClick(uid), Menu, Chosen, Wake, EndSession}` (Windows ends the session – save now), `Item` · `forget(uid)` – removes an icon at once from any thread, for a process about to end (otherwise it stays until the mouse passes over it) |
-| `process` | `Job::{create, open, spawn, active_processes, terminate}` · `job_name(id)` · `spawn(exe, args)` – without a console window · `open(target)` – a file, a folder, an address · `copy_text(text)` – the clipboard, for a page's "Copy" button · `wait_exit(pid, timeout)` · `running(exe) -> pids` · `runs_from(pid, exe) -> Option<bool>` – does it run from this file, or from one that was renamed aside (section 5) · `quote(arg)` · `run_task(name)` – a scheduled task, through `schtasks /run` (M4) · `efficiency_mode(on)` – Windows 11's efficiency mode and idle priority for this process (M4) |
+| `process` | `Job::{create, open, spawn, active_processes, terminate}` · `job_name(id)` · `spawn(exe, args)` – without a console window · `open(target)` – a file, a folder, an address · `copy_text(text)` – the clipboard, for a page's "Copy" button · `wait_exit(pid, timeout)` · `running(exe) -> pids` · `runs_from(pid, exe) -> Option<bool>` – does it run from this file, or from one that was renamed aside (section 5); a junction on the way does not count · `quote(arg)` · `run_task(name)` – a scheduled task, through `schtasks /run` (M4) · `efficiency_mode(on)` – Windows 11's efficiency mode and idle priority for this process (M4) |
 | `i18n` | `t!("id")`, `t!("id", name = value)` · `texts!()` – loads the program's `assets\i18n.json` · `LANGUAGES` · `set_language(lang)` · `language()` · `system_language()` · `check_ids(crate_dir)` for the test |
 | `manifest` | `Manifest::parse(json)` · `Manifest::read(folder)` (`dist\program.json`, else `program.json`) · `Manifest::find(folder)` – the folder or one level below it · `Manifest::kind() -> Script/Kit/Exe` (a manifest without `run` and `exe` is refused) · `Text::{get(lang), key()}` · `ScriptOption` |
 | `build` | `build::manifest()` for `build.rs` (15.4): `program.json`, the facts for `meta!()`, and the resource with icon, name and version – written by hand as a `.res` file, so no resource compiler has to be installed |

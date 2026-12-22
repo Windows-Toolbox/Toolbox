@@ -141,6 +141,12 @@ pub(super) fn greet<P: Program>(g: &mut Inner<P>, conn: &Arc<Conn>, hello: Toolb
     if shows && look != g.look {
         i18n::set_language(&look.language);
         g.settings.set_extra(LOOK_KEY, serde_json::to_value(&look).unwrap_or_default());
+        // The program's own window, if one is open: it would else go on with the old look, and with its next change make it
+        // everybody's again. Not to whoever says it: he may have changed it once more by then.
+        let news = State::Look { language: look.language.clone(), theme: look.theme.clone(), zoom: look.zoom };
+        for c in g.clients.iter().filter(|c| c.want.contains(&Want::Look) && !Arc::ptr_eq(&c.conn, conn)) {
+            c.send(&news);
+        }
         g.look = look;
         g.save_due = Some(Instant::now() + SAVE_DELAY);
     }
@@ -384,6 +390,36 @@ mod tests {
         assert_eq!(theme(&second), "light");
         hello(&toolbox, "dark", vec![Want::Page]);
         assert_eq!(theme(&toolbox), "dark", "the Toolbox still does");
+    }
+
+    /// The program's own window hears what a Toolbox says about the look – and nobody else does, least of all who said it.
+    #[test]
+    fn the_programs_window_hears_of_another_look() {
+        let p = Running::new("news");
+        let hello = |c: &Conn, theme: &str, zoom: f32, want: Vec<Want>| c.send(&Command::Hello(ToolboxHello { language: "xx".into(), theme: theme.into(), zoom, want, ..Default::default() })).unwrap();
+        // What was said about the look until the answer to a press.
+        let looks = |c: &Conn| {
+            press(c, "log", false);
+            let mut looks = vec![];
+            loop {
+                match c.read().expect("the pipe closed") {
+                    State::Look { theme, zoom, .. } => looks.push((theme, zoom)),
+                    State::Toast { .. } => return looks,
+                    _ => {}
+                }
+            }
+        };
+        let window = p.connect(vec![Want::Page, Want::Status, Want::Look]);
+        let toolbox = p.connect(vec![Want::Page]);
+        assert_eq!((looks(&window), looks(&toolbox)), (vec![], vec![]), "nothing has changed");
+        hello(&toolbox, "light", 1.5, vec![Want::Page]);
+        assert_eq!((looks(&toolbox), looks(&window)), (vec![], vec![("light".to_string(), 1.5)]));
+        // Every connection has a thread of its own: only the answer says that it was heard.
+        hello(&toolbox, "light", 1.5, vec![Want::Page]);
+        assert_eq!((looks(&toolbox), looks(&window)), (vec![], vec![]), "the same again");
+        hello(&window, "dark", 1.0, vec![Want::Page, Want::Look]);
+        assert_eq!((looks(&window), looks(&toolbox)), (vec![], vec![]), "its own change");
+        p.ran();
     }
 
     /// The kit looks for the update itself. This program names no repository, so all it has to say is a message – which

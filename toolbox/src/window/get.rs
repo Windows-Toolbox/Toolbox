@@ -39,7 +39,7 @@ impl App {
     /// "Update all", if something can be updated, and how far each update is – also one that was started elsewhere.
     fn updates(&mut self, ui: &mut egui::Ui, library: &Library, busy: bool) {
         let language = i18n::language();
-        let updatable = library.programs.iter().any(|e| e.target().updatable() == Updatable::Yes);
+        let updatable = library.programs.iter().any(|e| e.updatable() == Updatable::Yes);
         // What is being got is not on the list yet; how far that is stands at its offer.
         let mut steps: Vec<String> = library.updating.iter().filter_map(|(id, step)| updated(library, id, &language).map(|name| format!("{name}: {}", facts::step_text(step)))).collect();
         steps.sort();
@@ -113,8 +113,7 @@ fn updated<'a>(library: &'a Library, id: &str, language: &str) -> Option<&'a str
 /// The room at the right of every program: enough for each word that can stand there, so that no text is wrapped anew
 /// when "Get" becomes a step.
 fn state_width(ui: &egui::Ui, library: &Library) -> f32 {
-    let usual = [Updating::Checking, Updating::Downloading("10.10.10".into()), Updating::Installing("10.10.10".into())];
-    let steps = usual.iter().chain(library.updating.values()).map(facts::step_text);
+    let steps = facts::usual_steps().into_iter().chain(library.updating.values().map(facts::step_text));
     let font = TextStyle::Body.resolve(ui.style());
     let words = steps.map(|text| ui.painter().layout_no_wrap(text, font.clone(), egui::Color32::PLACEHOLDER).size().x).fold(0.0, f32::max);
     (words + ui.spacing().interact_size.y + ui.spacing().item_spacing.x).ceil()

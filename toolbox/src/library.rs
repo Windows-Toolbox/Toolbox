@@ -80,8 +80,9 @@ pub struct Run {
     pub gave_up: bool,
 }
 
-/// What lies in a program's folder, as far as its page shows it. Looked at only while a window is open, and never under
-/// the agent's lock: a folder may lie on a drive that takes its time (`agent::look_at_files`).
+/// What the disk says about a program, as far as the window shows it. Looked at only while a window is open, and neither
+/// under the agent's lock nor by the window itself: a folder may lie on a drive that takes its time
+/// (`agent::look_at_files`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(default)]
 pub struct Files {
@@ -97,6 +98,11 @@ pub struct Files {
     pub log: bool,
     /// … and a settings file (`backup::settings_file`).
     pub settings: bool,
+    /// It is built on this PC (`Updatable::Built`).
+    pub built: bool,
+    /// What Windows starts instead of this copy (`Entry::autostart_is_mine`) – the one thing that is also said when the
+    /// folder cannot be reached.
+    pub other_copy: Option<PathBuf>,
 }
 
 /// Where a program stands in the window.
@@ -180,13 +186,8 @@ impl Entry {
         changed
     }
 
-    /// On means: Windows starts **this** copy. An entry that starts another copy, or one Windows switched off,
-    /// is off here – switching on makes it start this one.
-    pub fn autostart_on(&self) -> bool {
-        self.autostart.as_ref().is_some_and(|a| a.state == Autostart::On && self.autostart_is_mine())
-    }
-
-    /// The entry names this copy's exe – or an exe that is gone (a moved folder, repaired at the next start).
+    /// The entry names this copy's exe – or an exe that is gone (a moved folder, repaired at the next start). Looks at the
+    /// disk; the window goes by `Files::other_copy`.
     pub fn autostart_is_mine(&self) -> bool {
         match (self.autostart.as_ref().and_then(|a| a.target.as_ref()), self.exe()) {
             (Some(target), Some(exe)) => !target.exists() || same_file(target, &exe),
@@ -213,8 +214,10 @@ impl Entry {
     /// Looks at its files (`Files`). Slow if the drive is: never call it under the agent's lock.
     pub fn look(&self) -> Files {
         let reachable = || self.home.is_dir();
+        let noted = self.autostart.as_ref().and_then(|a| a.target.clone());
+        let unknown = Files { other_copy: noted.filter(|_| !self.autostart_is_mine()), ..Default::default() };
         if !reachable() {
-            return Files::default();
+            return unknown;
         }
         let gone = |file: PathBuf| std::fs::metadata(file).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
         let files = Files {
@@ -225,9 +228,11 @@ impl Entry {
             readme: self.readme(),
             log: self.log().is_file(),
             settings: crate::backup::settings_file(self).is_file(),
+            built: kit::update::developer_copy(&self.home),
+            other_copy: unknown.other_copy.clone(),
         };
         // A drive that went away in between makes everything look missing.
-        if reachable() { files } else { Files::default() }
+        if reachable() { files } else { unknown }
     }
 
     /// `show` opens or brings forward a window of its own (only a kit program hears `show`).
@@ -359,7 +364,9 @@ pub const OWN_ID: &str = "toolbox";
 
 // ---------- updates ----------
 
-/// How far an update is (DESIGN.md 9) – shown on the program's page instead of its Update button.
+/// How far an update is (DESIGN.md 9). Its text (`window::facts::step_text`) stands on the program's page in place of the
+/// main button, in the bar at the left and on the Overview's card instead of the status, and in "Get programs": it has
+/// to be short, the bar and the card cut it.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "step", content = "version", rename_all = "snake_case")]
 pub enum Updating {
@@ -398,8 +405,14 @@ impl Target {
         Target { id: manifest.id.clone(), name: manifest.name.clone(), home: home.to_path_buf(), version: manifest.version.clone(), repository: manifest.repository.clone(), key: manifest.update_key.clone() }
     }
 
+    /// The manifest says where its releases are and with which key they are signed.
+    pub fn has_source(&self) -> bool {
+        self.repository.is_some() && self.key.is_some()
+    }
+
+    /// Looks at the disk; the window has `Entry::updatable`.
     pub fn updatable(&self) -> Updatable {
-        if self.repository.is_none() || self.key.is_none() {
+        if !self.has_source() {
             Updatable::No
         } else if kit::update::developer_copy(&self.home) {
             Updatable::Built
@@ -412,6 +425,16 @@ impl Target {
 impl Entry {
     pub fn target(&self) -> Target {
         Target::of(&self.manifest, &self.home)
+    }
+
+    /// As far as the agent has seen (`Files`) – not at all before it has looked. The agent itself looks again before it
+    /// updates.
+    pub fn updatable(&self) -> Updatable {
+        match (self.target().has_source() && self.files.looked, self.files.built) {
+            (false, _) => Updatable::No,
+            (true, true) => Updatable::Built,
+            (true, false) => Updatable::Yes,
+        }
     }
 }
 
@@ -589,8 +612,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// "Start with Windows" is on only for an entry that starts this copy (or an exe that is gone – a moved
-    /// folder, repaired at the program's next start) and that Windows has not switched off.
+    /// "Start with Windows" belongs to this copy only if the entry starts it – or an exe that is gone (a moved folder,
+    /// repaired at the program's next start).
     #[test]
     fn whose_autostart_entry_it_is() {
         let dir = temp("autostart");
@@ -599,16 +622,16 @@ mod tests {
         let mut e = Entry { stored: String::new(), folder: dir.clone(), home: dir.clone(), kind: manifest.kind(), manifest, options: BTreeMap::new(), run: Run::default(), autostart: None, files: Files::default() };
         assert!(e.has_autostart());
         let noted = |state, target: PathBuf| Some(autostart::Entry { state, target: Some(target) });
-        assert!(!e.autostart_on() && !e.autostart_is_mine(), "nothing noted");
+        assert!(!e.autostart_is_mine(), "nothing noted");
         // Written another way: the same file.
         e.autostart = noted(Autostart::On, dir.join(".").join("P.exe"));
-        assert!(e.autostart_on());
+        assert!(e.autostart_is_mine());
         e.autostart = noted(Autostart::DisabledByWindows, dir.join("P.exe"));
-        assert!(!e.autostart_on() && e.autostart_is_mine());
+        assert!(e.autostart_is_mine(), "switched off by Windows");
         e.autostart = noted(Autostart::On, PathBuf::from(r"C:\No Such Folder\P.exe"));
-        assert!(e.autostart_on(), "an exe that is gone counts as this one");
+        assert!(e.autostart_is_mine(), "an exe that is gone counts as this one");
         e.autostart = noted(Autostart::On, std::env::current_exe().unwrap());
-        assert!(!e.autostart_on() && !e.autostart_is_mine(), "another copy's entry");
+        assert!(!e.autostart_is_mine(), "another copy's entry");
         // Only background kit programs have the switch.
         let script = Manifest::parse(r#"{"id":"s","name":"S","run":"s.ps1"}"#).unwrap();
         let mut s = Entry { kind: script.kind(), manifest: script, autostart: None, ..e.clone() };
@@ -670,11 +693,27 @@ mod tests {
         write(root.join("P/data/log.txt"), "");
         write(root.join("P/data/settings.json"), "{}");
         std::fs::remove_file(root.join("S/s.ps1")).unwrap();
-        assert_eq!(programs[0].look(), Files { looked: true, exe: seen.exe, start_missing: false, readme: Some(root.join("P/README.md")), log: true, settings: true });
+        assert_eq!(programs[0].look(), Files { looked: true, exe: seen.exe, start_missing: false, readme: Some(root.join("P/README.md")), log: true, settings: true, ..Default::default() });
         assert!(programs[1].look().start_missing);
         std::fs::remove_file(root.join("P/P.exe")).unwrap();
         let deleted = programs[0].look();
         assert!(deleted.looked && deleted.start_missing && deleted.exe.is_none());
+
+        // Built here, and whose exe Windows starts: the window asks nobody else.
+        write(root.join("S/Cargo.toml"), "");
+        assert!(programs[1].look().built && !programs[0].look().built);
+        let source = |e: &mut Entry| (e.manifest.repository, e.manifest.update_key) = (Some("o/r".into()), Some("k".into()));
+        programs.iter_mut().for_each(source);
+        assert_eq!(programs[1].updatable(), Updatable::No, "nobody has looked");
+        programs[1].files = programs[1].look();
+        assert_eq!(programs[1].updatable(), Updatable::Built);
+        assert_eq!(Entry { files: programs[0].look(), ..programs[0].clone() }.updatable(), Updatable::Yes);
+        let me = std::env::current_exe().unwrap();
+        let noted = |target: &Path| Entry { autostart: Some(autostart::Entry { state: Autostart::On, target: Some(target.into()) }), ..programs[0].clone() };
+        assert_eq!(noted(&me).look().other_copy, Some(me.clone()));
+        assert_eq!(noted(&root.join("P/P.exe")).look().other_copy, None, "its own");
+        let away = Entry { home: root.join("Gone"), ..noted(&me) };
+        assert_eq!(away.look(), Files { other_copy: Some(me), ..Default::default() }, "also when its folder is gone");
 
         // Read again, what was seen stays – but not for the same program in another folder.
         programs[0].files = deleted.clone();

@@ -457,8 +457,8 @@ fn the_golden_manifests_are_of_the_three_kinds() {
     assert_eq!(kinds, [Kind::Exe, Kind::Kit, Kind::Script], "exe, kit, script");
 }
 
-/// The files hold every variant there is. Without `_` in the lists: a new variant does not compile until it is named
-/// here – then add a golden file of its own for it, and leave the others alone.
+/// The files hold every variant v1.0.1 has. Without `_` in the lists: a new variant does not compile until it is named
+/// here – then add a test of its own below, under "What came after v1.0.1", and leave the files alone.
 #[test]
 fn the_golden_files_hold_every_variant() {
     fn blocks(list: &[Block], seen: &mut BTreeSet<&'static str>) {
@@ -497,6 +497,7 @@ fn the_golden_files_hold_every_variant() {
             State::Page(_) => "page",
             State::Tray(_) => "tray",
             State::Toast { .. } => "toast",
+            State::Look { .. } => panic!("v1.0.1 did not know it"),
             State::Bye => "bye",
             State::Unknown => "unknown",
         })
@@ -630,6 +631,23 @@ fn the_old_versions_read_a_confirmed_action() {
     let (v1_0_0, v1_0_1) = old_reads_command(&line);
     let plain = json!({"type": "action", "name": "delete"});
     assert_eq!((found(&v1_0_0.unwrap()), found(&v1_0_1.unwrap())), (plain.clone(), plain));
+}
+
+/// The program's own window asks for the look and is told; a kit and a Toolbox of 1.0.x read past both.
+#[test]
+fn the_old_versions_read_past_the_look() {
+    let line = serde_json::to_string(&State::Look { language: "de".into(), theme: "light".into(), zoom: 1.5 }).unwrap();
+    assert_eq!(line, r#"{"type":"look","language":"de","theme":"light","zoom":1.5}"#);
+    let (v1_0_0, v1_0_1) = old_reads_state(&line);
+    let unknown = json!({"type": "unknown"});
+    assert_eq!((found(&v1_0_0.unwrap()), found(&v1_0_1.unwrap())), (unknown.clone(), unknown));
+
+    let hello = |want| Command::Hello(ToolboxHello { want, ..ToolboxHello::default() });
+    let line = serde_json::to_string(&hello(vec![Want::Page, Want::Look])).unwrap();
+    assert!(line.contains(r#""want":["page","look"]"#), "{line}");
+    let (v1_0_0, v1_0_1) = old_reads_command(&line);
+    let rest = found(&hello(vec![Want::Page, Want::Unknown]));
+    assert_eq!((found(&v1_0_0.unwrap()), found(&v1_0_1.unwrap())), (rest.clone(), rest));
 }
 
 /// `window` is a field like any later one to the old versions: kept, without effect.

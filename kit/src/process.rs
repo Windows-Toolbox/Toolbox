@@ -281,9 +281,21 @@ pub fn running(exe: &Path) -> Vec<u32> {
 
 /// Does process `pid` run the file `exe` is now? `Some(false)`: it runs another file – an older build that was
 /// renamed to make way (`build.ps1`, an update: `X.<time>.old.exe`) while the new one took its name. Windows
-/// reports a running exe under its new name after a rename. `None`: the process is not there (or not readable).
+/// reports a running exe under its new name after a rename. Which way the path takes does not count: Windows says where
+/// the file really lies, while `current_exe` keeps the junction a program was started through (found 2026-12-22).
+/// `None`: the process is not there, or one of the two cannot be read.
 pub fn runs_from(pid: u32, exe: &Path) -> Option<bool> {
-    image_path(pid).map(|p| p.trim_start_matches(r"\\?\") == normalise(exe))
+    let runs = image_path(pid)?;
+    if runs.trim_start_matches(r"\\?\") == normalise(exe) {
+        return Some(true);
+    }
+    // Only now the disk is asked.
+    match std::fs::canonicalize(exe) {
+        Ok(exe) => std::fs::canonicalize(runs).ok().map(|runs| runs == exe),
+        // It runs, so its own file is there: this one is another.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
 }
 
 fn normalise(path: &Path) -> String {
@@ -316,6 +328,25 @@ mod tests {
         assert_eq!(runs_from(std::process::id(), &me), Some(true));
         assert_eq!(runs_from(std::process::id(), &me.with_file_name("other.exe")), Some(false));
         assert_eq!(runs_from(u32::MAX - 3, &me), None);
+    }
+
+    /// A folder can be reached through a junction: the same file, another path.
+    #[test]
+    fn a_process_and_its_exe_through_a_junction() {
+        let me = std::env::current_exe().unwrap();
+        let link = std::env::temp_dir().join(format!("kit-junction-{}", std::process::id()));
+        // `mklink` belongs to cmd, and a junction needs no admin rights.
+        let made = std::process::Command::new("cmd.exe").args(["/d", "/c", "mklink", "/J"]).arg(&link).arg(me.parent().unwrap()).output().unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let same = runs_from(std::process::id(), &link.join(me.file_name().unwrap()));
+        let other = std::fs::read_dir(&link).unwrap().map(|f| f.unwrap().path()).find(|f| f.is_file() && f.file_name() != me.file_name());
+        let other = other.map(|f| runs_from(std::process::id(), &f));
+        let gone = runs_from(std::process::id(), &link.join("other.exe"));
+        // Takes the junction away, not what lies behind it.
+        std::fs::remove_dir(&link).unwrap();
+        assert!(me.is_file());
+        assert_eq!((same, gone), (Some(true), Some(false)));
+        assert!(other.is_none_or(|o| o == Some(false)), "{other:?}");
     }
 
     #[test]

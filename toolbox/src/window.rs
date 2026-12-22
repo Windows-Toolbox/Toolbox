@@ -98,6 +98,7 @@ struct App {
     toast: Toast,
     /// A file dialog is open.
     picking: Arc<AtomicBool>,
+    side: side::State,
     home: home::State,
     program: program::State,
     get: get::State,
@@ -166,6 +167,7 @@ impl App {
             older_agent: None,
             toast: Toast::default(),
             picking: Arc::default(),
+            side: Default::default(),
             home: Default::default(),
             program: Default::default(),
             get: Default::default(),
@@ -241,8 +243,9 @@ impl App {
         }
     }
 
-    /// Takes what the reader threads brought. `None` until the first library is there.
-    fn take_news(&mut self, ctx: &egui::Context) -> Option<Arc<Library>> {
+    /// Takes what the reader threads brought. `None` until the first library is there. `true`: language, theme and size
+    /// were taken from it just now – with the first one, and after an import.
+    fn take_news(&mut self, ctx: &egui::Context) -> Option<(Arc<Library>, bool)> {
         let mut s = lock(&self.shared);
         for (text, error) in s.toasts.drain(..) {
             self.toast.show(text, error);
@@ -266,7 +269,8 @@ impl App {
         };
         drop(s);
 
-        if self.look.is_none() {
+        let new_look = self.look.is_none();
+        if new_look {
             let settings = &library.settings;
             self.look = Some(Look { language: settings.language.clone(), theme: settings.theme.clone(), zoom: settings.zoom });
             self.zoom_exact = settings.zoom;
@@ -293,7 +297,7 @@ impl App {
         if matches!(&self.place, Place::Program(id) if !listed(id)) {
             self.place = Place::Overview;
         }
-        Some(library)
+        Some((library, new_look))
     }
 }
 
@@ -321,13 +325,12 @@ impl App {
             ui::use_program_icon();
         }
         ui::focus_frame(&ctx);
-        let new_look = self.look.is_none();
-        let Some(library) = self.take_news(&ctx) else {
+        let Some((library, new_look)) = self.take_news(&ctx) else {
             egui::CentralPanel::default().show(ui, |ui| ui.spinner());
             return;
         };
         // The size from the settings counts from the next frame on: until then it would look as if the user had changed it,
-        // and "Size …" would take the place of the first message.
+        // and "Size …" would take the place of the message that came along.
         if !new_look {
             self.zoom(&ctx);
         }

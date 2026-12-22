@@ -234,7 +234,9 @@ pub fn section_folded<R>(ui: &mut egui::Ui, title: &str, salt: impl std::hash::H
     egui::CollapsingHeader::new(heading).id_salt(salt).default_open(open).show(ui, add).body_returned
 }
 
-/// A button of the bar at the top of a window – the editor's module bar: bigger than the others, blue while chosen.
+/// A button of a bar at the top of a window, as the editor's module bar was: bigger than the others, blue while chosen.
+/// Nothing uses it any more (2026-12-22) – the Toolbox has a bar at the left instead. It stays only because every name in
+/// `kit::ui` does; a new window takes `tab_bar` or `button`.
 pub fn bar_button(ui: &mut egui::Ui, text: impl Into<String>, chosen: bool) -> egui::Response {
     ui.add(egui::Button::new(RichText::new(text).size(16.0)).selected(chosen).min_size(egui::vec2(0.0, 32.0)))
 }
@@ -392,8 +394,10 @@ pub(crate) mod testing {
             self.nodes().map(|(_, n)| name_of(n).to_string()).filter(|n| !n.is_empty()).collect()
         }
 
+        /// Where the widget with this name is. A dialog is named after its heading and has no place of its own; which of the
+        /// two comes first is by chance.
         pub fn place(&self, name: &str) -> Rect {
-            bounds(self.named(name))
+            bounds(self.nodes().map(|(_, n)| n).find(|n| name_of(n) == name && n.bounds().is_some()).unwrap_or_else(|| panic!("no {name:?}")))
         }
 
         pub fn place_of(&self, role: Role) -> Rect {

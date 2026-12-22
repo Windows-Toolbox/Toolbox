@@ -331,11 +331,9 @@ fn a_question_does_not_outlive_its_program_or_its_place() {
 /// lies is said, why a folder shows none, and which copy is built here.
 #[test]
 fn the_folders_of_the_list() {
-    let sources = std::env::temp_dir().join(format!("toolbox-settings-built-{}", std::process::id()));
-    std::fs::create_dir_all(sources.join("dist")).unwrap();
-    std::fs::write(sources.join("Cargo.toml"), "").unwrap();
     let json = r#"{"id":"built","name":"Built","exe":"B.exe","repository":"o/r","update_key":"k"}"#;
-    let built = entry(&sources.join("dist").to_string_lossy(), json, Run { running: Some(false), ..Default::default() });
+    let mut built = entry("C:\\Nowhere\\Built\\dist", json, Run { running: Some(false), ..Default::default() });
+    (built.files.looked, built.files.built) = (true, true);
     let lost = |folder: &str, problem| Missing { stored: folder.into(), folder: folder.into(), problem };
     let missing = vec![lost("C:\\Gone", Problem::NotFound), lost("C:\\Bad", Problem::Broken("line 3".into())), lost("C:\\Twice", Problem::SameId("Game".into()))];
     let (mut h, _agent) = settings("settings_folders", Library { missing, ..library([collection(), vec![built]].concat()) });
@@ -356,7 +354,29 @@ fn the_folders_of_the_list() {
     h.state().picking.store(true, Ordering::SeqCst);
     h.run_steps(2);
     assert_eq!(grey(&h), [true; 3]);
-    std::fs::remove_dir_all(&sources).ok();
+}
+
+/// The agent says what did not work, and right after it that the settings are others now. "Size 150 %" would take the place
+/// of that message: the new size counts from the next frame on.
+#[test]
+fn what_an_import_says_stays_when_the_size_changes() {
+    const FAILED: &str = "Game could not be restored";
+    let (mut h, agent) = open("settings_import_size", HIGH, library(collection()), None);
+    {
+        let shared = h.state().shared.clone();
+        let mut s = lock(&shared);
+        s.toasts.push((FAILED.into(), true));
+        Arc::make_mut(s.library.as_mut().unwrap()).settings.zoom = 1.5;
+        s.imported = true;
+    }
+    for _ in 0..4 {
+        h.run_steps(1);
+        assert!(says(&h, FAILED) && !says(&h, "Size 1"));
+    }
+    assert_eq!((h.ctx.zoom_factor(), h.state().look.as_ref().unwrap().zoom), (1.5, 1.5));
+    std::thread::sleep(Duration::from_millis(450));
+    h.run_steps(2);
+    assert!(says(&h, FAILED) && silent(&h, &agent), "nobody has changed anything");
 }
 
 /// After an import, language, theme and size come from the library again.

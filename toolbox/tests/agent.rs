@@ -537,7 +537,7 @@ fn a_second_start_ends_at_once() {
 }
 
 /// What the Toolbox itself puts into Windows (DESIGN.md 8, 9): its own "Start with Windows" and the Start menu
-/// shortcut, switched on and off from the gear; Clean up lists only what belongs to no program any more, and a
+/// shortcut, switched on and off from the settings; Clean up lists only what belongs to no program any more, and a
 /// moved program's entry is pointed at its new place instead. In the sandbox the Run key lies where Windows does
 /// not look and the shortcut lies in the test's folder.
 #[test]
@@ -578,7 +578,7 @@ fn the_toolbox_in_windows() {
     assert_eq!(autostart::state("fake_deleted"), Autostart::Off);
     assert_eq!(autostart::state("toolbox"), Autostart::On, "Clean up leaves what belongs to a program");
 
-    // Uninstall all lists everything; then both switches off again from the gear.
+    // Uninstall all lists everything; then both switches off again from the settings.
     window.send(&json!({"type": "traces", "everything": true})).unwrap();
     let all = until(&window, |told| (told["type"] == "traces").then(|| told["traces"].clone()));
     let kinds: Vec<String> = all.as_array().unwrap().iter().map(|t| format!("{}:{}", t["kind"].as_str().unwrap(), t["id"].as_str().unwrap_or("lnk"))).collect();

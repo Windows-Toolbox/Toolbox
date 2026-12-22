@@ -39,6 +39,8 @@ struct News {
     hello: Option<(String, u32)>,
     page: Option<Page>,
     status: Option<Status>,
+    /// A Toolbox has changed language, colours or size.
+    look: Option<Look>,
     /// Text, and whether it is an error.
     toasts: Vec<(String, bool)>,
     /// The background has ended (`bye`, or the pipe broke): the window closes.
@@ -77,9 +79,11 @@ pub fn run(meta: &Meta, look: &Look) {
     }
 }
 
+const WANT: [Want; 3] = [Want::Page, Want::Status, Want::Look];
+
 /// What the window asks for, in which look. Sent again, the program remembers the look and sends everything anew.
 fn hello(look: &Look) -> Command {
-    Command::Hello(ToolboxHello { protocol: PROTOCOL, language: look.language.clone(), theme: look.theme.clone(), zoom: look.zoom, want: vec![Want::Page, Want::Status], exe: String::new() })
+    Command::Hello(ToolboxHello { protocol: PROTOCOL, language: look.language.clone(), theme: look.theme.clone(), zoom: look.zoom, want: WANT.to_vec(), exe: String::new() })
 }
 
 /// Reads what the background sends, on a thread of its own; every message repaints the window.
@@ -91,6 +95,7 @@ fn follow(conn: Arc<Conn>, news: Arc<Mutex<News>>, ctx: egui::Context) {
                 State::Hello { version, pid, .. } => n.hello = Some((version, pid)),
                 State::Page(page) => n.page = Some(page),
                 State::Status(status) => n.status = Some(status),
+                State::Look { language, theme, zoom } => n.look = Some(Look { language, theme, zoom }),
                 State::Toast { text, error } => n.toasts.push((text, error)),
                 State::Bye => break,
                 State::Tray(_) | State::Unknown => continue,
@@ -142,7 +147,10 @@ struct PageWindow {
     exe: PathBuf,
     /// Built on this PC: it lies in `dist\`, below its sources.
     built_here: bool,
+    /// What the program has: changed here, or by a Toolbox.
     look: Look,
+    /// It came from a Toolbox since the last frame, whose size does not count before the next one.
+    look_is_new: bool,
     conn: Arc<Conn>,
     news: Arc<Mutex<News>>,
     /// What the program has said so far. The version is that of the running process, not of the file.
@@ -173,6 +181,7 @@ impl PageWindow {
             exe: installed_exe(&meta),
             built_here: update::developer_copy(&app::program_dir()),
             look,
+            look_is_new: false,
             conn,
             news,
             version: String::new(),
@@ -203,6 +212,10 @@ impl PageWindow {
         }
         self.status = news.status.or(self.status.take());
         self.page = news.page.or(self.page.take());
+        if let Some(look) = news.look {
+            self.apply(ctx, look);
+            self.look_is_new = true;
+        }
         for (text, error) in news.toasts {
             self.toast.show(text, error);
         }
@@ -300,13 +313,14 @@ impl PageWindow {
             ui::use_program_icon();
         }
         ui::focus_frame(ui.ctx());
+        let look_is_new = std::mem::take(&mut self.look_is_new);
         // It comes with the first answer, before the page. Until then nobody knows whether the program works or not.
         let Some(status) = self.status.clone() else {
             egui::CentralPanel::default().show(ui, |ui| ui.spinner());
             return;
         };
         if !self.around.toolbox {
-            egui::Panel::bottom("look").show(ui, |ui| self.look_row(ui));
+            egui::Panel::bottom("look").show(ui, |ui| self.look_row(ui, look_is_new));
         }
         egui::CentralPanel::default().show(ui, |ui| {
             ui::page_scroll(ui, |ui| {
@@ -324,11 +338,11 @@ impl PageWindow {
     }
 
     /// Language, colours and size of the program, as long as no Toolbox says them.
-    fn look_row(&mut self, ui: &mut egui::Ui) {
+    fn look_row(&mut self, ui: &mut egui::Ui, look_is_new: bool) {
         let mut look = self.look.clone();
         // Ctrl with plus, minus and 0 is egui's own.
         let now = ui.ctx().zoom_factor();
-        if (now - look.zoom).abs() > 0.001 {
+        if !look_is_new && (now - look.zoom).abs() > 0.001 {
             look.zoom = now;
         }
         ui.add_space(4.0);
@@ -359,11 +373,15 @@ impl PageWindow {
             self.around.toolbox = true;
             return;
         }
+        self.send(vec![hello(&look)]);
+        self.apply(ctx, look);
+    }
+
+    fn apply(&mut self, ctx: &egui::Context, look: Look) {
         ui::theme(ctx, &look.theme, look.zoom);
         if i18n::set_language(&look.language) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.title()));
         }
-        self.send(vec![hello(&look)]);
         self.look = look;
     }
 
@@ -614,7 +632,7 @@ mod tests {
         let mut s = Stage::new(DEMO);
         s.window.around.readme = Some("R".into());
         let (folder, data) = (app::program_dir(), app::data_dir());
-        let hello = Command::Hello(ToolboxHello { language: "xx".into(), want: vec![Want::Page, Want::Status], ..ToolboxHello::default() });
+        let hello = Command::Hello(ToolboxHello { language: "xx".into(), want: WANT.to_vec(), ..ToolboxHello::default() });
         let cases = [
             (Event::Start, Does::Tell(Command::Start)),
             (Event::Stop, Does::Tell(Command::Stop)),
@@ -798,6 +816,33 @@ mod tests {
         s.draw(vec![]);
         assert!(!row(&s));
         drop(running);
+    }
+
+    /// What a Toolbox says while the window is open holds here too. Once it is gone, a change in the last row changes this one
+    /// thing and does not bring the old look back.
+    #[test]
+    fn the_look_of_a_toolbox_stays() {
+        for toolbox_still_runs in [true, false] {
+            let mut s = Stage::new(DEMO);
+            let mut running = Some(ipc::Server::bind(ipc::TOOLBOX).unwrap());
+            s.greet();
+            s.draw(vec![]);
+            if !toolbox_still_runs {
+                running = None;
+            }
+            s.say(State::Look { language: "xx".into(), theme: "light".into(), zoom: 1.5 });
+            // Also in the very frame that brings it nobody takes the size from before for a change of the user's.
+            for _ in 0..3 {
+                s.draw(vec![]);
+            }
+            assert_eq!((s.screen.ctx.theme(), s.screen.ctx.zoom_factor()), (egui::Theme::Light, 1.5));
+            assert_eq!(s.heard_all(), [], "the program knows");
+            drop(running);
+            s.say_status(true);
+            s.draw(vec![]);
+            s.press(&format!("{} +", t!("kit.look.size", percent = 150)));
+            assert_eq!(s.heard_all(), [look("light", 1.6, "xx")]);
+        }
     }
 
     /// The switch writes this copy's entry, and shows what somebody else changed once the window gets the focus.

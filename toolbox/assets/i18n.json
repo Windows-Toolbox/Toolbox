@@ -59,8 +59,8 @@
     "en": "Remove from the list"
   },
   "page.remove.hint": {
-    "de": "Nimmt das Programm nur von der Liste der Toolbox. Sein Ordner bleibt, wie er ist; mit „Programm hinzufügen…“ kommt es wieder dazu. Startete es mit Windows, tut es das danach nicht mehr.",
-    "en": "Only takes the program off the Toolbox's list. Its folder stays as it is; “Add program…” brings it back. If it started with Windows, it no longer does."
+    "de": "Nimmt das Programm nur von der Liste der Toolbox. Sein Ordner bleibt, wie er ist. Startete es mit Windows, tut es das danach nicht mehr. Zurückholen: Einstellungen → Für Entwickler → „Programm hinzufügen…“.",
+    "en": "Only takes the program off the Toolbox's list. Its folder stays as it is. If it started with Windows, it no longer does. To bring it back: Settings → For developers → “Add program…”."
   },
   "page.autostart.disabled": {
     "de": "In Windows abgeschaltet (Task-Manager → Autostart) – es startet nicht mit. Einschalten erlaubt es wieder.",

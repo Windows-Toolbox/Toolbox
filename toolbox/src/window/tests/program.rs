@@ -375,6 +375,7 @@ fn an_update_shows_its_step() {
     let mut monitor = hardware_monitor();
     monitor.manifest.repository = Some("o/r".into());
     monitor.manifest.update_key = Some(kit::update::KEY.into());
+    monitor.files.looked = true;
     let (mut h, _agent) = open_page("updating", SIZE, library(vec![monitor]), tabbed());
     assert!(menu(&mut h).contains(&"Update".to_string()));
     change(&mut h, |l| drop(l.updating.insert("hardware_monitor".into(), Updating::Downloading("1.0.4".into()))));
@@ -418,7 +419,7 @@ fn demo_background() -> Entry {
 fn no_page(h: &mut Window) {
     {
         let mut s = lock(&h.state().shared);
-        s.page = PageLink { id: s.page.id.clone(), serial: s.page.serial + 1, tries: 3, lost: Some(Instant::now()), ..Default::default() };
+        s.page = PageLink { id: s.page.id.clone(), serial: s.page.serial + 1, tries: 3, lost: Some(Instant::now()), ran: s.page.ran, ..Default::default() };
     }
     h.run_steps(4);
 }
@@ -432,6 +433,80 @@ fn a_page_that_does_not_come_can_be_asked_for_again() {
     click(&mut h, Role::Button, "Try again");
     assert!(lock(&h.state().shared).page.tries < 3);
     assert!(!says(&h, "The program did not send its page."));
+}
+
+/// The page of a program that does not run did not come. Then the program starts: now it can send it.
+#[test]
+fn a_program_that_starts_is_asked_for_its_page_again() {
+    const NO_PAGE: &str = "The program did not send its page.";
+    let id = format!("window_starts_{}", std::process::id());
+    let (mut h, _agent) = open("starts", SIZE, library(vec![Entry { run: stopped(), ..demo(&id) }]), Some(&id));
+    no_page(&mut h);
+    change(&mut h, |l| l.programs[0].run.text = "another status".into());
+    assert!(says(&h, NO_PAGE), "it still does not run");
+    let server = ipc::Server::bind(&id).unwrap();
+    change(&mut h, |l| l.programs[0].run = running(""));
+    assert!(!says(&h, NO_PAGE));
+    let program = server.accept().unwrap();
+    assert!(matches!(program.read::<Command>(), Some(Command::Hello(_))));
+    program.send(&State::Page(tabbed())).unwrap();
+    draw_until(&mut h, "its page does not arrive", |h| h.query_by_role_and_label(Role::Switch, "Control the fans").is_some());
+
+    // One that runs and sends nothing is not asked for ever.
+    no_page(&mut h);
+    change(&mut h, |l| l.programs[0].run = running("another status"));
+    assert!(says(&h, NO_PAGE));
+}
+
+/// An exe that Windows does not start: the notice says why, and names the log only if there is one. "Try again" forgets it.
+#[test]
+fn why_a_program_could_not_be_started_is_said() {
+    let dir = std::env::temp_dir().join(format!("toolbox-window-damaged-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("D.exe"), "no program").unwrap();
+    let id = format!("window_damaged_{}", std::process::id());
+    let damaged = Entry { home: dir.clone(), run: stopped(), ..demo(&id) };
+    let (mut h, _agent) = open("damaged", SIZE, library(vec![damaged.clone(), demo("other")]), Some(&id));
+    draw_until(&mut h, "it is not said", |h| says(h, "Windows could not start it: "));
+    let why = h.state().page_error(&damaged).unwrap();
+    assert!(says(&h, &why) && says(&h, "The program did not send its page.") && !says(&h, "Open log"), "{why}");
+    assert_eq!(h.state().page_error(&demo("other")), None);
+    change(&mut h, |l| l.programs[0].files = all_files());
+    assert!(says(&h, "Details are in its log (⋯ → Open log)."));
+    lock(&h.state().shared).page.retry();
+    assert_eq!(h.state().page_error(&damaged), None);
+    drop(h);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// An update begins and ends: the button gives way to the step, and nothing else on the page moves – neither where the
+/// buttons stand beside the text nor where they stand below it. (In the smallest window at 200 % the step needs a line of
+/// its own.)
+#[test]
+fn nothing_moves_when_an_update_begins() {
+    let mut monitor = hardware_monitor();
+    monitor.manifest.description = "Temperatures, fans and power, in the taskbar and in a window of its own".into();
+    monitor.manifest.repository = Some("o/r".into());
+    monitor.manifest.update_key = Some(kit::update::KEY.into());
+    monitor.files = all_files();
+    for (name, size, zoom) in [("update_wide", SIZE, 1.0), ("update_150", SIZE, 1.5), ("update_small", SMALLEST, 1.0)] {
+        let mut library = library(vec![monitor.clone()]);
+        library.settings.zoom = zoom;
+        let (mut h, _agent) = open_page(name, size, library, tabbed());
+        let places = |h: &Window| {
+            let switches = ["Start with Windows", "Restart after a crash", "Control the fans"].map(|name| h.get_by_role_and_label(Role::Switch, name).rect());
+            [h.get_by_role_and_label(Role::Button, "More").rect(), h.get_by_label_contains("Temperatures, fans").rect(), switches[0], switches[1], switches[2]]
+        };
+        let before = places(&h);
+        for step in [Updating::Checking, Updating::Downloading("1.0.4".into()), Updating::Installing("1.0.4".into())] {
+            change(&mut h, |l| drop(l.updating.insert("hardware_monitor".into(), step.clone())));
+            for (now, before) in places(&h).iter().zip(&before) {
+                assert!((now.min - before.min).length() < 0.5 && (now.max - before.max).length() < 0.5, "{name}, {step:?}: {now:?}, before {before:?}");
+            }
+        }
+        change(&mut h, |l| l.updating.clear());
+        assert_eq!(places(&h), before, "{name}");
+    }
 }
 
 /// Without its exe a program that does not run cannot send a page: the notice about the file is all there is to say, and

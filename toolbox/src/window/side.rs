@@ -109,6 +109,12 @@ fn symbol(text: &'static str) -> impl FnOnce(&mut egui::Ui, Rect) {
     }
 }
 
+/// What the bar was last drawn for: the chosen program and how high the room of the programs was.
+#[derive(Default)]
+pub(super) struct State {
+    shown: Option<(String, f32)>,
+}
+
 impl App {
     pub(super) fn side_bar(&mut self, ui: &mut egui::Ui, library: &Library) {
         let ground = egui::Frame::new().fill(ui::side_fill(ui)).inner_margin(egui::Margin::symmetric(6, 6));
@@ -125,7 +131,7 @@ impl App {
             let room = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), (ui.available_height() - bottom).max(0.0)));
             // Exactly this much, whatever is in it.
             let mut list = ui.new_child(UiBuilder::new().id_salt("programs").max_rect(room));
-            ui::page_scroll(&mut list, |ui| self.side_programs(ui, library));
+            ui::page_scroll(&mut list, |ui| self.side_programs(ui, library, room.height()));
             ui.advance_cursor_after_rect(room);
 
             let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), LINE), Sense::hover());
@@ -141,7 +147,12 @@ impl App {
         });
     }
 
-    fn side_programs(&mut self, ui: &mut egui::Ui, library: &Library) {
+    /// `room`: how much of them is in sight. The chosen one is brought there when it was chosen – maybe not in the bar, but
+    /// in the tray menu or on a card – and when the room changes, as it does with the size of the text.
+    fn side_programs(&mut self, ui: &mut egui::Ui, library: &Library, room: f32) {
+        let now = if let Place::Program(id) = &self.place { Some((id.clone(), room)) } else { None };
+        let bring = self.side.shown != now;
+        self.side.shown = now;
         let language = i18n::language();
         let bar = ui.scope_id();
         for group in groups::programs(library) {
@@ -167,8 +178,12 @@ impl App {
                 // An id of its own, whatever stands above it: the focus stays on the program when another one comes or goes
                 // there. (`push_id` would count the ones before.)
                 let own = UiBuilder::new().scope_id(bar.with(("program", entry.id())));
-                let clicked = ui.scope_builder(own, |ui| Row { name: facts.name, status: Some(status), chosen }.show(ui, picture)).inner;
-                if clicked {
+                let row = ui.scope_builder(own, |ui| Row { name: facts.name, status: Some(status), chosen }.show(ui, picture));
+                if chosen && bring {
+                    ui.scroll_to_rect_animation(row.response.rect, None, egui::style::ScrollAnimation::none());
+                    ui.ctx().request_repaint();
+                }
+                if row.inner {
                     self.place = Place::Program(entry.id().to_string());
                 }
             }

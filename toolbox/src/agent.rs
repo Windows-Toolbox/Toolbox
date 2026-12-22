@@ -3,10 +3,11 @@
 //! arrives; only while a window is open it looks once a second at what cannot report by itself (scripts and plain
 //! exes).
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use kit::ipc::{self, Conn};
@@ -105,6 +106,8 @@ struct Agent {
     last_sent: String,
     /// The thread that looks at scripts and plain exes once a second runs (only while a window is open).
     watching: bool,
+    /// The drives whose programs are being looked at (`look_at_files`), each on a thread of its own.
+    looking: BTreeSet<Drives>,
     /// Updates under way, by program id (`library::OWN_ID`: the Toolbox) – "Get" shows its steps here too.
     updating: BTreeMap<String, Updating>,
     /// The list of "Get programs" as it was last loaded and checked; "Get" takes a program only from it.
@@ -285,6 +288,7 @@ pub fn run(open: bool) {
         waker: None,
         last_sent: String::new(),
         watching: false,
+        looking: BTreeSet::new(),
         updating: BTreeMap::new(),
         catalog: vec![],
         restarts: BTreeMap::new(),
@@ -426,6 +430,7 @@ mod tests {
             waker: None,
             last_sent: String::new(),
             watching: false,
+            looking: BTreeSet::new(),
             updating: BTreeMap::new(),
             catalog: vec![],
             restarts: BTreeMap::new(),
@@ -509,17 +514,18 @@ mod tests {
         std::fs::write(home.join("P.exe"), "x").unwrap();
         let shared: Shared = Arc::new(Mutex::new(agent(vec![kit_program("p", &home, "P.exe")])));
         let files = || lock(&shared).programs[0].files.clone();
+        let look = || look_at_files(&shared).into_iter().for_each(|t| t.join().unwrap());
         assert_eq!(files(), Files::default());
-        look_at_files(&shared);
+        look();
         assert!(files().looked && files().exe.is_some() && !files().start_missing);
 
         std::fs::remove_file(home.join("P.exe")).unwrap();
         assert!(!files().start_missing, "not looked again yet");
-        look_at_files(&shared);
+        look();
         assert!(files().looked && files().exe.is_none() && files().start_missing);
 
         std::fs::remove_dir_all(&home).unwrap();
-        look_at_files(&shared);
+        look();
         assert_eq!(files(), Files::default(), "the folder cannot be reached: nothing is missing");
 
         // Seen before the list was read again: what belongs to another folder is not taken over.
@@ -531,6 +537,54 @@ mod tests {
         assert!(lock(&shared).saw(vec![(old.clone(), seen.clone())]));
         assert!(!lock(&shared).saw(vec![(old, seen)]), "the same again is no change");
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// One drive does not answer: the others are looked at as ever, round after round, and nobody waits. It is not asked
+    /// again before it has answered.
+    #[test]
+    fn a_drive_that_hangs_holds_up_nobody() {
+        let program = |id: &str, home: &str| kit_program(id, std::path::Path::new(home), "P.exe");
+        let mut far = program("noted", r"C:\Noted");
+        // Windows starts another copy of it, from the drive that hangs.
+        far.autostart = Some(autostart::Entry { state: autostart::State::On, target: Some(r"\\nas\share\P.exe".into()) });
+        let list = vec![program("away", r"\\nas\share\Away"), far, program("here", r"C:\Here"), program("there", r"D:\There")];
+        let shared: Shared = Arc::new(Mutex::new(agent(list)));
+        let (looks, looked) = std::sync::mpsc::channel::<String>();
+        let answer = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        let look = {
+            let answer = answer.clone();
+            move |e: &Entry| {
+                looks.send(e.id().to_string()).unwrap();
+                if ["away", "noted"].contains(&e.id()) {
+                    drop(answer.1.wait_while(answer.0.lock().unwrap(), |answered| !*answered).unwrap());
+                }
+                Files { looked: true, ..Default::default() }
+            }
+        };
+        let seen = || lock(&shared).programs.iter().filter(|e| e.files.looked).map(|e| e.id().to_string()).collect::<Vec<_>>();
+        let mut hanging = vec![];
+        for round in 0..3 {
+            let threads = look_at_files_with(&shared, look.clone());
+            assert_eq!(threads.len(), if round == 0 { 4 } else { 2 }, "round {round}");
+            assert!(lock(&shared).looking.len() >= 2);
+            let mut asked: Vec<_> = threads.iter().map(|_| looked.recv_timeout(Duration::from_secs(10)).unwrap()).collect();
+            asked.sort();
+            assert_eq!(asked, if round == 0 { vec!["away", "here", "noted", "there"] } else { vec!["here", "there"] });
+            let start = Instant::now();
+            while seen() != ["here", "there"] || lock(&shared).looking.len() > 2 {
+                assert!(start.elapsed() < Duration::from_secs(10), "{:?}", seen());
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            for e in &mut lock(&shared).programs {
+                e.files = Files::default();
+            }
+            hanging.extend(threads);
+        }
+        *answer.0.lock().unwrap() = true;
+        answer.1.notify_all();
+        hanging.into_iter().for_each(|t| t.join().unwrap());
+        assert_eq!(seen(), ["away", "noted"]);
+        assert!(lock(&shared).looking.is_empty());
     }
 
     /// `refresh` also runs for the tray menu, without a window: it leaves what was seen of the files as it is, and it
@@ -547,7 +601,7 @@ mod tests {
         let exe = PathBuf::from(ipc::pipe_name(&id));
         let mut a = agent(vec![kit_program("files_test", exe.parent().unwrap(), &exe.file_name().unwrap().to_string_lossy())]);
         assert_eq!(a.programs[0].exe(), Some(exe.clone()));
-        let seen = Files { looked: true, exe: Some((1, 2)), start_missing: true, readme: Some("R".into()), log: true, settings: true };
+        let seen = Files { looked: true, exe: Some((1, 2)), start_missing: true, readme: Some("R".into()), log: true, settings: true, built: true, other_copy: Some("O".into()) };
         a.programs[0].files = seen.clone();
         a.programs[0].run.running = Some(true);
         assert!(a.windows.is_empty() && a.refresh(), "it did look whether the program runs");

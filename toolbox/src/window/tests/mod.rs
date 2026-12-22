@@ -11,6 +11,7 @@ use crate::library::{Missing, Run, Settings};
 use kit::manifest::Manifest;
 use kit::page::Block;
 
+mod german;
 mod get;
 mod home;
 mod program;
@@ -327,6 +328,40 @@ fn thirty_programs_scroll_and_the_bottom_stays() {
     }
 }
 
+/// The bar says where one is, also when the program was not chosen in it: its row is brought into sight. After that the
+/// list can be scrolled away from it.
+#[test]
+fn the_chosen_program_comes_into_sight() {
+    for (name, size, zoom) in [("sight", SIZE, 1.0), ("sight_150", SIZE, 1.5), ("sight_small", SMALLEST, 1.0), ("sight_200", SMALLEST, 2.0)] {
+        let mut library = library(many(30));
+        library.settings.zoom = zoom;
+        let program = |i: usize| format!("Program {i:02} with a name that is too long for the bar");
+        let seen = |h: &Window, i: usize| {
+            let row = |name: &str| h.get_by_role_and_label(Role::Tab, name).rect();
+            let row = (row(&program(i)), row("Overview").max.y, row("Get programs").min.y);
+            row.0.min.y >= row.1 - 0.5 && row.0.max.y <= row.2 + 0.5
+        };
+        let (mut h, _agent) = open(name, size, library.clone(), Some("p30"));
+        assert!(seen(&h, 30) && !seen(&h, 1), "{name}: at the start");
+        show(&mut h, Some("p1"));
+        assert!(seen(&h, 1) && !seen(&h, 30), "{name}: `show`");
+        h.state_mut().place = program_page("p17");
+        h.run_steps(4);
+        assert!(seen(&h, 17), "{name}: a card on the Overview");
+
+        show(&mut h, Some("p1"));
+        h.get_by_role_and_label(Role::Tab, &program(30)).scroll_to_me();
+        h.run_steps(8);
+        assert!(seen(&h, 30) && !seen(&h, 1), "{name}: scrolled by the user");
+        // Text of another size: another room.
+        let other = if zoom < 2.0 { zoom + 0.5 } else { 1.75 };
+        h.state_mut().look.as_mut().unwrap().zoom = other;
+        h.ctx.set_zoom_factor(other);
+        h.run_steps(4);
+        assert!(seen(&h, 1), "{name}: at another size");
+    }
+}
+
 /// What is cut off is shown while the mouse is over the row; a name that fits needs no hint.
 #[test]
 fn a_cut_name_is_shown_in_full() {
@@ -525,10 +560,10 @@ fn fill(h: &mut Window) {
         Place::Settings => {
             h.state_mut().import.plan = Some(Ok(Plan { file: "C:\\Nowhere\\Backup.zip".into(), toolbox: true, programs: vec!["Game".into()], skipped: vec!["Gone".into()] }));
             h.state_mut().settings.traces = Some((true, vec![Trace::Shortcut { path: "C:\\Nowhere\\S.lnk".into(), target: None }]));
-            if h.query_by_label("Add program…").is_none() {
-                h.get_by_label("For developers").scroll_to_me();
+            if h.query_by_label(&t!("gear.add")).is_none() {
+                h.get_by_label(&t!("settings.developer")).scroll_to_me();
                 h.run_steps(20);
-                h.get_by_label("For developers").click();
+                h.get_by_label(&t!("settings.developer")).click();
                 h.run_steps(30);
             }
         }
@@ -581,7 +616,7 @@ fn things(h: &Window) -> Vec<Thing> {
 /// These stand twice on a page and mean the same both times: a program's page (its notice and its card), its log and
 /// "Restart the Toolbox" (the notice and the usual place).
 fn may_stand_twice(name: &str) -> bool {
-    name.ends_with(": Page ›") || ["Open log", "Restart the Toolbox"].contains(&name)
+    name.ends_with(&format!(": {}", t!("home.page"))) || [t!("kit.frame.log"), t!("toolbox.restart")].iter().any(|t| t == name)
 }
 
 /// What must hold on every page: everything that reacts to a click has a name, no two of them the same one, and nothing
@@ -749,6 +784,21 @@ fn the_focus_stays_on_its_program() {
     assert!(focused(&h), "one came");
     change(&mut h, |l| drop(l.programs.drain(..2)));
     assert!(focused(&h), "two are gone");
+}
+
+/// Whoever takes a program off the list is told where to bring it back – with the words that stand there, in every language.
+#[test]
+fn the_way_back_onto_the_list_is_named() {
+    type Texts = std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
+    let toolbox: Texts = serde_json::from_str(include_str!("../../../assets/i18n.json")).unwrap();
+    let kit: Texts = serde_json::from_str(include_str!("../../../../kit/assets/i18n.json")).unwrap();
+    for (language, quoted) in [("de", ["„", "“"]), ("en", ["“", "”"])] {
+        let word = |id: &str| toolbox[id][language].as_str();
+        let way = format!("{} → {} → {}{}{}", word("place.settings"), word("settings.developer"), quoted[0], word("gear.add"), quoted[1]);
+        for text in [&kit["kit.frame.remove.text"][language], &toolbox["page.remove.hint"][language]] {
+            assert!(text.contains(&way), "{way:?} in {text:?}");
+        }
+    }
 }
 
 /// No text without a use: every id in the Toolbox's own `i18n.json` stands somewhere in its code. (`check_ids` finds the

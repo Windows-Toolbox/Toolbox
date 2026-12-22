@@ -63,6 +63,9 @@ pub enum Want {
     Status,
     Page,
     Tray,
+    /// Language, theme and zoom, whenever somebody else on the pipe changes them. Only the program's own window asks for it
+    /// (`kit::window`). Added 2026-12-22; an older kit does not know the word and sends nothing for it.
+    Look,
     #[serde(other)]
     Unknown,
 }
@@ -91,6 +94,9 @@ pub enum State {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         error: bool,
     },
+    /// Another connection – a Toolbox – has changed the look: what holds now. Only to who wants it (`Want::Look`).
+    /// Added 2026-12-22.
+    Look { language: String, theme: String, zoom: f32 },
     Bye,
     #[serde(other)]
     Unknown,

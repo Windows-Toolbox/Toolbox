@@ -21,6 +21,10 @@ pub(super) struct PageLink {
     pub lost: Option<Instant>,
     /// Attempts in a row that brought no page.
     pub tries: u32,
+    /// Why Windows did not start the program for its page, at the last attempt.
+    pub why: Option<String>,
+    /// The program ran when it was last looked at: it is looked for anew when it starts.
+    pub ran: bool,
 }
 
 /// So many attempts in a row, then the window says that no page came.
@@ -48,6 +52,7 @@ impl PageLink {
     pub fn retry(&mut self) {
         self.tries = 0;
         self.lost = None;
+        self.why = None;
     }
 }
 
@@ -102,8 +107,11 @@ pub(super) fn open_page(shared: &Arc<Mutex<Shared>>, ctx: &egui::Context, entry:
     let (shared, ctx) = (shared.clone(), ctx.clone());
     std::thread::spawn(move || {
         let start = Instant::now();
-        let pid = if ipc::exists(&id) { Ok(None) } else { process::spawn(&exe, &[WORKERS_OFF]).map(Some) };
-        let conn = pid.ok().and_then(|pid| wait_for_pipe(&id, pid, || lock(&shared).page.serial == serial));
+        let started = if ipc::exists(&id) { Ok(None) } else { process::spawn(&exe, &[WORKERS_OFF]).map(Some) };
+        let (conn, why) = match started {
+            Ok(pid) => (wait_for_pipe(&id, pid, || lock(&shared).page.serial == serial), None),
+            Err(e) => (None, Some(e.to_string())),
+        };
         // It is there, but does not open its pipe: starting it once more would only make two of them.
         let hangs = conn.is_none() && start.elapsed() >= PIPE_WAIT;
         if let Some(conn) = conn {
@@ -117,6 +125,7 @@ pub(super) fn open_page(shared: &Arc<Mutex<Shared>>, ctx: &egui::Context, entry:
                 let _ = conn.send(&Command::Hello(page_hello(&s.page.look)));
                 s.page.conn = Some(conn.clone());
                 s.page.connecting = false;
+                s.page.why = None;
             }
             while let Some(state) = conn.read::<State>() {
                 let mut s = lock(&shared);
@@ -142,6 +151,13 @@ pub(super) fn open_page(shared: &Arc<Mutex<Shared>>, ctx: &egui::Context, entry:
             s.page.connecting = false;
             s.page.lost = Some(Instant::now());
             s.page.tries = if hangs { TRIES } else { s.page.tries + 1 };
+            if s.page.why != why {
+                // Once, not with every attempt.
+                if let Some(why) = &why {
+                    app::log(&format!("{} could not be started for its page: {why}", exe.display()));
+                }
+                s.page.why = why;
+            }
         }
         drop(s);
         ctx.request_repaint();
@@ -156,6 +172,12 @@ impl App {
             (_, None) if cannot_start(entry) => (PageState::NotNeeded, None),
             shown => shown,
         }
+    }
+
+    /// Why no page came, if Windows would not even start the program.
+    pub(super) fn page_error(&self, entry: &Entry) -> Option<String> {
+        let s = lock(&self.shared);
+        s.page.why.clone().filter(|_| s.page.id == entry.id())
     }
 
     /// Another page is about to be shown – this program's, or none (the Overview, the settings; the window closes): what is still
@@ -192,6 +214,7 @@ impl App {
     pub(super) fn keep_page(&mut self, ctx: &egui::Context, want: Option<&Entry>) {
         let Some(look) = self.look.clone() else { return };
         let want_id = want.map_or("", |e| e.id());
+        let runs = want.is_some_and(|e| e.run.running == Some(true));
         let mut s = lock(&self.shared);
         let can_come = want.is_some_and(|e| s.library.as_ref().is_none_or(|l| can_come(e, l)));
         if s.page.id != want_id {
@@ -199,7 +222,7 @@ impl App {
             if let Some(conn) = s.page.conn.take() {
                 conn.close();
             }
-            s.page = PageLink { id: want_id.to_string(), serial: s.page.serial + 1, ..Default::default() };
+            s.page = PageLink { id: want_id.to_string(), serial: s.page.serial + 1, ran: runs, ..Default::default() };
             drop(s);
             if let Some(entry) = want.filter(|_| can_come) {
                 open_page(&self.shared, ctx, entry, &look);
@@ -207,7 +230,9 @@ impl App {
             return;
         }
         s.page.look = look.clone();
-        if !can_come {
+        let starts = runs && !std::mem::replace(&mut s.page.ran, runs);
+        // It runs now, so its pipe is open: what failed before says nothing any more.
+        if !can_come || starts {
             // As soon as it can, it is looked for from the start.
             s.page.retry();
         } else if let (Some(entry), None, false, true) = (want, &s.page.conn, s.page.connecting, s.page.tries < TRIES) {

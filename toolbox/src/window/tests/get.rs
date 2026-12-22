@@ -16,11 +16,12 @@ fn todays_list() -> Vec<Offer> {
     catalog::parse(include_bytes!("../../../../programs.json"), include_str!("../../../../programs.json.sig"), kit::update::KEY).unwrap()
 }
 
-/// These programs can be updated: they name where their releases are.
+/// These programs can be updated: they name where their releases are, and the agent has looked at them.
 fn updatable(library: &mut Library, ids: &[&str]) {
     for entry in library.programs.iter_mut().filter(|e| ids.contains(&e.manifest.id.as_str())) {
         entry.manifest.repository = Some("o/r".into());
         entry.manifest.update_key = Some(kit::update::KEY.into());
+        entry.files.looked = true;
     }
 }
 
@@ -174,10 +175,14 @@ fn update_all_is_there_if_something_can_be_updated() {
     // Built here: it names its source, but its new version comes with build.ps1.
     change(&mut h, |l| {
         updatable(l, &["broken"]);
-        l.programs[1].home = env!("CARGO_MANIFEST_DIR").into();
+        l.programs[1].files.built = true;
     });
     assert!(h.query_by_label("Update all").is_none());
-    change(&mut h, |l| l.programs[1].home = "C:\\Nowhere\\Broken".into());
+    // What the agent has seen counts: the window does not look at the disk, where this folder is one with sources.
+    change(&mut h, |l| {
+        l.programs[1].files.built = false;
+        l.programs[1].home = env!("CARGO_MANIFEST_DIR").into();
+    });
     click(&mut h, Role::Button, "Update all");
     assert_eq!([agent.read(), agent.read()], [Some(Ask::Catalog), Some(Ask::UpdateAll)]);
 }

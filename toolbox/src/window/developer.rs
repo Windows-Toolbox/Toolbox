@@ -47,7 +47,7 @@ impl App {
                     ui.label(name);
                     muted_label(ui, entry.folder.to_string_lossy());
                 });
-                if entry.target().updatable() == Updatable::Built {
+                if entry.updatable() == Updatable::Built {
                     ui::hint(ui, t!("update.built"));
                 }
             });
