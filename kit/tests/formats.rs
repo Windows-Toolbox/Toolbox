@@ -1,0 +1,512 @@
+//! The formats that programs and Toolboxes of different versions exchange (DESIGN.md 15), held fast in golden files.
+//!
+//! **Never regenerate or edit the files in `golden/`.** They were recorded once, from the code of v1.0.1. A failing
+//! test here does not mean that a file is out of date: it means that the format broke, and that programs and
+//! Toolboxes already installed no longer understand it. Repair the code. There is no switch that writes the files, on
+//! purpose.
+//!
+//! Each file holds one line of JSON. Its line ending does not count: git may change it.
+
+mod old;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use kit::manifest::{Kind, Manifest, ScriptOption, Text};
+use kit::page::*;
+use kit::proto::*;
+use old::*;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use toolbox_kit as kit;
+
+// ---- What was written into the files ----
+
+const HALF: Picture = Picture { frame: [5120, 1440], rect: [0, 0, 2560, 1440] };
+
+fn button(label: &str, action: &str) -> Button {
+    Button { label: label.into(), action: action.into() }
+}
+
+fn option(value: Value, label: &str, state: Option<Health>) -> ChoiceOption {
+    ChoiceOption { value, label: label.into(), state, picture: None, text: String::new() }
+}
+
+/// Every kind of block and every optional field – `tiles` and `screen` between others, on each level where blocks
+/// can stand.
+fn every_block() -> Page {
+    let tiles = |hint: &str| Block::Tiles {
+        tiles: vec![
+            Tile { caption: "CPU".into(), value: "54 °C".into(), text: "max. 71 °C".into(), hint: hint.into() },
+            Tile { caption: "GPU".into(), value: "48 °C".into(), ..Tile::default() },
+        ],
+    };
+    let screen = Block::Screen(Screen {
+        caption: "Bildschirm „1“".into(),
+        size: [5120, 1440],
+        taskbar: 60,
+        areas: vec![
+            Area { rect: [0, 0, 2560, 1440], label: "Left half".into(), text: "2560×1440".into(), look: Look::Plain, item: String::new() },
+            Area { rect: [2560, 0, 2560, 1440], label: "Citrix".into(), text: "held".into(), look: Look::Active, item: String::new() },
+            Area { rect: [-10, 20, 1280, 720], label: "A".into(), text: String::new(), look: Look::Chosen, item: "a.exe".into() },
+        ],
+        list: "games".into(),
+        hint: "Where the zones lie".into(),
+    });
+    let list = Block::List(List {
+        key: "games".into(),
+        items: vec![
+            Item {
+                id: "a.exe".into(),
+                title: "Rayman Legends".into(),
+                subtitle: "a.exe".into(),
+                state: Health::Warn,
+                text: "waits for its window".into(),
+                group: "on".into(),
+                tags: vec!["Left half".into(), "60 Hz".into()],
+                button: Some(button("Play", "play:a.exe")),
+                order: BTreeMap::from([("last".into(), 1.5), ("played".into(), -3.0)]),
+                picture: Some(HALF),
+                note: "2 days ago".into(),
+                rename: Some(Rename { key: "games.0.name".into(), hint: "Recognised by a.exe".into() }),
+                blocks: vec![
+                    Block::Text { text: "before".into() },
+                    tiles("in an entry"),
+                    Block::Choice {
+                        label: "Zone".into(),
+                        key: "games.0.zone".into(),
+                        value: json!("left"),
+                        options: vec![ChoiceOption { value: json!("left"), label: "Left half".into(), state: Some(Health::Ok), picture: Some(HALF), text: "2560×1440".into() }],
+                    },
+                ],
+            },
+            Item { id: "b.exe".into(), title: "B".into(), state: Health::Bad, ..Item::default() },
+        ],
+        groups: vec![
+            Group { id: "on".into(), label: "On".into(), open: true },
+            Group { id: "off".into(), label: "Off".into(), open: false },
+        ],
+        sorts: vec![Sort { id: "last".into(), label: "Last played".into() }, Sort { id: "played".into(), label: "Hours".into() }],
+        add: Some(Add { label: "Add…".into(), blocks: vec![Block::Buttons { buttons: vec![button("Add C", "add:c.exe")] }, screen.clone(), Block::Text { text: "after".into() }] }),
+        empty: "No game yet".into(),
+    });
+    Page {
+        blocks: vec![
+            Block::Text { text: "First line\nÄöü ß – \"quoted\" \\ and\ttab".into() },
+            tiles("Shown on hover"),
+            Block::Section {
+                title: "Open".into(),
+                blocks: vec![
+                    Block::Status { text: "all well".into(), state: Health::Ok },
+                    Block::Status { text: "look here".into(), state: Health::Warn },
+                    screen.clone(),
+                    Block::Status { text: "broken".into(), state: Health::Bad },
+                    Block::Switch { label: "On".into(), key: "on".into(), value: true },
+                ],
+                open: true,
+            },
+            Block::Section {
+                title: "Folded".into(),
+                blocks: vec![
+                    Block::Slider { label: "Rate".into(), key: "rate".into(), value: 2.5, min: 0.0, max: 10.0, step: 0.5, unit: "s".into() },
+                    Block::Section { title: "Inside".into(), blocks: vec![Block::Switch { label: "Off".into(), key: "a.off".into(), value: false }], open: false },
+                ],
+                open: false,
+            },
+            Block::Choice {
+                label: "Keys".into(),
+                key: "keys".into(),
+                value: json!("b"),
+                options: vec![option(json!("a"), "A", None), option(json!("b"), "B", Some(Health::Bad)), option(json!("c"), "C", Some(Health::Warn))],
+            },
+            Block::Choice {
+                label: "Values of other types".into(),
+                key: "level".into(),
+                value: json!(0.5),
+                options: vec![option(json!(0.5), "half", None), option(json!(2), "two", None), option(json!(true), "yes", None), option(json!(null), "none", None)],
+            },
+            Block::Entry { label: "Name".into(), key: "name".into(), value: "Anna".into(), secret: false },
+            screen,
+            Block::Entry { label: "Token".into(), key: "token".into(), value: "s3cret".into(), secret: true },
+            Block::Buttons { buttons: vec![button("Open log", "open_log"), button("Delete", "delete")] },
+            list,
+            Block::List(List { key: "empty".into(), ..List::default() }),
+            Block::Text { text: "last".into() },
+        ],
+    }
+}
+
+/// Only what v1.0.0 knows, but all of that.
+fn only_1_0_0() -> Page {
+    let item = Item {
+        id: "a.exe".into(),
+        title: "A".into(),
+        subtitle: "a.exe".into(),
+        state: Health::Warn,
+        text: "waits".into(),
+        group: "on".into(),
+        tags: vec!["Left".into()],
+        button: Some(button("Play", "play:a.exe")),
+        order: BTreeMap::from([("last".into(), 2.0)]),
+        blocks: vec![Block::Switch { label: "On".into(), key: "games.0.on".into(), value: true }],
+        ..Item::default()
+    };
+    Page {
+        blocks: vec![
+            Block::Section {
+                title: "Open".into(),
+                blocks: vec![Block::Text { text: "hello".into() }, Block::Status { text: "ok".into(), state: Health::Ok }, Block::Status { text: "bad".into(), state: Health::Bad }],
+                open: true,
+            },
+            Block::Section {
+                title: "Folded".into(),
+                blocks: vec![Block::Slider { label: "Level".into(), key: "level".into(), value: 3.0, min: 0.0, max: 10.0, step: 1.0, unit: "%".into() }],
+                open: false,
+            },
+            Block::Choice { label: "Rate".into(), key: "rate".into(), value: json!(1.0), options: vec![option(json!(0.5), "0.5 s", None), option(json!(1.0), "1 s", Some(Health::Warn))] },
+            Block::Entry { label: "Name".into(), key: "name".into(), value: "Anna".into(), secret: false },
+            Block::Entry { label: "Token".into(), key: "token".into(), value: String::new(), secret: true },
+            Block::Buttons { buttons: vec![button("Open log", "open_log")] },
+            Block::List(List {
+                key: "games".into(),
+                items: vec![item, Item { id: "b.exe".into(), title: "B".into(), ..Item::default() }],
+                groups: vec![Group { id: "on".into(), label: "On".into(), open: true }],
+                sorts: vec![Sort { id: "last".into(), label: "Last played".into() }],
+                add: Some(Add { label: "Add…".into(), blocks: vec![Block::Text { text: "nothing open".into() }] }),
+                empty: "No game yet".into(),
+            }),
+        ],
+    }
+}
+
+/// The way programs make their page: every method of the builder.
+fn built() -> Page {
+    let settings = json!({
+        "on": true, "level": 3, "rate": 2.0, "keys": "a", "name": "Anna", "token": "s3cret",
+        "games": [{"name": "Rayman Legends", "zone": "left", "delay": 4}],
+    });
+    let mut b = Builder::new(&settings);
+    b.section("Settings", |p| {
+        p.text("hello");
+        p.status("fine", Health::Ok);
+        p.switch("On", "on");
+        p.slider("Level", "level", 0.0, 10.0, 1.0, "x");
+        p.choice("Rate", "rate", &[(0.5, "half"), (2.0, "two")]);
+        p.choice_marked("Keys", "keys", &[("a", "A", None), ("b", "B", Some(Health::Bad))]);
+    });
+    b.section_closed("Account", |p| {
+        p.entry("Name", "name");
+        p.secret("Token", "token");
+    });
+    b.tiles(vec![Tile { caption: "Held".into(), value: "Citrix".into(), text: "Right half".into(), hint: String::new() }]);
+    b.screen(Screen { size: [5120, 1440], areas: vec![Area { rect: HALF.rect, label: "Left half".into(), ..Area::default() }], ..Screen::default() });
+    b.list("games", |l| {
+        l.group("on", "On", true).group("off", "Off", false);
+        l.sort("last", "Last played");
+        l.empty("No game yet");
+        l.add("Add…", |p| p.text("nothing open"));
+        l.item_renamed(Item { id: "a.exe".into(), title: "Rayman Legends".into(), group: "on".into(), ..Item::default() }, "games.0.name", "Recognised by a.exe", |p| {
+            p.choice_pictures("Zone", "games.0.zone", &[("left", "Left half", "2560×1440", HALF)]);
+            p.slider("Delay", "games.0.delay", 0.0, 30.0, 1.0, "s");
+        });
+        l.item(Item { id: "b.exe".into(), title: "B".into(), group: "off".into(), ..Item::default() }, |_| {});
+    });
+    b.buttons(|r| {
+        r.button("Open log", "open_log").button("Stop", "stop");
+    });
+    b.finish()
+}
+
+fn pages() -> Vec<(&'static str, Page)> {
+    vec![
+        ("page_every_block", every_block()),
+        ("page_only_1_0_0", only_1_0_0()),
+        ("page_built", built()),
+        ("page_empty", Page::default()),
+        // What a program of a newer kit sent, written again by this one.
+        ("page_unknown", Page { blocks: vec![Block::Text { text: "a".into() }, Block::Unknown, Block::Status { text: "b".into(), state: Health::Unknown }] }),
+    ]
+}
+
+fn states() -> Vec<(&'static str, State)> {
+    let hello = |own_icons| State::Hello { protocol: 1, id: "hardware_monitor".into(), version: "1.0.3".into(), pid: 4711, own_icons };
+    let tray = Tray {
+        line: "CPU 54 °C".into(),
+        menu: vec![MenuEntry { label: "Reset".into(), action: "reset".into() }],
+        live: vec![
+            Live { text: "54".into(), state: Health::Warn, stripe: Some(0x4f9cf0), ..Live::default() },
+            Live { text: "2".into(), state: Health::Ok, stripe: None, logo: true, click: Some("switch".into()) },
+        ],
+    };
+    vec![
+        ("state_hello", hello(true)),
+        ("state_hello_plain", hello(false)),
+        ("state_status", State::Status(Status { running: true, state: Health::Bad, text: "läuft – 3 Spiele".into() })),
+        // On the pipe a page stands inside a state.
+        ("state_page", State::Page(every_block())),
+        ("state_tray", State::Tray(tray)),
+        ("state_tray_empty", State::Tray(Tray::default())),
+        ("state_toast", State::Toast { text: "Saved to C:\\Temp\\export.txt".into() }),
+        ("state_bye", State::Bye),
+        ("state_unknown", State::Unknown),
+    ]
+}
+
+fn commands() -> Vec<(&'static str, Command)> {
+    let hello = ToolboxHello {
+        protocol: 1,
+        language: "de".into(),
+        theme: "system".into(),
+        zoom: 1.25,
+        want: vec![Want::Status, Want::Page, Want::Tray],
+        exe: "C:\\Programs\\Windows Toolbox\\Toolbox.exe".into(),
+    };
+    vec![
+        ("command_hello", Command::Hello(hello)),
+        ("command_hello_plain", Command::Hello(ToolboxHello::default())),
+        ("command_set", Command::Set { key: "games.0.zone".into(), value: json!("left") }),
+        ("command_set_number", Command::Set { key: "rate".into(), value: json!(1.0) }),
+        ("command_action", Command::Action { name: "open_log".into() }),
+        ("command_start", Command::Start),
+        ("command_stop", Command::Stop),
+        ("command_show", Command::Show),
+        ("command_quit", Command::Quit),
+        ("command_unknown", Command::Unknown),
+    ]
+}
+
+fn agent_commands() -> Vec<(&'static str, AgentCommand)> {
+    vec![
+        ("agent_show", AgentCommand::Show { id: None }),
+        ("agent_show_program", AgentCommand::Show { id: Some("screen_zones".into()) }),
+        ("agent_started", AgentCommand::Started { id: "screen_zones".into() }),
+        ("agent_quit", AgentCommand::Quit { all: false }),
+        ("agent_quit_all", AgentCommand::Quit { all: true }),
+        ("agent_unknown", AgentCommand::Unknown),
+    ]
+}
+
+fn manifests() -> Vec<(&'static str, Manifest)> {
+    let two = |de: &str, en: &str| Text::PerLanguage(BTreeMap::from([("de".into(), de.into()), ("en".into(), en.into())]));
+    let kit_program = Manifest {
+        id: "cube_game".into(),
+        name: "Cube Game".into(),
+        version: "1.0.0".into(),
+        category: two("Spiele", "Games"),
+        description: two("Das Spielfenster selbst ist die Arena.", "The game window itself is the arena."),
+        exe: Some("CubeGame.exe".into()),
+        button: Some(two("Spielen", "Play")),
+        protocol: Some(1),
+        background: true,
+        repository: Some("Windows-Toolbox/Cube-Game".into()),
+        update_key: Some("03P/g6dXQTOEWT4LCAhPitblYen9X+e3RW/UTLgHheM=".into()),
+        ..Manifest::default()
+    };
+    let position = ScriptOption {
+        values: vec![json!("Left"), json!("Center")],
+        default: json!("Center"),
+        label: Some(two("Position", "Position")),
+        value_labels: BTreeMap::from([("Left".into(), two("Links", "Left")), ("Center".into(), "Mitte".into())]),
+    };
+    let script = Manifest {
+        id: "rayman_legends".into(),
+        name: "Rayman Legends".into(),
+        version: "1.1".into(),
+        category: two("Spiele", "Games"),
+        description: "Starts Rayman Legends borderless …".into(),
+        run: Some("rayman_borderless.ps1".into()),
+        launch: Some("uplay://launch/410/0".into()),
+        options: BTreeMap::from([("Pos".into(), position), ("Hz".into(), ScriptOption { values: vec![json!(60), json!(120)], default: json!(60), ..ScriptOption::default() })]),
+        hint: Some(two("Gilt ab dem nächsten Start.", "Counts from the next start on.")),
+        ..Manifest::default()
+    };
+    let exe = Manifest {
+        id: "last_bastion".into(),
+        name: "Last Bastion".into(),
+        category: "Games".into(),
+        exe: Some("LastBastion.exe".into()),
+        // Fields of a newer Toolbox are kept.
+        other: BTreeMap::from([("later".into(), json!({"x": [1, 2.5, "three"]}))]),
+        ..Manifest::default()
+    };
+    vec![("manifest_kit", kit_program), ("manifest_script", script), ("manifest_exe", exe)]
+}
+
+// ---- The files ----
+
+/// Every golden file whose name starts like this: name without `.json`, and its line.
+fn golden(kind: &str) -> BTreeMap<String, String> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("golden");
+    let mut files = BTreeMap::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let file = entry.unwrap().path();
+        let name = file.file_stem().unwrap().to_string_lossy().into_owned();
+        if name.starts_with(kind) {
+            files.insert(name, std::fs::read_to_string(&file).unwrap().trim_end_matches(['\r', '\n']).to_string());
+        }
+    }
+    files
+}
+
+const BROKE: &str = "the format broke – repair the code, never the golden file";
+
+/// Today's types write exactly the files, and there is no file nobody writes. They read them too: to the same values.
+fn write_and_read<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(kind: &str, today: Vec<(&'static str, T)>) {
+    let files = golden(kind);
+    let names: BTreeSet<&str> = files.keys().map(String::as_str).collect();
+    assert_eq!(names, today.iter().map(|(name, _)| *name).collect(), "the files {kind}*");
+    for (name, value) in today {
+        let line = &files[name];
+        assert_eq!(&serde_json::to_string(&value).unwrap(), line, "{name}: written – {BROKE}");
+        assert_eq!(serde_json::from_str::<T>(line).unwrap_or_else(|e| panic!("{name}: {e} – {BROKE}")), value, "{name}: read – {BROKE}");
+    }
+}
+
+/// v1.0.1 finds the same values, down to the byte when it writes them again; v1.0.0 finds the same without what came
+/// later (`without`, which also notes what it took out).
+fn old_find_the_same<A: Serialize, B: Serialize>(kind: &str, read: fn(&str) -> Both<A, B>, mut without: impl FnMut(&mut Value)) {
+    let files = golden(kind);
+    assert!(!files.is_empty(), "the files {kind}*");
+    for (name, line) in files {
+        let (v1_0_0, v1_0_1) = read(&line);
+        let v1_0_1 = v1_0_1.unwrap_or_else(|e| panic!("{name}: v1.0.1 cannot read it: {e}"));
+        assert_eq!(serde_json::to_string(&v1_0_1).unwrap(), line, "{name}: v1.0.1");
+        let v1_0_0 = v1_0_0.unwrap_or_else(|e| panic!("{name}: v1.0.0 cannot read it: {e}"));
+        let mut known: Value = serde_json::from_str(&line).unwrap();
+        without(&mut known);
+        assert_eq!(found(&v1_0_0), known, "{name}: v1.0.0");
+    }
+}
+
+// ---- The tests ----
+
+#[test]
+fn today_writes_and_reads_the_golden_files() {
+    write_and_read("page_", pages());
+    write_and_read("state_", states());
+    write_and_read("command_", commands());
+    write_and_read("agent_", agent_commands());
+    write_and_read("manifest_", manifests());
+    let known = ["page_", "state_", "command_", "agent_", "manifest_"].iter().map(|kind| golden(kind).len()).sum::<usize>();
+    assert_eq!(golden("").len(), known, "a file of no kind is tested by nobody");
+}
+
+#[test]
+fn the_old_versions_read_the_golden_files() {
+    let mut rest = Without101::new();
+    old_find_the_same("page_", old_reads_page, |v| rest.page(v));
+    old_find_the_same("state_", old_reads_state, |v| rest.state(v));
+    old_find_the_same("command_", old_reads_command, |v| rest.command(v));
+    // These did not change between the two versions.
+    old_find_the_same("agent_", old_reads_agent_command, |_| {});
+    old_find_the_same("manifest_", old_reads_manifest, |_| {});
+    assert_eq!(rest.taken, BTreeSet::from(NEW_IN_1_0_1), "the files hold everything that came with v1.0.1");
+}
+
+/// The same once more, spelled out: where v1.0.0 has no block for it, and that what stands around it is there.
+#[test]
+fn v1_0_0_knows_all_but_tiles_and_screen() {
+    use old::v1_0_0::Block as Old;
+    let page = old_reads_page(&golden("page_every_block")["page_every_block"]).0.unwrap();
+    let today = every_block();
+    assert_eq!(page.blocks.len(), today.blocks.len());
+    for (old, new) in page.blocks.iter().zip(&today.blocks) {
+        assert_eq!(*old == Old::Unknown, matches!(new, Block::Tiles { .. } | Block::Screen(_)), "{new:?}");
+    }
+    assert!(matches!(&page.blocks[0], Old::Text { text } if text.starts_with("First line")));
+    let Old::Section { blocks, open: true, .. } = &page.blocks[2] else { panic!() };
+    assert_eq!(blocks[2], Old::Unknown);
+    assert!(matches!(&blocks[3], Old::Status { text, state: v1_0_0::Health::Bad } if text == "broken"));
+    let Old::List(list) = &page.blocks[10] else { panic!() };
+    let [Old::Text { .. }, Old::Unknown, Old::Choice { options, .. }] = &list.items[0].blocks[..] else { panic!() };
+    assert_eq!((list.items[0].title.as_str(), options[0].label.as_str()), ("Rayman Legends", "Left half"));
+    assert!(matches!(&list.add.as_ref().unwrap().blocks[..], [Old::Buttons { .. }, Old::Unknown, Old::Text { .. }]));
+}
+
+/// A page without anything new is the same to all three, down to the byte.
+#[test]
+fn a_page_of_1_0_0_is_read_completely_by_both() {
+    let line = &golden("page_only_1_0_0")["page_only_1_0_0"];
+    let (v1_0_0, v1_0_1) = old_reads_page(line);
+    assert_eq!(&serde_json::to_string(&v1_0_0.unwrap()).unwrap(), line);
+    assert_eq!(&serde_json::to_string(&v1_0_1.unwrap()).unwrap(), line);
+}
+
+/// A `hello` that leaves everything out means the same to all versions.
+#[test]
+fn a_hello_without_fields_is_the_default() {
+    let bare = r#"{"type":"hello"}"#;
+    let (v1_0_0, v1_0_1) = old_reads_command(bare);
+    let default = found(&Command::Hello(ToolboxHello::default()));
+    assert_eq!(found(&serde_json::from_str::<Command>(bare).unwrap()), default);
+    assert_eq!((found(&v1_0_0.unwrap()), found(&v1_0_1.unwrap())), (default.clone(), default));
+}
+
+#[test]
+fn the_golden_manifests_are_of_the_three_kinds() {
+    let kinds: Vec<Kind> = golden("manifest_").values().map(|line| Manifest::parse(line).unwrap().kind()).collect();
+    assert_eq!(kinds, [Kind::Exe, Kind::Kit, Kind::Script], "exe, kit, script");
+}
+
+/// The files hold every variant there is. Without `_` in the lists: a new variant does not compile until it is named
+/// here – then add a golden file of its own for it, and leave the others alone.
+#[test]
+fn the_golden_files_hold_every_variant() {
+    fn blocks(list: &[Block], seen: &mut BTreeSet<&'static str>) {
+        for block in list {
+            let name = match block {
+                Block::Section { blocks: inner, .. } => {
+                    blocks(inner, seen);
+                    "section"
+                }
+                Block::Text { .. } => "text",
+                Block::Status { .. } => "status",
+                Block::Switch { .. } => "switch",
+                Block::Slider { .. } => "slider",
+                Block::Choice { .. } => "choice",
+                Block::Entry { .. } => "entry",
+                Block::Buttons { .. } => "buttons",
+                Block::List(_) => "list",
+                Block::Tiles { .. } => "tiles",
+                Block::Screen(_) => "screen",
+                Block::Unknown => "unknown",
+            };
+            seen.insert(name);
+        }
+    }
+    let mut seen = BTreeSet::new();
+    for line in golden("page_").values() {
+        blocks(&serde_json::from_str::<Page>(line).unwrap().blocks, &mut seen);
+    }
+    assert_eq!(seen.len(), 12, "blocks: {seen:?}");
+
+    let states: BTreeSet<&str> = golden("state_")
+        .values()
+        .map(|line| match serde_json::from_str(line).unwrap() {
+            State::Hello { .. } => "hello",
+            State::Status(_) => "status",
+            State::Page(_) => "page",
+            State::Tray(_) => "tray",
+            State::Toast { .. } => "toast",
+            State::Bye => "bye",
+            State::Unknown => "unknown",
+        })
+        .collect();
+    assert_eq!(states.len(), 7, "states: {states:?}");
+
+    let commands: BTreeSet<&str> = golden("command_")
+        .values()
+        .map(|line| match serde_json::from_str(line).unwrap() {
+            Command::Hello(_) => "hello",
+            Command::Set { .. } => "set",
+            Command::Action { .. } => "action",
+            Command::Start => "start",
+            Command::Stop => "stop",
+            Command::Show => "show",
+            Command::Quit => "quit",
+            Command::Unknown => "unknown",
+        })
+        .collect();
+    assert_eq!(commands.len(), 8, "commands: {commands:?}");
+}

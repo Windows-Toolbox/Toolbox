@@ -51,6 +51,9 @@ fn main() {
 }
 
 #[cfg(test)]
+mod compat;
+
+#[cfg(test)]
 mod tests {
     /// Every text id used in the code exists, in every language (DESIGN.md 13).
     #[test]

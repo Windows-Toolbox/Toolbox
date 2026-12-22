@@ -1,0 +1,1 @@
+{"type":"tray","line":"CPU 54 °C","menu":[{"label":"Reset","action":"reset"}],"live":[{"text":"54","state":"warn","stripe":5217520},{"text":"2","state":"ok","logo":true,"click":"switch"}]}
