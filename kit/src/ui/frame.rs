@@ -408,7 +408,8 @@ fn head(ui: &mut egui::Ui, f: &Facts, frame: &Frame, id: Id, events: &mut Vec<Ev
             ui.set_width(column);
             heading(ui, f.name);
             let version = if f.version.is_empty() { String::new() } else { format!("v{}", f.version) };
-            status_line(ui, frame.status.shape, frame.status.tone, &joined(&[&frame.status.word, &frame.status.text, &version]));
+            let status = status_line(ui, frame.status.shape, frame.status.tone, &joined(&[&frame.status.word, &frame.status.text, &version]));
+            keep_height(ui, id.with("status"), column, status.rect.height());
             if !f.description.is_empty() {
                 hint(ui, f.description);
             }
@@ -423,6 +424,24 @@ fn head(ui: &mut egui::Ui, f: &Facts, frame: &Frame, id: Id, events: &mut Vec<Ev
         asked = buttons(ui, frame, id, true, events);
     }
     asked
+}
+
+/// In a narrow window the program's words may need a second line now and then, and they can change every second: the room
+/// for it stays for a while, so that what stands below does not jump up and down.
+fn keep_height(ui: &mut egui::Ui, slot: Id, width: f32, height: f32) {
+    const WHILE: f64 = 10.0;
+    let now = ui.input(|i| i.time);
+    // For which width, how high, when it was last needed.
+    let kept: Option<(f32, f32, f64)> = ui.data(|d| d.get_temp(slot));
+    match kept {
+        Some((w, high, at)) if w == width && high > height && now - at < WHILE => {
+            // egui puts its spacing after this as well.
+            ui.add_space((high - height - ui.spacing().item_spacing.y).max(0.0));
+        }
+        _ => {
+            ui.data_mut(|d| d.insert_temp(slot, (width, height, now)));
+        }
+    }
 }
 
 /// The main button and ⋯, in a row of their own (`wrapped`) or beside the text.

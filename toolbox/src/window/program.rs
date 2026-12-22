@@ -14,7 +14,7 @@ pub(super) struct State {
 impl App {
     pub(super) fn program_page(&mut self, ui: &mut egui::Ui, entry: &Entry, library: &Library) {
         let (state, page) = match entry.kind {
-            Kind::Kit => lock(&self.shared).page.shown(entry.id()),
+            Kind::Kit => self.page_of(entry),
             // The script's options, drawn like a program's page; a `set` from it is an option to save.
             Kind::Script => match library::script_page(entry, &i18n::language()) {
                 page if page.blocks.is_empty() => (PageState::NotNeeded, None),

@@ -13,7 +13,10 @@ pub(super) struct PageLink {
     pub serial: u64,
     pub conn: Option<Arc<Conn>>,
     pub page: Option<Page>,
+    /// A thread waits for the program's pipe.
     pub connecting: bool,
+    /// Language, theme and size as they are now: a program that is still waited for hears of them when it is there.
+    pub look: Look,
     /// When the connection ended or could not be made.
     pub lost: Option<Instant>,
     /// Attempts in a row that brought no page.
@@ -22,6 +25,10 @@ pub(super) struct PageLink {
 
 /// So many attempts in a row, then the window says that no page came.
 const TRIES: u32 = 3;
+
+/// How long a program that was just started may take until its pipe is there – as long as the agent waits for one
+/// (`agent::lifecycle::PIPE_WAIT`): Windows holds some starts for a good five seconds.
+const PIPE_WAIT: Duration = Duration::from_secs(20);
 
 impl PageLink {
     /// The page of this program, as far as it is here. For one frame after another program was chosen the page is still
@@ -48,27 +55,66 @@ pub(super) fn page_hello(look: &Look) -> ToolboxHello {
     ToolboxHello { protocol: PROTOCOL, language: look.language.clone(), theme: look.theme.clone(), zoom: look.zoom, want: vec![Want::Page], exe: String::new() }
 }
 
+/// Waits until the program's pipe is there and connects. `None`: there is no use in waiting any longer – the page is not
+/// `wanted` any more, the process that was started for it (`pid`) has ended, or the one that was there is gone.
+fn wait_for_pipe(id: &str, pid: Option<u32>, wanted: impl Fn() -> bool) -> Option<Arc<Conn>> {
+    let start = Instant::now();
+    while wanted() {
+        // Asked before the pipe: a process may hand over to another one, which serves the pipe, and end.
+        let ended = match pid {
+            Some(pid) => process::wait_exit(pid, Duration::ZERO),
+            None => !ipc::exists(id),
+        };
+        if let Ok(conn) = ipc::connect(id) {
+            return Some(conn);
+        }
+        if ended || start.elapsed() >= PIPE_WAIT {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    None
+}
+
+/// Can the program send a page now? One that does not run is started for it, so its exe must be there – and must not be
+/// taken into use while an update is swapping it.
+fn can_come(entry: &Entry, library: &Library) -> bool {
+    let swapping = matches!(library.updating.get(entry.id()), Some(Updating::Installing(_)));
+    !swapping && !cannot_start(entry)
+}
+
+fn cannot_start(entry: &Entry) -> bool {
+    entry.files.start_missing && entry.run.running != Some(true)
+}
+
 /// Connects to the program for its page – started with its workers off if it does not run (DESIGN.md 4.4) – and
-/// follows the page on a thread of its own.
+/// follows the page on a thread of its own. When another page is shown (`PageLink::serial`) the thread ends.
 pub(super) fn open_page(shared: &Arc<Mutex<Shared>>, ctx: &egui::Context, entry: &Entry, look: &Look) {
     let Some(exe) = entry.exe() else { return };
-    let (id, hello) = (entry.id().to_string(), Command::Hello(page_hello(look)));
+    let id = entry.id().to_string();
     let serial = {
         let mut s = lock(shared);
         s.page.serial += 1;
         s.page.connecting = true;
+        s.page.look = look.clone();
         s.page.serial
     };
     let (shared, ctx) = (shared.clone(), ctx.clone());
     std::thread::spawn(move || {
-        let there = ipc::exists(&id) || process::spawn(&exe, &[WORKERS_OFF]).is_ok();
-        let conn = if there { ipc::connect_wait(&id, Duration::from_secs(5)).ok().filter(|c| c.send(&hello).is_ok()) } else { None };
+        let start = Instant::now();
+        let pid = if ipc::exists(&id) { Ok(None) } else { process::spawn(&exe, &[WORKERS_OFF]).map(Some) };
+        let conn = pid.ok().and_then(|pid| wait_for_pipe(&id, pid, || lock(&shared).page.serial == serial));
+        // It is there, but does not open its pipe: starting it once more would only make two of them.
+        let hangs = conn.is_none() && start.elapsed() >= PIPE_WAIT;
         if let Some(conn) = conn {
             {
                 let mut s = lock(&shared);
                 if s.page.serial != serial {
                     return;
                 }
+                // Under the lock: whoever changes the look finds the connection, or this finds the new look. If it cannot
+                // be sent, the reading below ends at once.
+                let _ = conn.send(&Command::Hello(page_hello(&s.page.look)));
                 s.page.conn = Some(conn.clone());
                 s.page.connecting = false;
             }
@@ -95,7 +141,7 @@ pub(super) fn open_page(shared: &Arc<Mutex<Shared>>, ctx: &egui::Context, entry:
             s.page.page = None;
             s.page.connecting = false;
             s.page.lost = Some(Instant::now());
-            s.page.tries += 1;
+            s.page.tries = if hangs { TRIES } else { s.page.tries + 1 };
         }
         drop(s);
         ctx.request_repaint();
@@ -103,6 +149,15 @@ pub(super) fn open_page(shared: &Arc<Mutex<Shared>>, ctx: &egui::Context, entry:
 }
 
 impl App {
+    /// The page of a kit program, as far as it is here. Without its exe none can come, and the notice about that says it
+    /// all.
+    pub(super) fn page_of(&self, entry: &Entry) -> (PageState, Option<Page>) {
+        match lock(&self.shared).page.shown(entry.id()) {
+            (_, None) if cannot_start(entry) => (PageState::NotNeeded, None),
+            shown => shown,
+        }
+    }
+
     /// Another page is about to be shown – this program's, or none (the Overview, the settings; the window closes): what is still
     /// being typed on the page before goes to the program it was typed for. Its connection is still there,
     /// `keep_page` closes it after this.
@@ -138,6 +193,7 @@ impl App {
         let Some(look) = self.look.clone() else { return };
         let want_id = want.map_or("", |e| e.id());
         let mut s = lock(&self.shared);
+        let can_come = want.is_some_and(|e| s.library.as_ref().is_none_or(|l| can_come(e, l)));
         if s.page.id != want_id {
             // Leaving a page: its program – if it only ran for the page – ends by itself.
             if let Some(conn) = s.page.conn.take() {
@@ -145,9 +201,15 @@ impl App {
             }
             s.page = PageLink { id: want_id.to_string(), serial: s.page.serial + 1, ..Default::default() };
             drop(s);
-            if let Some(entry) = want {
+            if let Some(entry) = want.filter(|_| can_come) {
                 open_page(&self.shared, ctx, entry, &look);
             }
+            return;
+        }
+        s.page.look = look.clone();
+        if !can_come {
+            // As soon as it can, it is looked for from the start.
+            s.page.retry();
         } else if let (Some(entry), None, false, true) = (want, &s.page.conn, s.page.connecting, s.page.tries < TRIES) {
             // The program ended (a restart, a crash): look for it again after a moment.
             const PAUSE: Duration = Duration::from_secs(1);

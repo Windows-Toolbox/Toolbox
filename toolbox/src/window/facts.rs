@@ -154,13 +154,27 @@ impl App {
                 }
                 self.ask(ask);
             }
-            Some(Act::Open(path)) => {
-                process::open(&path.to_string_lossy());
-            }
+            Some(Act::Open(path)) => open(path),
             Some(Act::Retry) => lock(&self.shared).page.retry(),
             None => {}
         }
     }
+}
+
+#[cfg(not(test))]
+fn open(path: PathBuf) {
+    process::open(&path.to_string_lossy());
+}
+
+/// A test opens nothing on the PC it runs on; it asks what would have been opened (`OPENED`).
+#[cfg(test)]
+fn open(path: PathBuf) {
+    OPENED.with_borrow_mut(|o| o.push(path));
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static OPENED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(vec![]) };
 }
 
 #[cfg(test)]
