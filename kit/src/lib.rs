@@ -17,6 +17,8 @@ pub mod http;
 #[cfg(feature = "runtime")]
 pub mod i18n;
 #[cfg(feature = "runtime")]
+pub mod icon;
+#[cfg(feature = "runtime")]
 pub mod ipc;
 #[cfg(feature = "runtime")]
 pub mod manifest;

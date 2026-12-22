@@ -3,9 +3,10 @@
 
 use egui::{Color32, FontId, RichText, Sense, Stroke, StrokeKind, TextStyle};
 
-use super::{PageView, accent, caption, muted};
+use super::PageView;
 use crate::page::{Area, ChoiceOption, Look, Picture, Screen, Tile};
 use crate::proto::Command;
+use crate::ui::{accent, caption, muted};
 
 /// Below this a tile goes to the next row.
 const TILE_WIDTH: f32 = 190.0;

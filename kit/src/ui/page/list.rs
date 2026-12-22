@@ -9,10 +9,11 @@ use std::time::{Duration, Instant};
 
 use egui::{Align, Color32, Id, Key, Layout, Modifiers, RichText, Sense, UiBuilder};
 
-use super::{PageView, accent, health_color, muted};
+use super::PageView;
 use crate::page::{Item, List};
 use crate::proto::{Command, Health};
 use crate::t;
+use crate::ui::{accent, health_color, muted};
 
 /// The sort every list has: by group (in the list's order of groups), then A–Z. Without groups: A–Z.
 const ACTIVE_FIRST: &str = "";

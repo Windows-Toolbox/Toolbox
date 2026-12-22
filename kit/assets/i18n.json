@@ -146,5 +146,153 @@
   "kit.setup.no_winget": {
     "de": "winget fehlt auf diesem PC ({why}). Es kommt mit dem „App-Installer“ aus dem Microsoft Store.",
     "en": "winget is missing on this PC ({why}). It comes with the “App Installer” from the Microsoft Store."
+  },
+  "kit.cancel": {
+    "de": "Abbrechen",
+    "en": "Cancel"
+  },
+  "kit.more": {
+    "de": "Mehr",
+    "en": "More"
+  },
+  "kit.press_again": {
+    "de": "Zum Bestätigen noch einmal drücken.",
+    "en": "Press again to confirm."
+  },
+  "kit.frame.start": {
+    "de": "Starten",
+    "en": "Start"
+  },
+  "kit.frame.stop": {
+    "de": "Stoppen",
+    "en": "Stop"
+  },
+  "kit.frame.restart": {
+    "de": "Neu starten",
+    "en": "Restart"
+  },
+  "kit.frame.open": {
+    "de": "Öffnen",
+    "en": "Open"
+  },
+  "kit.frame.running": {
+    "de": "Läuft",
+    "en": "Running"
+  },
+  "kit.frame.stopped": {
+    "de": "Läuft nicht",
+    "en": "Not running"
+  },
+  "kit.frame.crashed": {
+    "de": "Abgestürzt",
+    "en": "Crashed"
+  },
+  "kit.frame.folder": {
+    "de": "Ordner öffnen",
+    "en": "Open folder"
+  },
+  "kit.frame.log": {
+    "de": "Protokoll öffnen",
+    "en": "Open log"
+  },
+  "kit.frame.settings_file": {
+    "de": "Einstellungsdatei öffnen",
+    "en": "Open settings file"
+  },
+  "kit.frame.readme": {
+    "de": "README",
+    "en": "README"
+  },
+  "kit.frame.update": {
+    "de": "Aktualisieren",
+    "en": "Update"
+  },
+  "kit.frame.update.hint": {
+    "de": "Fragt GitHub nach einer neueren Version und installiert sie – deine Einstellungen (data\\) bleiben, wie sie sind.",
+    "en": "Asks GitHub for a newer version and installs it – your settings (data\\) stay as they are."
+  },
+  "kit.frame.built_here": {
+    "de": "Hier gebaut – eine neue Version mit build.ps1",
+    "en": "Built here – a new version comes with build.ps1"
+  },
+  "kit.frame.remove": {
+    "de": "Von der Liste nehmen …",
+    "en": "Remove from the list …"
+  },
+  "kit.frame.remove.title": {
+    "de": "{name} von der Liste nehmen?",
+    "en": "Remove {name} from the list?"
+  },
+  "kit.frame.remove.text": {
+    "de": "Es verschwindet aus der Liste und startet nicht mehr mit Windows. Ordner und Einstellungen bleiben; mit „Programm hinzufügen…“ kommt es wieder dazu. Läuft es gerade, läuft es weiter.",
+    "en": "It disappears from the list and no longer starts with Windows. Its folder and settings stay; “Add program…” brings it back. If it is running, it keeps running."
+  },
+  "kit.frame.remove.yes": {
+    "de": "Von der Liste nehmen",
+    "en": "Remove from the list"
+  },
+  "kit.frame.autostart": {
+    "de": "Mit Windows starten",
+    "en": "Start with Windows"
+  },
+  "kit.frame.restart_crash": {
+    "de": "Nach einem Absturz neu starten",
+    "en": "Restart after a crash"
+  },
+  "kit.frame.restart_crash.hint": {
+    "de": "Höchstens dreimal in zehn Minuten – danach gibt die Toolbox auf und sagt es.",
+    "en": "At most three times in ten minutes – then the Toolbox gives up and says so."
+  },
+  "kit.frame.missing": {
+    "de": "{file} fehlt.",
+    "en": "{file} is missing."
+  },
+  "kit.frame.crashed.note": {
+    "de": "Das Programm ist abgestürzt.",
+    "en": "The program crashed."
+  },
+  "kit.frame.gave_up.note": {
+    "de": "Dreimal in zehn Minuten abgestürzt – die Toolbox startet es nicht mehr von selbst.",
+    "en": "Crashed three times in ten minutes – the Toolbox no longer starts it by itself."
+  },
+  "kit.frame.autostart_off": {
+    "de": "In Windows abgeschaltet (Task-Manager → Autostart) – es startet nicht mit. Einschalten erlaubt es wieder.",
+    "en": "Switched off in Windows (Task Manager → Startup) – it does not start. Switching on allows it again."
+  },
+  "kit.frame.autostart_other": {
+    "de": "Mit Windows startet eine andere Kopie: {file}. Einschalten startet stattdessen diese.",
+    "en": "Another copy starts with Windows: {file}. Switching on starts this one instead."
+  },
+  "kit.frame.no_page": {
+    "de": "Das Programm hat seine Seite nicht geschickt. Einzelheiten stehen in seinem Protokoll (Ordner öffnen → data\\log.txt).",
+    "en": "The program did not send its page. Details are in its log (Open folder → data\\log.txt)."
+  },
+  "kit.frame.retry": {
+    "de": "Noch einmal versuchen",
+    "en": "Try again"
+  },
+  "kit.look.language": {
+    "de": "Sprache",
+    "en": "Language"
+  },
+  "kit.look.theme": {
+    "de": "Farben",
+    "en": "Colours"
+  },
+  "kit.look.size": {
+    "de": "Größe {percent} %",
+    "en": "Size {percent} %"
+  },
+  "kit.look.system": {
+    "de": "Wie Windows",
+    "en": "Like Windows"
+  },
+  "kit.look.dark": {
+    "de": "Dunkel",
+    "en": "Dark"
+  },
+  "kit.look.light": {
+    "de": "Hell",
+    "en": "Light"
   }
 }
