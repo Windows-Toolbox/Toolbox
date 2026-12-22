@@ -127,7 +127,7 @@ Toolbox/                        this repo (GitHub: Windows-Toolbox/Toolbox)
 ├─ demo/                        Kit Demo: the smallest kit program – the kit's tests talk to it (section 13)
 ├─ sign/                        the signing tool behind every release.ps1 (15.6)
 ├─ template/                    copy `kit-program\` from here to start a new program
-└─ dist/                        (ignored) Toolbox.exe + data\ with its settings.json, window.json and log.txt
+└─ dist/                        (ignored) Toolbox.exe + data\ with its settings.json, window.json, recent.json and log.txt
 ```
 
 The programs lie wherever you like. Practical is one folder for all of them – on this PC
@@ -650,7 +650,8 @@ One order for every reason to end (`finish` in `kit\src\app.rs`, 2026-12-22); on
 came back, and after 8 s in any case. It writes `the program did not end in time` and ends with code 0, too. (Windows gives a
 program about 5 s at a shutdown.) So a program may live for up to 8 s after it was asked to end, also after its `bye`.
 
-A save that fails while the program runs is tried again after a minute.
+A save that fails while the program runs is tried again after a minute. While the program runs, the file is written without the runtime
+locked: if another program holds it, the save waits up to 2 s, but neither the worker nor the page nor the tray does.
 
 ---
 
@@ -850,8 +851,11 @@ when the tray menu opens, and once a second while a window is open. With the win
 
 **A start is followed to its end** (2026-12-22). A program announces itself to the Toolbox in daily use only (`started`, 15.1), so
 a preview (section 13) would go on calling it stopped. After Start the agent therefore holds the process and waits for its pipe itself,
-on a thread of its own: at most 20 s, then 10 s for its `hello`. If it does not come up, the message says why: "X could not be started: it ended
-again at once (code 0xC0000005)" or "it does not answer". A second click on Start meanwhile does nothing. Of a plain exe only the
+on a thread of its own: at most 20 s for the pipe, then up to 10 s until its status says that it runs. If it ends before that – also
+one whose pipe was there already – or no pipe comes, the message says why: "X could not be started: it ended
+again at once (code 0xC0000005)" or "it does not answer". A second click on Start meanwhile does nothing. A program that opens its
+pipe and then says nothing is not reported: it is connected and stays "not running". If its process was there before the click, only
+serving its page, it gets `start` and 10 s to say that it runs; if it does not, "it does not answer" is said. Of a plain exe only the
 error Windows itself reports is known.
 
 **Whose process is it?** A pipe belongs to an id, not to a folder, so what answers need not be the program on the list. The
@@ -863,13 +867,19 @@ agent compares the file it runs from with the listed one:
 | an exe a build or an update put aside (`<name>.<time>.old.exe` in the same folder) | started again from the new one, "new version loaded" (section 5) |
 | another folder: a second copy | it is followed like the listed one and left alone, with a line in the log. "Start" ends it only if it merely serves its page; "Restart" changes to the listed copy |
 
-**A stop is followed as well.** Stop, Restart and Quit wait 10 s. Then "X could not be stopped." is said and the program counts as **stuck**
-(`Library::stuck`) until its connection ends or it leaves the list. A program that hangs only while serving its page is stuck too,
-although it is shown as not running. The Overview names it under "Needs attention", and its page has the red button **End
+**A stop is followed as well.** Stop and Restart wait 10 s, and so does a Start that first has to end an older build or another copy. Then
+"X could not be stopped." is said and the program counts as **stuck** (`Library::stuck`) until its connection ends or it leaves the
+list – after a failed Stop also until it says that its workers are off: it was only late. A program that hangs only while serving its
+page is stuck too, although it is shown as not running. The Overview names it under "Needs attention", and its page has the red button **End
 by force**. That ends the process itself, and what the program has not saved is lost. It is only done to a process that is certain: the one the agent
 holds, the one at the other end of the pipe and the one named in its `hello` must be the same, and it must run
-from the listed exe or from one put aside. A process is never looked up by the name of its exe. If it is still there after 5 s, the
-message names Task Manager.
+from the listed exe or from one put aside. A process is never looked up by the name of its exe. If that is not certain, Windows refuses or
+it is still there after 5 s, a message names Task Manager; it is kept under Recently.
+
+Of Stop and Restart the last click counts: Restart while a Stop is being waited for ends the program and starts it again, Stop during a
+Restart leaves it off. Two ends are not followed like this: "Toolbox and all programs" asks every program to quit and ends without
+waiting for them, and an update waits 10 s but goes on without a message (only the log has it) – the files of a program that still
+runs are put aside.
 
 **The files** of the programs – is the start file there, a log, a settings file, a README, which exe, is it built here, does
 Windows start another copy – are looked at in the same rhythm, once a second and only while a window is open. A drive that is
@@ -881,7 +891,8 @@ agent has seen (`library::Files`). The start file counts as missing only if its 
 (4.3), the program did not end on purpose, and its entry shows "crashed" at once, in the menu and on its page, with a link to its
 `log.txt` (the kit writes a panic there, section 5). What follows is decided 2 s later (2026-12-22), when the exit code is known:
 
-- Windows is ending the session, or the end was asked for (Stop, Quit, End by force): no crash.
+- Windows is ending the session, or the end was asked for (Stop, Quit, End by force): no crash. That also counts if the Stop or the
+  End by force failed and the program ends later, by itself or in Task Manager – until it is started again.
 - Else a line in the Toolbox's log, `<id> ended without saying bye (panic)` – or `(crash 0xC0000005)`, `(exit code 1)`,
   `(exit code not known)`. If the workers ran, the time is kept for "Last crash" and the crash stands under Recently. A process that only served its
   page has nothing to restart and is not counted.
@@ -998,7 +1009,8 @@ preview – Windows then runs it from a temporary folder – or from a folder it
 settings. The kit notices both at start and says what to do ("unpack the zip first", "move the folder out of
 Program Files", for example to `C:\Tools`) instead of running half-working. A third place works but is a bad one:
 Downloads, Documents, the desktop, a OneDrive folder – they get cleaned up or copied to the cloud. The welcome says so once
-(section 8), with the way out: quit, move the whole folder, start again.
+(section 8), with the way out: quit the Toolbox and all programs (those from "Get programs" lie in the same folder), move the whole
+folder, start again.
 
 **A hint where the download is.** The `.exe` files are not signed (signing costs money). Windows SmartScreen can
 therefore warn once at the first start of a downloaded program ("Windows protected your PC" → *More info → Run
@@ -1233,7 +1245,7 @@ and Last Bastion, M3 Discord Plus, M5 Cube Game, plus Screen Zones and Steam Sho
   names `repository` and `update_key`, and for the Toolbox itself (in its settings). The agent does it on a thread
   of its own and shows each step on the page (looking – loading version x – installing version x). Only a newer
   release is loaded. A kit program is ended before the swap (its page-only process too, so the window reconnects
-  to the new exe) and started again if it ran; scripts and plain exes are left running – their files are put
+  to the new exe) and started again if it ran; a plain exe is left running – its files are put
   aside and the new ones count from the next start. The Toolbox restarts itself after its own update ("Update
   all" does it last). On a developer copy the button gives way to the hint "built here – run `build.ps1`".
   Checked for real on 2026-11-22 with the Screen Zones release v1.0.0 from GitHub in a sandbox: 0.9.0 → 1.0.0,

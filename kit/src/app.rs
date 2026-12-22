@@ -492,8 +492,10 @@ fn finish<'a, P: Program>(rt: &'a Runtime<P>, held: Option<MutexGuard<'a, Inner<
         log(&format!("end: {reason}"));
     }
     let mut g = put_away(rt, held.unwrap_or_else(|| rt.lock()));
-    // Before `shutdown`, which may hang and cannot change them. From here on the runtime stays locked.
+    // Before `shutdown`, which may hang and cannot change them. From here on the runtime stays locked. The housekeeping may
+    // be writing an older state right now: this one comes after it.
     if g.save_due.take().is_some() {
+        let _writing = writing();
         if let Err(e) = g.settings.save() {
             log(&format!("settings could not be saved: {e}"));
         }
@@ -554,15 +556,38 @@ fn guard() -> Arc<Mutex<Option<Instant>>> {
 /// A save that failed – another program holds the file – is tried again this much later.
 const SAVE_AGAIN: Duration = Duration::from_secs(60);
 
-/// Writes the settings if a change waits for it long enough; `again`: how long after a failure.
-fn save_if_due<P: Program>(g: &mut Inner<P>, again: Duration) {
-    if g.save_due.is_some_and(|t| Instant::now() >= t) {
-        g.save_due = None;
-        if let Err(e) = g.settings.save() {
-            log(&format!("settings could not be saved: {e}"));
-            g.save_due = Some(Instant::now() + again);
+/// Whoever writes the settings holds this: two writers of one file would get in each other's way. Taken with the runtime
+/// locked, never the other way round.
+fn writing() -> MutexGuard<'static, ()> {
+    static WRITING: Mutex<()> = Mutex::new(());
+    WRITING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Writes the settings if a change waits for it long enough; `again`: how long after a failure. The runtime is free while
+/// it writes: that takes 2 s if another program holds the file, and the worker, the page and the tray would wait along.
+fn save_if_due<'a, P: Program>(rt: &'a Runtime<P>, mut g: MutexGuard<'a, Inner<P>>, again: Duration) -> MutexGuard<'a, Inner<P>> {
+    let Some(due) = g.save_due.filter(|t| Instant::now() >= *t) else { return g };
+    // It stays due until it is written: a Quit meanwhile saves by itself (`finish`).
+    let written = match g.settings.content() {
+        Ok(content) => {
+            let (path, only_me) = (g.settings.path.clone(), writing());
+            drop(g);
+            let written = crate::file::write(&path, content.as_bytes());
+            // Before the runtime: `finish` takes the two the other way round.
+            drop(only_me);
+            g = rt.lock();
+            written
         }
+        Err(e) => Err(e),
+    };
+    if let Err(e) = &written {
+        log(&format!("settings could not be saved: {e}"));
     }
+    // Something changed meanwhile has a time of its own, and is not in the file yet.
+    if g.save_due == Some(due) {
+        g.save_due = written.is_err().then(|| Instant::now() + again);
+    }
+    g
 }
 
 /// The workers off, and a moment for the worker to put its work away (the Hardware Monitor saves its logs when its
@@ -680,7 +705,7 @@ pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'sta
                         waker.wake();
                     }
                 }
-                save_if_due(&mut g, SAVE_AGAIN);
+                g = save_if_due(&rt, g, SAVE_AGAIN);
                 // Only a shown settings page keeps a stopped program alive – the agent is connected to every
                 // running program all the time and must not keep a stopped one around (found in M0).
                 if g.running || g.clients.iter().any(|c| c.want.contains(&Want::Page)) {
@@ -864,18 +889,61 @@ mod put_away_tests {
         let mut g = rt.lock();
         g.settings.path = dir.join("settings.json");
         g.settings.set_extra("note", 5.into());
-        save_if_due(&mut g, again);
+        g = save_if_due(&rt, g, again);
         assert!(g.save_due.is_none(), "nothing has changed");
         g.save_due = Some(Instant::now());
-        save_if_due(&mut g, again);
+        g = save_if_due(&rt, g, again);
         assert!(g.save_due.is_some_and(|t| t > Instant::now()), "it failed and is due again");
         std::fs::remove_file(&dir).unwrap();
-        save_if_due(&mut g, again);
+        g = save_if_due(&rt, g, again);
         assert!(!g.settings.path.exists(), "not before its time");
         std::thread::sleep(again);
-        save_if_due(&mut g, again);
+        g = save_if_due(&rt, g, again);
         assert!(g.save_due.is_none());
         assert_eq!(std::fs::read_to_string(&g.settings.path).unwrap().replace(char::is_whitespace, ""), r#"{"note":5}"#);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Another program holds the settings file. Whoever needs the runtime meanwhile gets it at once, and what is changed in that
+    /// time is saved as well.
+    #[test]
+    fn a_held_file_holds_up_nobody() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let rt = runtime(true);
+        let dir = std::env::temp_dir().join(format!("kit-save-held-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, "{}").unwrap();
+        let note = |n: u32| {
+            let mut g = rt.lock();
+            g.settings.set_extra("note", n.into());
+            g.save_due = Some(Instant::now());
+        };
+        let saved = || std::fs::read_to_string(&path).unwrap().replace(char::is_whitespace, "");
+        rt.lock().settings.path = path.clone();
+        // Others may read it, but not replace it.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+        note(1);
+        let saving = {
+            let rt = rt.clone();
+            std::thread::spawn(move || drop(save_if_due(&rt, rt.lock(), Duration::from_secs(60))))
+        };
+        let begun = Instant::now();
+        while !dir.join("settings.json.tmp").exists() {
+            assert!(begun.elapsed() < Duration::from_secs(10), "it does not write");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let asked = Instant::now();
+        note(2);
+        assert!(asked.elapsed() < Duration::from_millis(500), "the runtime was locked for {:?}", asked.elapsed());
+        assert!(!saving.is_finished(), "it still waits for the file");
+        drop(held);
+        saving.join().unwrap();
+        assert_eq!(saved(), r#"{"note":1}"#);
+        // The later change is due, although a save has just come through.
+        let g = save_if_due(&rt, rt.lock(), Duration::from_secs(60));
+        assert!(g.save_due.is_none());
+        assert_eq!(saved(), r#"{"note":2}"#);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

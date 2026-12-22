@@ -260,7 +260,7 @@ impl App {
                 }
                 // Not on the list as a program, so nothing is lost: at once.
                 Attention::Folder(lost) => ui::notice(ui, Tone::Warn, text, |ui| {
-                    if remove_button(ui, &lost.folder.to_string_lossy()).clicked() {
+                    if developer::remove_lost(ui, lost).clicked() {
                         self.ask(Ask::Remove { stored: lost.stored.clone() });
                     }
                 }),

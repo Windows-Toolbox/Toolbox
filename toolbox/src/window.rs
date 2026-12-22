@@ -130,9 +130,9 @@ fn named(ui: &egui::Ui, button: &egui::Response, role: egui::Role, name: &str) {
     button.widget_info(|| egui::WidgetInfo::labeled(role, ui.is_enabled() && button.enabled(), name));
 }
 
-/// The ✕ that takes `what` off the list.
-fn remove_button(ui: &mut egui::Ui, what: &str) -> egui::Response {
-    let button = ui.small_button("✕").on_hover_text(t!("page.remove.hint"));
+/// The ✕ that takes `what` off the list. `hint` says what that means, and whether there is a way back.
+fn remove_button(ui: &mut egui::Ui, what: &str, hint: String) -> egui::Response {
+    let button = ui.small_button("✕").on_hover_text(hint);
     named(ui, &button, egui::Role::Button, &format!("{what}: {}", t!("page.remove")));
     button
 }

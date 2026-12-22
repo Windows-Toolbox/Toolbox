@@ -94,6 +94,10 @@ fn a_script_stands_there_with_its_reason() {
     let (mut h, agent) = open("home_script", SIZE, Library { missing: vec![script], ..library(collection()) }, None);
     let sentence = "C:\\Rayman – the Toolbox can no longer start the script “Rayman (script)”; its folder stays as it is";
     assert!(says(&h, HEADING) && says(&h, sentence));
+    // "Add program…" refuses it, so its ✕ does not promise that way back.
+    h.get_by_role_and_label(Role::Button, "C:\\Rayman: Remove from the list").hover();
+    h.run_steps(20);
+    assert!(h.query_by_label(&t!("page.remove.hint.script")).is_some() && h.query_by_label(&t!("page.remove.hint")).is_none());
     click(&mut h, Role::Button, "C:\\Rayman: Remove from the list");
     assert_eq!(agent.read::<Ask>(), Some(Ask::Remove { stored: "..\\Rayman".into() }));
 }

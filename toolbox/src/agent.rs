@@ -66,15 +66,17 @@ struct Link {
     checked: bool,
     /// It said `bye`.
     bye: bool,
-    /// The agent has asked it to quit …
+    /// The agent has asked it to quit: however its pipe closes now, that is no crash.
     quit_asked: bool,
-    /// … or ends it by force: however its pipe closes now, that is no crash.
+    /// The user wants it off: Stop, or "End by force" – whatever came of it. That is no crash either, until it runs again.
+    stop_asked: bool,
+    /// It is being ended by force right now.
     forced: bool,
 }
 
 impl Link {
     fn new(conn: Arc<Conn>) -> Link {
-        Link { conn, tray: ProgramTray::default(), pid: None, process: None, own_icons: false, checked: false, bye: false, quit_asked: false, forced: false }
+        Link { conn, tray: ProgramTray::default(), pid: None, process: None, own_icons: false, checked: false, bye: false, quit_asked: false, stop_asked: false, forced: false }
     }
 }
 
@@ -155,8 +157,10 @@ struct Agent {
     /// The programs being started, each with the number of its start (`Starting`), and how many starts there were.
     starting: BTreeMap<String, u64>,
     starts: u64,
-    /// The programs whose Stop or Quit is being waited for.
-    stopping: BTreeSet<String>,
+    /// The programs whose end is being waited for – after Stop, or the Quit of a Restart –, each with the number of that
+    /// wait (`begin_stop`), and how many there were.
+    stopping: BTreeMap<String, (Stuck, u64)>,
+    stops: u64,
     /// The programs that did not end when they were asked to. Only while the agent is connected to them.
     stuck: BTreeMap<String, Stuck>,
     /// How often each program has ended while its workers ran: tells a newer end from the one that is being looked at
@@ -463,7 +467,8 @@ pub fn run(open: bool) {
         catalog: vec![],
         starting: BTreeMap::new(),
         starts: 0,
-        stopping: BTreeSet::new(),
+        stopping: BTreeMap::new(),
+        stops: 0,
         stuck: BTreeMap::new(),
         ends: BTreeMap::new(),
         restarts: BTreeMap::new(),
@@ -623,7 +628,8 @@ mod tests {
             catalog: vec![],
             starting: BTreeMap::new(),
             starts: 0,
-            stopping: BTreeSet::new(),
+            stopping: BTreeMap::new(),
+            stops: 0,
             stuck: BTreeMap::new(),
             ends: BTreeMap::new(),
             restarts: BTreeMap::new(),
@@ -811,8 +817,19 @@ mod tests {
         assert_eq!(looked_at.recv_timeout(Duration::from_secs(10)), Ok(true));
     }
 
-    /// The thread that waits for the pipe of a started program: it does not sit out its 20 seconds when the program
-    /// ends at once, or when the program is followed.
+    /// The program of a test, on a thread of its own: it hears the agent's hello and says that it runs. Its end of the
+    /// connection comes back.
+    fn played(server: ipc::Server) -> std::thread::JoinHandle<(ipc::Server, Arc<Conn>)> {
+        std::thread::spawn(move || {
+            let conn = server.accept().unwrap();
+            assert!(matches!(conn.read::<Command>(), Some(Command::Hello(_))));
+            conn.send(&State::Status(kit::proto::Status { running: true, ..Default::default() })).unwrap();
+            (server, conn)
+        })
+    }
+
+    /// The thread that waits for a started program: it does not sit out its 20 seconds when the program ends at once, or when
+    /// the program is followed and runs.
     #[test]
     fn waiting_for_a_started_program_ends_early() {
         let id = format!("toolbox_started_test_{}", std::process::id());
@@ -826,13 +843,12 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(12), "it waited {:?} for a program that had ended", t.elapsed());
         assert!(lock(&shared).links.is_empty());
 
-        // The pipe appears while the process (this test) goes on: followed, and with that done.
-        let server = ipc::Server::bind(&id).unwrap();
+        // The pipe appears while the process (this test) goes on: followed, and with its first status done.
+        let program_side = played(ipc::Server::bind(&id).unwrap());
         let t = Instant::now();
         let me = Process::open(std::process::id()).unwrap();
         assert_eq!(follow_started(&starting, &me), Came::Up);
-        let conn = server.accept().unwrap();
-        assert!(matches!(conn.read::<Command>(), Some(Command::Hello(_))));
+        let (_server, conn) = program_side.join().unwrap();
         // Followed already, by its own `started`: no second connection, no waiting.
         assert_eq!(follow_started(&starting, &me), Came::Up);
         assert!(t.elapsed() < Duration::from_secs(12) && lock(&shared).links.contains_key(&id));
@@ -847,6 +863,37 @@ mod tests {
         // With its end the next start is free.
         drop(starting);
         assert!(lock(&shared).starting.is_empty());
+    }
+
+    /// It opens its pipe and is gone before it has said that it runs: the agent was connected already, but that is a failed
+    /// start all the same.
+    #[test]
+    fn an_end_before_the_first_status_is_a_failed_start() {
+        let id = format!("toolbox_gap_test_{}", std::process::id());
+        let shared: Shared = Arc::new(Mutex::new(agent(vec![kit_program(&id, &PathBuf::new(), "P.exe")])));
+        let shell = PathBuf::from(std::env::var("WINDIR").unwrap()).join("System32").join("cmd.exe");
+        let program = process::start(&shell, &["/c", "exit", "101"]).unwrap();
+        assert!(program.wait(Duration::from_secs(20)));
+        let server = ipc::Server::bind(&id).unwrap();
+        let followed = {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                let conn = server.accept().unwrap();
+                assert!(matches!(conn.read::<Command>(), Some(Command::Hello(_))));
+                // It stays for a moment: whoever takes the connection alone for a start says so now.
+                std::thread::sleep(Duration::from_millis(300));
+                let followed = lock(&shared).links.len();
+                drop(server);
+                drop(conn);
+                followed
+            })
+        };
+        let starting = Starting::begin(&shared, &id).unwrap();
+        assert_eq!(follow_started(&starting, &program), Came::Ended(Some(101)));
+        assert_eq!(followed.join().unwrap(), 1, "the agent was connected");
+        // Nobody waits for it any more: Stop, Quit and Restart take the start away.
+        lock(&shared).starting.clear();
+        assert_eq!(follow_started(&starting, &program), Came::Irrelevant);
     }
 
     /// An update starts a program again with `start` and goes on with the next: it must not wait for the pipe.
@@ -922,6 +969,7 @@ mod tests {
             (Close { ending: true, ..crash }, Verdict::Session),
             (Close { forced: true, ..crash }, Verdict::Wanted),
             (Close { quit_asked: true, ..crash }, Verdict::Wanted),
+            (Close { stop_asked: true, ..crash }, Verdict::Wanted),
             (Close { installing: true, ..crash }, Verdict::Crash { noted: true, again: false }),
             (Close { ran: false, ..crash }, Verdict::Crash { noted: false, again: false }),
             (Close { switch: false, ..crash }, Verdict::Crash { noted: true, again: false }),
@@ -932,14 +980,14 @@ mod tests {
             assert_eq!(judge(&close), verdict, "{close:?}");
         }
         // All of them together: only what is no crash at all keeps it from being one.
-        for n in 0..256u32 {
+        for n in 0..512u32 {
             let on = |bit: u32| n >> bit & 1 == 1;
-            let c = Close { ending: on(0), forced: on(1), quit_asked: on(2), installing: on(3), ran: on(4), switch: on(5), listed: on(6), back: on(7) };
+            let c = Close { ending: on(0), forced: on(1), quit_asked: on(2), installing: on(3), ran: on(4), switch: on(5), listed: on(6), back: on(7), stop_asked: on(8) };
             match judge(&c) {
                 Verdict::Session => assert!(c.ending),
-                Verdict::Wanted => assert!(!c.ending && (c.forced || c.quit_asked)),
+                Verdict::Wanted => assert!(!c.ending && (c.forced || c.quit_asked || c.stop_asked)),
                 Verdict::Crash { noted, again } => {
-                    assert!(!c.ending && !c.forced && !c.quit_asked, "{c:?}");
+                    assert!(!c.ending && !c.forced && !c.quit_asked && !c.stop_asked, "{c:?}");
                     assert_eq!(noted, c.ran && c.listed, "{c:?}");
                     assert_eq!(again, c.ran && c.listed && c.switch && !c.installing && !c.back, "{c:?}");
                 }

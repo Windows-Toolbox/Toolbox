@@ -75,6 +75,13 @@ impl Demo {
         c
     }
 
+    /// Waits until its worker is at work. That the program runs is said as soon as its pipe is there, and on a busy PC the
+    /// worker's thread may start later than that: with nothing begun, Quit has nothing to wait for.
+    fn works(&self) {
+        let page = self.connect("en", &[Want::Page]);
+        until(&page, |s| matches!(s, State::Page(p) if find(&p.blocks, &|b| matches!(b, Block::Status { .. })).is_some()).then_some(()));
+    }
+
     /// A double-click on the running demo.
     fn start_again(&self) {
         let second = Process::new(env!("CARGO_BIN_EXE_kit-demo")).env(kit::app::data_dir_variable(ID), &self.data).status().unwrap();
@@ -565,6 +572,45 @@ fn a_hanging_shutdown_is_cut_off() {
     assert_eq!(demo.shutdowns(), 1);
 }
 
+/// Another program holds the settings file while a change is being written: the page answers as ever, and a Quit in the middle
+/// of it still saves what was changed last.
+#[test]
+fn a_held_settings_file_holds_up_nobody() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let _turn = turn();
+    let mut demo = Demo::start("held", false);
+    let c = demo.connect("en", &[Want::Page]);
+    let set = |rate: f64| {
+        let t = Instant::now();
+        c.send(&Command::Set { key: "rate".into(), value: rate.into() }).unwrap();
+        until(&c, |s| (slider(s) == Some(rate)).then_some(()));
+        t.elapsed()
+    };
+    let (file, new) = (demo.data.join("settings.json"), demo.data.join("settings.json.tmp"));
+    let appears = |path: &Path| {
+        let t = Instant::now();
+        while !path.exists() {
+            assert!(t.elapsed() < Duration::from_secs(10), "{} never came", path.display());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    set(2.0);
+    appears(&file);
+    // Others may read it, but not replace it.
+    let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&file).unwrap();
+    set(2.5);
+    appears(&new);
+    let took = set(3.5);
+    assert!(took < Duration::from_millis(1000), "the page answered after {took:?}");
+    assert!(new.exists(), "it is still being written");
+    c.send(&Command::Quit).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    drop(held);
+    demo.wait_exit(Duration::from_secs(5));
+    assert_eq!(demo.settings()["rate"], 3.5);
+    assert!(!new.exists() && !demo.log().iter().any(|line| line == LATE));
+}
+
 /// Quit twice while the worker still puts its work away – and by then the housekeeping, too, finds that nobody needs the
 /// program: only the first one ends it, and the others do not hold it up.
 #[test]
@@ -574,6 +620,7 @@ fn only_the_first_end_counts() {
     let c = demo.connect("en", &[Want::Status]);
     let c2 = demo.connect("en", &[Want::Status]);
     until(&c, |s| matches!(s, State::Status(st) if st.running).then_some(()));
+    demo.works();
     let quit = Instant::now();
     c.send(&Command::Quit).unwrap();
     std::thread::sleep(Duration::from_millis(300));
@@ -595,6 +642,7 @@ fn start_during_the_end_is_too_late() {
     let c = demo.connect("en", &[Want::Status]);
     let c2 = demo.connect("en", &[Want::Status]);
     until(&c2, |s| matches!(s, State::Status(st) if st.running).then_some(()));
+    demo.works();
     c.send(&Command::Quit).unwrap();
     std::thread::sleep(Duration::from_millis(300));
     c2.send(&Command::Start).unwrap();

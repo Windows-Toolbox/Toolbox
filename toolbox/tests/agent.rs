@@ -389,8 +389,12 @@ fn a_kit_program_is_followed() {
     // Stop from the window is the program's `stop`.
     window.send(&json!({"type": "stop", "id": ID})).unwrap();
     assert_eq!(link.read::<Command>(), Some(Command::Stop));
+    program_status(&link, false);
+    library(&window, |l| l["programs"][0]["run"]["running"] == false);
 
-    // The pipe closes without `bye`: crashed.
+    // It runs again – switched on elsewhere –, and the pipe closes without `bye`: crashed. The Stop before it is over.
+    status(&link, "41 °C");
+    library(&window, |l| l["programs"][0]["run"]["text"] == "41 °C");
     drop(link);
     library(&window, |l| l["programs"][0]["run"]["crashed"] == true && l["programs"][0]["run"]["running"] == false);
 
@@ -1004,6 +1008,95 @@ fn a_program_that_does_not_end_is_stuck() {
     drop(link);
     let gone = library(&window, free);
     assert_eq!((&gone["programs"][0]["run"]["crashed"], texts(&gone["recent"])), (&json!(false), vec![text]));
+}
+
+/// A list with the program that notes its starts, played by this test: it runs, and "Restart after a crash" is on.
+fn add_played_with_restart(toolbox: &Toolbox, window: &Conn, program: &ipc::Server) -> Arc<Conn> {
+    let link = add_played(toolbox, window, program);
+    note_starts(toolbox);
+    toolbox.write("Fake/program.json", &FAKE.replace("Fake.exe", "Fake.cmd"));
+    window.send(&json!({"type": "add", "folder": toolbox.root.join("Fake")})).unwrap();
+    library(window, |l| l["programs"][0]["manifest"]["exe"] == "Fake.cmd");
+    program_hello(&link, std::process::id());
+    program_status(&link, true);
+    window.send(&json!({"type": "restart_after_crash", "id": "fake_kit", "on": true})).unwrap();
+    library(window, |l| RUNNING(l) && l["settings"]["restart_after_crash"] == json!(["fake_kit"]));
+    link
+}
+
+/// It hangs, Stop gets no answer, "End by force" fails – this test is no process that may be ended –, and the user ends it in
+/// Task Manager. It was stopped: no crash, and "Restart after a crash" does not bring it back. What he is to do is kept.
+#[test]
+fn what_was_stopped_does_not_come_back() {
+    let _turn = turn();
+    let program = ipc::Server::bind("fake_kit").unwrap();
+    let toolbox = Toolbox::start("stopped");
+    let (window, _) = toolbox.window();
+    let link = add_played_with_restart(&toolbox, &window, &program);
+    window.send(&json!({"type": "stop", "id": "fake_kit"})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Stop));
+    // It goes on saying that it runs: that is no new start.
+    program_status(&link, true);
+    let (_, toasts) = library_and_toasts(&window, |l| l["stuck"] == json!(["fake_kit"]));
+    assert_eq!(toasts, ["Fake could not be stopped."]);
+    window.send(&json!({"type": "force_end", "id": "fake_kit"})).unwrap();
+    let advice = toast(&window);
+    assert!(advice.starts_with("Fake could not be ended this way either."), "{advice}");
+    let kept = library(&window, |l| l["recent"].as_array().unwrap().len() == 2);
+    assert_eq!(texts(&kept["recent"]), [advice.as_str(), "Fake could not be stopped."]);
+
+    drop(link);
+    drop(program);
+    let after = library(&window, NOT_RUNNING);
+    assert_eq!(after["programs"][0]["run"]["crashed"], false);
+    // Longer than the agent takes to decide about a crash.
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!((starts(&toolbox), toasts_so_far(&window, 1.5)), (vec![], vec![]));
+    let (_, last) = toolbox.window();
+    assert_eq!((&last["crashes"], &last["recent"], &last["programs"][0]["run"]["crashed"]), (&json!({}), &kept["recent"], &json!(false)));
+    assert!(toolbox.log().contains(&"fake_kit ended as asked".to_string()), "{:?}", toolbox.log());
+}
+
+/// Restart while Stop is still being waited for is no second click on the same button: the program ends and starts again,
+/// and nothing is said about the Stop.
+#[test]
+fn restart_takes_over_from_stop() {
+    let _turn = turn();
+    let program = ipc::Server::bind("fake_kit").unwrap();
+    let toolbox = Toolbox::start("takesover");
+    let (window, _) = toolbox.window();
+    let link = add_played_with_restart(&toolbox, &window, &program);
+    window.send(&json!({"type": "stop", "id": "fake_kit"})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Stop));
+    window.send(&json!({"type": "restart", "id": "fake_kit"})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Quit));
+    drop(link);
+    drop(program);
+    let t = Instant::now();
+    while starts(&toolbox).is_empty() {
+        assert!(t.elapsed() < START, "it was not started again");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!((starts(&toolbox), toasts_so_far(&window, 1.5)), (vec!["--by toolbox".to_string()], vec![]));
+}
+
+/// The other way round: Stop while the Quit of a Restart is being waited for. It ends and is not started.
+#[test]
+fn stop_takes_over_from_restart() {
+    let _turn = turn();
+    let program = ipc::Server::bind("fake_kit").unwrap();
+    let toolbox = Toolbox::start("calledoff");
+    let (window, _) = toolbox.window();
+    let link = add_played_with_restart(&toolbox, &window, &program);
+    window.send(&json!({"type": "restart", "id": "fake_kit"})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Quit));
+    window.send(&json!({"type": "stop", "id": "fake_kit"})).unwrap();
+    assert_eq!(link.read::<Command>(), Some(Command::Stop));
+    drop(link);
+    drop(program);
+    library(&window, NOT_RUNNING);
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!((starts(&toolbox), toasts_so_far(&window, 1.5)), (vec![], vec![]));
 }
 
 /// What says hello is not what holds the pipe: neither of the two is ended.

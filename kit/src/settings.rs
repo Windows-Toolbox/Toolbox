@@ -66,8 +66,16 @@ impl<T: Serialize + DeserializeOwned + Default> Settings<T> {
         (serde_json::from_value(Value::Object(good)).unwrap_or_default(), unknown)
     }
 
-    /// After a crash or a power cut there is the old file or the new one, complete (`file::write`).
+    /// After a crash or a power cut there is the old file or the new one, complete (`file::write`). If another program holds
+    /// the file, this waits for up to 2 s.
     pub fn save(&mut self) -> std::io::Result<()> {
+        let content = self.content()?;
+        file::write(&self.path, content.as_bytes())
+    }
+
+    /// What `save` writes, for whoever cannot wait here (`app::save_if_due`): the file may be written by `file::write` from now
+    /// on – one that could not be read has been put aside.
+    pub(crate) fn content(&mut self) -> std::io::Result<String> {
         if let Some(why) = &self.unread {
             file::put_aside(&self.path, why)?;
             self.unread = None;
@@ -79,7 +87,7 @@ impl<T: Serialize + DeserializeOwned + Default> Settings<T> {
         for (k, v) in &self.unknown {
             m.entry(k.clone()).or_insert(v.clone());
         }
-        file::write(&self.path, serde_json::to_string_pretty(&Value::Object(m))?.as_bytes())
+        Ok(serde_json::to_string_pretty(&Value::Object(m))?)
     }
 
     /// A value next to the struct's fields, kept in the same file – the kit remembers the Toolbox's language and

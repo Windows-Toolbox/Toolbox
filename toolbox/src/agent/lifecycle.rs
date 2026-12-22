@@ -59,8 +59,14 @@ fn heard(shared: &Shared, id: &str, conn: &Conn, state: State) {
             let running = s.running;
             let first = {
                 let mut a = lock(shared);
+                let mut again = false;
                 if let Some(e) = a.entry_mut(id) {
+                    again = running && e.run.running == Some(false);
                     e.run = Run { running: Some(running), state: s.state, text: s.text, ..Default::default() };
+                }
+                // Switched on again, by whomever: from now on it is no longer the one that was stopped.
+                if let Some(link) = a.links.get_mut(id).filter(|_| again) {
+                    link.stop_asked = false;
                 }
                 // Stop did work, only late. After a failed Quit this says nothing: the process is still there.
                 if !running && a.stuck.get(id) == Some(&Stuck::Stop) {
@@ -176,8 +182,10 @@ pub(super) struct Close {
     pub ending: bool,
     /// The agent ended it by force …
     pub forced: bool,
-    /// … or had asked it to quit.
+    /// … or had asked it to quit …
     pub quit_asked: bool,
+    /// … or the user had clicked Stop. It may have hung then, and ended late or in Task Manager.
+    pub stop_asked: bool,
     /// Its files are just being swapped.
     pub installing: bool,
     /// Its workers ran. A process that only served its page has nothing to start again.
@@ -204,7 +212,7 @@ pub(super) enum Verdict {
 pub(super) fn judge(c: &Close) -> Verdict {
     if c.ending {
         Verdict::Session
-    } else if c.forced || c.quit_asked {
+    } else if c.forced || c.quit_asked || c.stop_asked {
         Verdict::Wanted
     } else {
         let noted = c.ran && c.listed;
@@ -228,7 +236,7 @@ fn closed(shared: &Shared, id: &str, conn: &Arc<Conn>) {
         let Some(link) = a.links.remove(id) else { return };
         a.stuck.remove(id);
         let ran = a.entry(id).is_some_and(|e| e.run.running == Some(true));
-        let close = Close { ending: a.ending(), forced: link.forced, quit_asked: link.quit_asked, ..Default::default() };
+        let close = Close { ending: a.ending(), forced: link.forced, quit_asked: link.quit_asked, stop_asked: link.stop_asked, ..Default::default() };
         let crashed = !link.bye && matches!(judge(&close), Verdict::Crash { .. });
         if let Some(e) = a.entry_mut(id) {
             e.run = Run { running: Some(false), crashed, ..Default::default() };
@@ -517,6 +525,9 @@ fn start_by(shared: &Shared, id: &str, by: &str) {
 /// `start` for a program whose process is there, and a look whether it does it.
 fn switch_on(shared: &Shared, starting: &Starting, conn: &Arc<Conn>, process: Option<&Process>) {
     let id = &starting.id;
+    if let Some(link) = lock(shared).links.get_mut(id).filter(|l| Arc::ptr_eq(&l.conn, conn)) {
+        link.stop_asked = false;
+    }
     let _ = conn.send(&Command::Start);
     let mut gone = false;
     let over = wait_until(ANSWER_WAIT, || {
@@ -535,9 +546,9 @@ fn switch_on(shared: &Shared, starting: &Starting, conn: &Arc<Conn>, process: Op
 /// What came of a program the agent has started.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Came {
-    /// Its pipe is there, and it is followed.
+    /// It is followed, and it says that it runs – or it has said nothing for a while, but it is there.
     Up,
-    /// Its process has ended, and there is no pipe.
+    /// Its process has ended, and there is no pipe – or none any more.
     Ended(Option<u32>),
     NoAnswer,
     /// It has left the list, or was asked for something else meanwhile.
@@ -546,11 +557,16 @@ pub(super) enum Came {
 
 /// Follows a kit program the agent has just started as soon as its pipe is there. It also announces itself (`started`),
 /// but only to the Toolbox in daily use: the preview (`crate::NEXT`) would never hear of it. Returns when the program is
-/// followed, whoever was quicker, or when nothing more can come.
+/// followed – whoever was quicker – and runs, or when nothing more can come.
+///
+/// The connection alone is not enough: a program opens its pipe first and may die right after it, before its first status.
+/// For `closed` its workers have not run then, so that is no crash, and only here it can be said.
 pub(super) fn follow_started(starting: &Starting, process: &Process) -> Came {
     let (shared, id) = (&starting.shared, &starting.id);
     let mut came = Came::NoAnswer;
-    wait_until(PIPE_WAIT, || {
+    let begun = Instant::now();
+    let mut linked: Option<Instant> = None;
+    wait_until(PIPE_WAIT + ANSWER_WAIT, || {
         // Asked before the pipe, but it counts after it: a process may hand over to another one, which serves the pipe, and
         // end.
         let ended = process.wait(Duration::ZERO);
@@ -558,18 +574,47 @@ pub(super) fn follow_started(starting: &Starting, process: &Process) -> Came {
             follow(shared, id, None);
         }
         let a = lock(shared);
-        came = if a.links.contains_key(id) {
-            Came::Up
-        } else if !starting.counts(&a) {
+        if a.links.contains_key(id) {
+            let since = *linked.get_or_insert_with(Instant::now);
+            came = Came::Up;
+            return a.entry(id).is_none_or(|e| e.run.running == Some(true)) || !starting.counts(&a) || since.elapsed() > ANSWER_WAIT;
+        }
+        came = if !starting.counts(&a) {
             Came::Irrelevant
         } else if ended {
             Came::Ended(process.exit_code())
         } else {
             Came::NoAnswer
         };
-        came != Came::NoAnswer
+        came != Came::NoAnswer || begun.elapsed() > PIPE_WAIT
     });
     came
+}
+
+/// Begins to wait for the end of a program. `None`: the same is waited for already – clicked twice, and the first one says
+/// what came of it. Another click than the one before takes the wait over: the last one counts.
+fn begin_stop(a: &mut Agent, id: &str, what: Stuck) -> Option<u64> {
+    if a.stopping.get(id).is_some_and(|(before, _)| *before == what) {
+        return None;
+    }
+    a.stops += 1;
+    let number = a.stops;
+    a.stopping.insert(id.to_string(), (what, number));
+    Some(number)
+}
+
+/// Is this wait still the last one?
+fn waits(a: &Agent, id: &str, number: u64) -> bool {
+    a.stopping.get(id).is_some_and(|(_, last)| *last == number)
+}
+
+/// The wait is over. `false`: another click has taken it over, and that one says and does what is left.
+fn end_stop(a: &mut Agent, id: &str, number: u64) -> bool {
+    let last = waits(a, id, number);
+    if last {
+        a.stopping.remove(id);
+    }
+    last
 }
 
 /// Switches the workers off; the process ends by itself when nobody looks at its page.
@@ -578,25 +623,27 @@ pub(super) fn stop(shared: &Shared, id: &str) {
         return;
     }
     connect(shared, id);
-    let (conn, waits) = {
+    let (conn, number) = {
         let mut a = lock(shared);
-        let Some(conn) = a.links.get(id).map(|l| l.conn.clone()) else { return };
+        let Some(link) = a.links.get_mut(id) else { return };
+        // From now on its end is a wanted one, also a late one, or one in Task Manager.
+        link.stop_asked = true;
+        let conn = link.conn.clone();
         a.starting.remove(id);
-        (conn, !a.stopping.insert(id.to_string()))
+        (conn, begin_stop(&mut a, id, Stuck::Stop))
     };
     let _ = conn.send(&Command::Stop);
-    if waits {
-        // Clicked twice: the first one says what came of it.
-        return;
-    }
+    let Some(number) = number else { return };
     let done = |a: &Agent| {
         let there = a.links.get(id).filter(|l| Arc::ptr_eq(&l.conn, &conn));
         there.is_none_or(|l| l.bye || (l.checked && a.entry(id).is_none_or(|e| e.run.running != Some(true))))
     };
-    wait_until(ANSWER_WAIT, || done(&lock(shared)));
+    wait_until(ANSWER_WAIT, || {
+        let a = lock(shared);
+        done(&a) || !waits(&a, id, number)
+    });
     let mut a = lock(shared);
-    a.stopping.remove(id);
-    if !done(&a) {
+    if end_stop(&mut a, id, number) && !done(&a) {
         did_not_stop(&mut a, id, Stuck::Stop);
     }
 }
@@ -645,11 +692,13 @@ pub(super) fn restart(shared: &Shared, id: &str) {
         return;
     }
     connect(shared, id);
-    if !lock(shared).stopping.insert(id.to_string()) {
+    let number = begin_stop(&mut lock(shared), id, Stuck::Quit);
+    let Some(number) = number else { return };
+    let quit = quit_program(shared, id);
+    if !end_stop(&mut lock(shared), id, number) {
+        // Stop was clicked meanwhile: it is not to run again.
         return;
     }
-    let quit = quit_program(shared, id);
-    lock(shared).stopping.remove(id);
     if quit {
         start(shared, id);
     } else {
@@ -692,6 +741,8 @@ pub(super) fn force_end(shared: &Shared, id: &str) {
         // Marked before the end, or its pipe would close like after a crash. Marked already: a second click.
         let Some(link) = a.links.get_mut(id).filter(|l| !l.forced) else { return };
         link.forced = true;
+        // This one stays if it fails: the end may be under way all the same, or the user goes on in Task Manager.
+        link.stop_asked = true;
         (link.conn.clone(), link.pid, link.process.clone(), exe, name)
     };
     let runs = process.as_ref().and_then(|p| p.exe());
@@ -721,7 +772,8 @@ pub(super) fn force_end(shared: &Shared, id: &str) {
             if let Some(link) = a.links.get_mut(id).filter(|l| Arc::ptr_eq(&l.conn, &conn)) {
                 link.forced = false;
             }
-            a.toast(t!("toast.force_failed", name = name), true);
+            // Kept too: it says what is left to do, and the line at the bottom may cut it off.
+            a.report(t!("toast.force_failed", name = name), true);
         }
     }
 }

@@ -62,6 +62,10 @@
     "de": "Nimmt das Programm nur von der Liste der Toolbox. Sein Ordner bleibt, wie er ist. Startete es mit Windows, tut es das danach nicht mehr. Zurückholen: Einstellungen → Für Entwickler → „Programm hinzufügen…“.",
     "en": "Only takes the program off the Toolbox's list. Its folder stays as it is. If it started with Windows, it no longer does. To bring it back: Settings → For developers → “Add program…”."
   },
+  "page.remove.hint.script": {
+    "de": "Nimmt das Skript nur von der Liste der Toolbox. Sein Ordner bleibt, wie er ist. Es kommt nicht zurück auf die Liste: Skripte kann die Toolbox nicht mehr starten.",
+    "en": "Only takes the script off the Toolbox's list. Its folder stays as it is. It cannot come back onto the list: the Toolbox can no longer start scripts."
+  },
   "page.autostart.disabled": {
     "de": "In Windows abgeschaltet (Task-Manager → Autostart) – es startet nicht mit. Einschalten erlaubt es wieder.",
     "en": "Switched off in Windows (Task Manager → Startup) – it does not start. Switching on allows it again."
@@ -112,8 +116,8 @@
     "en": "A folder that stays"
   },
   "welcome.place.text": {
-    "de": "Die Toolbox liegt gerade in {folder}. Dort wird oft aufgeräumt oder in die Cloud kopiert. Besser ist ein eigener Ordner, zum Beispiel C:\\Tools: Toolbox beenden, den ganzen Ordner verschieben, neu starten.",
-    "en": "The Toolbox is in {folder} right now. That is a place that often gets cleaned up or copied to the cloud. A folder of its own is better, for example C:\\Tools: quit the Toolbox, move the whole folder, start it again."
+    "de": "Die Toolbox liegt gerade in {folder}. Dort wird oft aufgeräumt oder in die Cloud kopiert. Besser ist ein eigener Ordner, zum Beispiel C:\\Tools: Einstellungen → „Toolbox und alle Programme beenden“, den ganzen Ordner verschieben, neu starten.",
+    "en": "The Toolbox is in {folder} right now. That is a place that often gets cleaned up or copied to the cloud. A folder of its own is better, for example C:\\Tools: Settings → “Quit the Toolbox and all programs”, move the whole folder, start it again."
   },
   "welcome.done": {
     "de": "Verstanden",

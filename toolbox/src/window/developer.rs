@@ -31,6 +31,13 @@ pub(super) fn problem(lost: &Missing) -> String {
     format!("{} – {why}", lost.folder.display())
 }
 
+/// The ✕ of such a folder. A script does not come back onto the list, so its ✕ names no way back.
+pub(super) fn remove_lost(ui: &mut egui::Ui, lost: &Missing) -> egui::Response {
+    let script = matches!(lost.problem, Problem::Script(_));
+    let hint = if script { t!("page.remove.hint.script") } else { t!("page.remove.hint") };
+    remove_button(ui, &lost.folder.to_string_lossy(), hint)
+}
+
 impl App {
     pub(super) fn developer_section(&mut self, ui: &mut egui::Ui, library: &Library) {
         let ctx = ui.ctx().clone();
@@ -43,7 +50,7 @@ impl App {
             let name = entry.manifest.name.get(&language);
             ui.push_id(&entry.stored, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    if remove_button(ui, name).clicked() {
+                    if remove_button(ui, name, t!("page.remove.hint")).clicked() {
                         self.developer.removing = Some((entry.stored.clone(), name.to_string()));
                     }
                     ui.label(name);
@@ -58,7 +65,7 @@ impl App {
         for lost in &library.missing {
             ui.push_id(&lost.stored, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    if remove_button(ui, &lost.folder.to_string_lossy()).clicked() {
+                    if remove_lost(ui, lost).clicked() {
                         self.ask(Ask::Remove { stored: lost.stored.clone() });
                     }
                     warning(ui, problem(lost));
