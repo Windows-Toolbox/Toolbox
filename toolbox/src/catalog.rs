@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use kit::manifest::Text;
-use kit::{http, update};
+use kit::{http, i18n, update};
 use serde::{Deserialize, Serialize};
 
 /// Where the list lies: the `main` branch of this repo. The signature lies next to it.
@@ -27,6 +27,20 @@ pub struct Offer {
     /// older Toolbox ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<Vec<Text>>,
+}
+
+impl Offer {
+    /// What the program needs, in the language shown, one badge each: what the list says – an empty list means nothing –,
+    /// else what the Toolbox itself knows (`known.rs`).
+    pub fn badges(&self) -> Vec<String> {
+        match &self.needs {
+            Some(needs) => {
+                let language = i18n::language();
+                needs.iter().map(|need| need.get(&language).to_string()).filter(|need| !need.trim().is_empty()).collect()
+            }
+            None => crate::known::needs(&self.id).iter().map(|id| i18n::text(id)).collect(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -123,6 +137,22 @@ mod tests {
         let needs = read(r#","needs":["Steam",{"de":"braucht Discord","en":"needs Discord"}]"#).needs.unwrap();
         assert_eq!(needs.iter().map(|n| n.get("de")).collect::<Vec<_>>(), ["Steam", "braucht Discord"]);
         assert!(!serde_json::to_string(&read("")).unwrap().contains("needs"), "what is not said is not written");
+    }
+
+    #[test]
+    fn the_list_says_what_a_program_needs_else_the_table() {
+        i18n::load(include_str!("../assets/i18n.json"));
+        i18n::set_language("en");
+        let badges = |id: &str, needs: Option<Vec<Text>>| Offer { id: id.into(), name: "A".into(), description: Text::default(), repository: "o/r".into(), update_key: "k".into(), needs }.badges();
+        let two = |de: &str, en: &str| Text::PerLanguage([("de".to_string(), de.to_string()), ("en".to_string(), en.to_string())].into());
+        assert_eq!(badges("steam_shortcuts", None), ["needs Steam"]);
+        assert_eq!(badges("discord_plus", None), ["needs Discord on this PC", "has to be set up once, about 3 minutes"]);
+        assert!(badges("cube_game", None).is_empty() && badges("something_new", None).is_empty());
+        // The list wins, also when it says that nothing is needed any more, and for a program the table does not know.
+        assert_eq!(badges("discord_plus", Some(vec![two("braucht Ruhe", "needs quiet")])), ["needs quiet"]);
+        assert!(badges("discord_plus", Some(vec![])).is_empty());
+        assert_eq!(badges("something_new", Some(vec!["Java".into(), two("ein Mikrofon", "a microphone")])), ["Java", "a microphone"]);
+        assert_eq!(badges("something_new", Some(vec!["".into(), " ".into(), "Java".into()])), ["Java"], "no badge without words");
     }
 
     /// The list in this repo is what the Toolbox will load: it must be signed with the key compiled in, and name
