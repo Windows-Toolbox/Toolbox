@@ -28,11 +28,17 @@ pub const TOOLBOX: &str = "toolbox";
 pub fn sandbox() -> &'static str {
     static SUFFIX: OnceLock<String> = OnceLock::new();
     SUFFIX.get_or_init(|| match std::env::var("TOOLBOX_SANDBOX") {
-        Ok(s) if !s.is_empty() => format!(".{s}"),
+        Ok(s) if !s.is_empty() => suffix(&s),
         // The kit's own unit tests are always in a sandbox, whoever starts them.
         _ if cfg!(test) => format!(".kit-test-{}", std::process::id()),
         _ => String::new(),
     })
+}
+
+/// It becomes part of names, so nothing that could lead out of a folder. An odd name stays a sandbox: a test must never meet
+/// what is really in use.
+fn suffix(name: &str) -> String {
+    format!(".{}", name.replace(|c: char| !c.is_ascii_alphanumeric() && c != '-', "_"))
 }
 
 pub fn pipe_name(id: &str) -> String {
@@ -219,7 +225,11 @@ impl Drop for SecDesc {
 
 /// Only the logged-in user may open the pipe ("P" = no inherited entries, so nobody else is let in).
 fn user_only_descriptor() -> io::Result<SecDesc> {
-    let sddl = wide(&format!("D:P(A;;GA;;;{})", current_user_sid()?));
+    descriptor("")
+}
+
+fn descriptor(more: &str) -> io::Result<SecDesc> {
+    let sddl = wide(&format!("D:P(A;;GA;;;{}){more}", current_user_sid()?));
     let mut sd: PSECURITY_DESCRIPTOR = null_mut();
     if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, null_mut()) } == 0 {
         return Err(io::Error::last_os_error());
@@ -262,8 +272,17 @@ unsafe impl Sync for Server {}
 
 impl Server {
     pub fn bind(id: &str) -> io::Result<Server> {
+        Server::bind_as(id, user_only_descriptor()?)
+    }
+
+    /// Admins may open it too: the setup's helper runs as another user if this one is no admin and an admin typed in their
+    /// password.
+    pub(crate) fn bind_with_admins(id: &str) -> io::Result<Server> {
+        Server::bind_as(id, descriptor("(A;;GA;;;BA)")?)
+    }
+
+    fn bind_as(id: &str, sd: SecDesc) -> io::Result<Server> {
         let name = wide(&pipe_name(id));
-        let sd = user_only_descriptor()?;
         match create_instance(&name, true, &sd) {
             Ok(h) => Ok(Server { name, sd, next: Mutex::new(h) }),
             Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) || e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
@@ -305,11 +324,12 @@ impl Drop for Server {
     }
 }
 
-/// Opens a connection to the program `id`. `NotFound` if it is not running.
+/// Opens a connection to the program `id`. `NotFound` if it is not running. Whoever holds the pipe may learn who we are, but
+/// not act as us.
 pub fn connect(id: &str) -> io::Result<Arc<Conn>> {
     let name = wide(&pipe_name(id));
     for _ in 0..50 {
-        let h = unsafe { CreateFileW(name.as_ptr(), GENERIC_READ | GENERIC_WRITE, 0, null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED, null_mut()) };
+        let h = unsafe { CreateFileW(name.as_ptr(), GENERIC_READ | GENERIC_WRITE, 0, null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, null_mut()) };
         if h != INVALID_HANDLE_VALUE {
             return Ok(Conn::new(h));
         }
@@ -348,6 +368,12 @@ mod tests {
     use super::*;
 
     /// A client that comes and goes before the server looks must not stop the server for good.
+    #[test]
+    fn an_odd_sandbox_is_still_one() {
+        assert_eq!(suffix("live-12"), ".live-12");
+        assert_eq!(suffix(r"..\x y"), ".___x_y");
+    }
+
     #[test]
     fn a_client_gone_before_accept_does_not_block_the_next() {
         let id = format!("kit-test-gone-{}", std::process::id());

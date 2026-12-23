@@ -31,6 +31,8 @@ pub mod process;
 #[cfg(feature = "runtime")]
 pub mod proto;
 #[cfg(feature = "runtime")]
+pub mod secret;
+#[cfg(feature = "runtime")]
 pub mod settings;
 #[cfg(feature = "runtime")]
 pub mod setup;

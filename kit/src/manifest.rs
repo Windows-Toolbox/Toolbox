@@ -89,6 +89,10 @@ pub struct Manifest {
     pub repository: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_key: Option<String>,
+    /// The commit of the kit the program was built with ("3a12c13", with a `+` if the kit had uncommitted changes). Only to
+    /// be shown. Added 2026-12-23.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kit: Option<String>,
     /// Fields this kit does not know: those of a newer Toolbox – or of a script (`is_script`).
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,

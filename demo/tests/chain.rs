@@ -100,7 +100,7 @@ impl Demo {
 
     /// The first and the last line of its life in the log, in the order they stand there.
     fn life(&self) -> Vec<String> {
-        self.log().into_iter().filter(|line| line.starts_with("start ") || line.starts_with("end: ")).collect()
+        self.log().into_iter().filter(|line| line.starts_with("start ") || line.starts_with("end: ")).map(without_kit).collect()
     }
 
     fn start_line(&self, how: &str) -> String {
@@ -128,6 +128,14 @@ impl Drop for Demo {
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.data);
     }
+}
+
+/// "start v0.1.0, kit 3a12c13, pid …": which commit that is changes with every commit.
+fn without_kit(line: String) -> String {
+    let Some((before, rest)) = line.split_once(", kit ") else { return line };
+    let (commit, after) = rest.split_once(", ").expect("more follows");
+    assert!(commit.trim_end_matches('+').chars().all(|c| c.is_ascii_hexdigit()), "{line}");
+    format!("{before}, {after}")
 }
 
 /// A Toolbox that only listens. It has to be there before a second start of the demo: with none, the demo would open

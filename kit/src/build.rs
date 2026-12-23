@@ -43,6 +43,10 @@ fn run() -> Result<(), String> {
         println!("cargo:warning=toolbox-kit: [package.metadata.toolbox] has a key `{key}` that this kit does not know – it is ignored (DESIGN.md 15.4)");
     }
     let manifest = program_json(&toolbox, &version, &std::env::var("CARGO_PKG_DESCRIPTION").unwrap_or_default(), &std::env::var("CARGO_PKG_REPOSITORY").unwrap_or_default())?;
+    let mut manifest = manifest;
+    if let Some(kit) = kit_commit(Path::new(env!("CARGO_MANIFEST_DIR"))) {
+        manifest.insert("kit".into(), json!(kit));
+    }
     let id = manifest["id"].as_str().unwrap_or_default().to_string();
     let exe = manifest["exe"].as_str().unwrap_or_default().to_string();
 
@@ -81,6 +85,22 @@ fn run() -> Result<(), String> {
         println!("cargo:rustc-link-arg-bins={argument}");
     }
     Ok(())
+}
+
+/// The commit the kit in this folder stands at, short, with a `+` if something in it is not committed. Without a git
+/// repo there is none, so `None`. Both on the developer's PC (the kit beside the programs) and in cargo's own copy from GitHub.
+/// The build script runs again when the commit changes; a `+` can be out of date, so `release.ps1` checks by itself.
+fn kit_commit(kit: &Path) -> Option<String> {
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").arg("-C").arg(kit).args(args).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    let commit = git(&["rev-parse", "--short=7", "HEAD"]).filter(|c| !c.is_empty())?;
+    if let Some(log) = git(&["rev-parse", "--path-format=absolute", "--git-path", "logs/HEAD"]).filter(|f| Path::new(f).exists()) {
+        println!("cargo:rerun-if-changed={log}");
+    }
+    let changed = git(&["status", "--porcelain", "--", "."]).is_some_and(|s| !s.is_empty());
+    Some(if changed { format!("{commit}+") } else { commit })
 }
 
 /// A release build gets `target\release\deps\<name>.map` beside it: a text file with every function and its address.
@@ -127,7 +147,7 @@ fn unknown_keys(toolbox: &Map<String, Value>) -> Vec<&str> {
 
 /// The manifest as a file a person can read: the fields in the order of DESIGN.md 15.3, not alphabetically.
 fn readable(manifest: &Map<String, Value>) -> String {
-    const ORDER: [&str; 12] = ["id", "name", "version", "category", "description", "exe", "repository", "update_key", "protocol", "background", "window", "button"];
+    const ORDER: [&str; 13] = ["id", "name", "version", "category", "description", "exe", "repository", "update_key", "protocol", "background", "window", "button", "kit"];
     let first = ORDER.iter().filter_map(|k| manifest.get_key_value(*k));
     let rest = manifest.iter().filter(|(k, _)| !ORDER.contains(&k.as_str()));
     let fields: Vec<String> = first
@@ -234,6 +254,13 @@ mod tests {
         assert!(unknown_keys(&all).is_empty());
         let typo = json!({"id": "x", "backgruond": true, "window": true, "colour": "red"});
         assert_eq!(unknown_keys(typo.as_object().unwrap()), ["backgruond", "colour"]);
+    }
+
+    #[test]
+    fn the_kits_commit() {
+        let commit = kit_commit(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("this is a git repo");
+        assert!(commit.trim_end_matches('+').len() >= 7 && commit.trim_end_matches('+').chars().all(|c| c.is_ascii_hexdigit()), "{commit}");
+        assert_eq!(kit_commit(&std::env::temp_dir()), None);
     }
 
     #[test]

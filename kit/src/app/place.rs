@@ -5,6 +5,14 @@ use windows_sys::Win32::Foundation::SYSTEMTIME;
 
 pub(super) static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
+/// The commit of the kit this program was built with, as its manifest says.
+static KIT: OnceLock<String> = OnceLock::new();
+
+/// ", kit 3a12c13" for the start line of the log; "" if it is not known.
+pub fn kit_note() -> String {
+    KIT.get().map_or_else(String::new, |kit| format!(", kit {kit}"))
+}
+
 /// First thing in `main` of every exe (`run` calls it itself): one application id for all processes of the
 /// program, so Windows treats them as one (taskbar, pinning – section 8); where the data lives; a panic goes to
 /// `log.txt` instead of nowhere.
@@ -12,10 +20,13 @@ pub fn init(meta: &Meta) {
     let aumid = ipc::wide(&format!("WindowsToolbox.{}", meta.id));
     unsafe { windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(aumid.as_ptr()) };
     let _ = DATA_DIR.set(find_data_dir(meta));
+    if let Some(kit) = crate::manifest::Manifest::parse(meta.manifest).ok().and_then(|m| m.kit) {
+        let _ = KIT.set(kit);
+    }
     // Started by kit::setup with admin rights: do the job and end – nothing else of the program runs.
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).is_some_and(|a| a == crate::setup::HELPER) {
-        crate::setup::helper(Path::new(args.get(2).map_or("", String::as_str)));
+        crate::setup::helper(&args[2..]);
     }
     let version = meta.version;
     std::panic::set_hook(Box::new(move |info| {

@@ -27,7 +27,7 @@ mod serve;
 use icon::{own_icon, page_window};
 pub use icon::open_in_toolbox;
 pub use message::{confirm, message_box, tell};
-pub use place::{data_dir, data_dir_variable, init, log, program_dir, wrong_place};
+pub use place::{data_dir, data_dir_variable, init, kit_note, log, program_dir, wrong_place};
 use serve::serve;
 
 /// Internal argument between our own processes (never typed by a user): start with the workers off, only to
@@ -39,6 +39,10 @@ pub trait Program: Send + 'static {
     type Settings: Serialize + DeserializeOwned + Default + Send;
     /// `const META: kit::Meta = kit::meta!();`
     const META: Meta;
+
+    /// Text fields of the settings that nobody else may read: they stand encrypted in `settings.json` (`kit::secret`), and
+    /// open everywhere else.
+    const SECRETS: &'static [&'static str] = &[];
 
     /// The settings page (4.4). Called again after every change.
     fn page(&self, p: &mut Builder, s: &Self::Settings);
@@ -464,7 +468,7 @@ const ENDS: u8 = 2;
 fn note_start(version: &str) {
     if LIFE.compare_exchange(SERVES, STARTED, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
         let args: Vec<String> = std::env::args().collect();
-        log(&format!("start v{version}, pid {} ({})", std::process::id(), how_started(&args)));
+        log(&format!("start v{version}{}, pid {} ({})", kit_note(), std::process::id(), how_started(&args)));
     }
 }
 
@@ -662,9 +666,10 @@ pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'sta
     let mut settings = Settings::<P::Settings>::load(data_dir().join("settings.json"));
     let look = remembered_look(&mut settings);
     i18n::set_language(&look.language);
+    let save_due = settings.reveal(P::SECRETS).then(Instant::now);
     let mut program = program;
     program.applied(&settings.value);
-    let inner = Inner { program, settings, look, running: workers, clients: vec![], save_due: None, last_status: None, last_page: None, last_tray: None, own_icon: false, nudges: 0, slept: 0, waker: None, resting: false, seen_running: workers };
+    let inner = Inner { program, settings, look, running: workers, clients: vec![], save_due, last_status: None, last_page: None, last_tray: None, own_icon: false, nudges: 0, slept: 0, waker: None, resting: false, seen_running: workers };
     let rt = Runtime { inner: Arc::new((Mutex::new(inner), Condvar::new())) };
     // What Windows remembers by path follows a moved folder (section 2), and what an update put aside is removed.
     std::thread::spawn(move || {

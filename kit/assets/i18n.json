@@ -223,6 +223,10 @@
     "de": "Hier gebaut – eine neue Version mit build.ps1",
     "en": "Built here – a new version comes with build.ps1"
   },
+  "kit.frame.kit": {
+    "de": "Gebaut mit Kit-Stand {commit}",
+    "en": "Built with kit version {commit}"
+  },
   "kit.frame.remove": {
     "de": "Von der Liste nehmen …",
     "en": "Remove from the list …"

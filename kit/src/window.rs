@@ -251,6 +251,7 @@ impl PageWindow {
             name: m.name.get(language),
             description: m.description.get(language),
             version: &self.version,
+            kit: m.kit.as_deref().unwrap_or_default(),
             exe: Some(&self.exe),
             run: if status.running { Run::Running } else { Run::Stopped },
             health: status.state,

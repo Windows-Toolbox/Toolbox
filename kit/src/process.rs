@@ -147,7 +147,7 @@ pub fn efficiency_mode(on: bool) {
 /// them, without a prompt (DESIGN.md 10). `true` if Task Scheduler took it.
 pub fn run_task(name: &str) -> bool {
     use std::os::windows::process::CommandExt;
-    std::process::Command::new("schtasks.exe")
+    crate::setup::system32("schtasks.exe")
         .args(["/run", "/tn", name])
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(std::process::Stdio::null())

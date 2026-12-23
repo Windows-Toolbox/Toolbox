@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
-use crate::file;
+use crate::{file, secret};
 
 pub struct Settings<T> {
     pub path: PathBuf,
@@ -19,6 +19,8 @@ pub struct Settings<T> {
     /// Why the file that is there could not be read – it is put aside before anything is written.
     unread: Option<String>,
     unknown: Map<String, Value>,
+    /// Fields that are encrypted in the file (`reveal`).
+    secrets: &'static [&'static str],
 }
 
 impl<T: Serialize + DeserializeOwned + Default> Settings<T> {
@@ -41,7 +43,31 @@ impl<T: Serialize + DeserializeOwned + Default> Settings<T> {
             },
         };
         let (value, unknown) = Self::from_map(map);
-        Self { path, value, existed, unread, unknown }
+        Self { path, value, existed, unread, unknown, secrets: &[] }
+    }
+
+    /// The text fields `secrets` stand encrypted in the file (`kit::secret`): opens them after `load`, and from now on every
+    /// save protects them. `true`: one of them stood there readable – save soon. One that cannot be opened (the file comes
+    /// from another PC or Windows account) becomes empty.
+    pub(crate) fn reveal(&mut self, secrets: &'static [&'static str]) -> bool {
+        self.secrets = secrets;
+        if secrets.is_empty() {
+            return false;
+        }
+        let Ok(Value::Object(mut fields)) = serde_json::to_value(&self.value) else { return false };
+        let mut readable = false;
+        for key in secrets {
+            let Some(Value::String(text)) = fields.get_mut(*key) else { continue };
+            readable |= !text.is_empty() && !secret::is_protected(text);
+            *text = secret::unprotect(text).unwrap_or_else(|e| {
+                crate::app::log(&format!("the setting {key} is protected for another Windows account or PC, or it is damaged ({e}) – it has to be entered again"));
+                String::new()
+            });
+        }
+        if let Ok(value) = serde_json::from_value(Value::Object(fields)) {
+            self.value = value;
+        }
+        readable
     }
 
     fn from_map(file: Map<String, Value>) -> (T, Map<String, Value>) {
@@ -84,6 +110,11 @@ impl<T: Serialize + DeserializeOwned + Default> Settings<T> {
             Ok(Value::Object(m)) => m,
             _ => Map::new(),
         };
+        for key in self.secrets {
+            if let Some(Value::String(text)) = m.get_mut(*key) {
+                *text = secret::protect(text)?;
+            }
+        }
         for (k, v) in &self.unknown {
             m.entry(k.clone()).or_insert(v.clone());
         }
@@ -117,6 +148,24 @@ mod tests {
         fn default() -> Self {
             Self { a: 7, b: false, c: "x".into() }
         }
+    }
+
+    #[test]
+    fn secrets_are_protected_in_the_file() {
+        let file = temp("secret").join("s.json");
+        std::fs::write(&file, r#"{"a":1,"c":"s3cret"}"#).unwrap();
+        // From before: readable, so it wants to be saved.
+        let mut s = Settings::<S>::load(&file);
+        assert!(s.reveal(&["c"]) && s.value.c == "s3cret");
+        s.save().unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("s3cret") && text.contains("dpapi:"), "{text}");
+        let mut s = Settings::<S>::load(&file);
+        assert!(!s.reveal(&["c"]) && s.value == S { a: 1, b: false, c: "s3cret".into() });
+        // From another PC: empty, and everything else stays.
+        std::fs::write(&file, r#"{"a":3,"c":"dpapi:AAAA"}"#).unwrap();
+        let mut s = Settings::<S>::load(&file);
+        assert!(!s.reveal(&["c"]) && s.value == S { a: 3, b: false, c: String::new() });
     }
 
     fn temp(name: &str) -> PathBuf {

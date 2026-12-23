@@ -76,6 +76,8 @@ pub struct Facts<'a> {
     pub description: &'a str,
     /// "" = not known.
     pub version: &'a str,
+    /// The commit of the kit it was built with, "" = not known.
+    pub kit: &'a str,
     /// For the icon; `stamp` is its time and length.
     pub exe: Option<&'a Path>,
     pub stamp: Option<(u64, u64)>,
@@ -354,6 +356,9 @@ fn menu(f: &Facts, host: Host, main: &Main) -> Vec<Item> {
         });
     } else if f.update_waits && f.step.is_none() {
         items.push(Item::Waiting(t!("kit.frame.update")));
+    }
+    if !f.kit.is_empty() {
+        items.push(Item::Note(t!("kit.frame.kit", commit = f.kit)));
     }
     if host == Host::Toolbox {
         if !items.is_empty() {
