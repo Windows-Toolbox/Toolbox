@@ -256,7 +256,7 @@ pub fn notes(description: &str, version: &str) -> String {
     for line in part {
         let bullet = ["- ", "* "].iter().find_map(|b| line.trim_start().strip_prefix(b));
         let words = bullet.unwrap_or(line).trim().trim_start_matches('#').trim_start();
-        let words: String = words.replace("**", "").chars().filter(|c| *c != '`' && !c.is_control()).collect();
+        let words = plain(words);
         match out.last_mut() {
             _ if words.is_empty() => {
                 goes_on = false;
@@ -271,6 +271,29 @@ pub fn notes(description: &str, version: &str) -> String {
         goes_on = !heading(line);
     }
     shortened(&out.join("\n"), LONGEST_NOTES)
+}
+
+/// One line of Markdown as words: without stars around words and backticks, of a link only its text. A star between spaces
+/// (`3 * 4`) stays.
+fn plain(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(c) = rest.chars().next() {
+        let after = &rest[c.len_utf8()..];
+        let link = if c == '[' { after.split_once("](").and_then(|(text, more)| Some((text, more.split_once(')')?.1))) } else { None };
+        if let Some((text, more)) = link.filter(|(text, _)| !text.contains(['[', ']'])) {
+            out.push_str(&plain(text));
+            rest = more;
+            continue;
+        }
+        let free = |c: Option<char>| c.is_none_or(char::is_whitespace);
+        let star = c == '*' && !(free(out.chars().last()) && free(after.chars().next()));
+        if !star && c != '`' && !c.is_control() {
+            out.push(c);
+        }
+        rest = after;
+    }
+    out
 }
 
 /// At most `most` characters, the "…" at a cut included.
@@ -688,6 +711,18 @@ mod tests {
         let answer = serde_json::json!({"tag_name": "v1.2", "assets": [], "body": description}).to_string();
         assert!(parse_release(&answer, "demo").unwrap().notes.starts_with("Press"));
         assert_eq!(parse_release(r#"{"tag_name":"v1","body":null}"#, "demo").unwrap().notes, "");
+    }
+
+    #[test]
+    fn a_line_of_markdown_as_words() {
+        for (line, words) in [
+            ("*More info → Run anyway*. **Bold** and `code`", "More info → Run anyway. Bold and code"),
+            ("3 * 4 = 12", "3 * 4 = 12"),
+            ("See [the README](https://example.org/a) for *[more](b)*.", "See the README for more."),
+            ("[x] done, a[1](not a link", "[x] done, a[1](not a link"),
+        ] {
+            assert_eq!(plain(line), words);
+        }
     }
 
     #[test]
