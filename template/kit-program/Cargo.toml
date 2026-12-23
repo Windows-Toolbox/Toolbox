@@ -1,7 +1,7 @@
-# A new kit program: copy this folder into a repo of its own, then change the names marked with ◆ – here, in
-# build.ps1 ($package, $exe) and in README.md. Everything else stays as it is.
+# A new kit program: copy this folder into a repo of its own, then change the names marked with ◆ – here and in the
+# texts. Everything else stays as it is.
 [package]
-name = "example"                                    # ◆ the package name (build.ps1: $package)
+name = "example"                                    # ◆ the package name
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
@@ -12,8 +12,8 @@ repository = "https://github.com/Windows-Toolbox/Example"                 # ◆ 
 # What the Toolbox needs to know; program.json is generated from this by build.rs (Toolbox\DESIGN.md 15.4).
 [package.metadata.toolbox]
 id = "example"                                      # ◆ [a-z0-9_] – pipe, autostart and data names come from it
-exe = "Example.exe"                                 # ◆ the name build.ps1 gives the exe ($exe)
-category = { de = "Allgemein", en = "General" }
+exe = "Example.exe"                                 # ◆ the name build.ps1 gives the exe
+category = "Tools"                                  # "Tools", "Games" or "Extras"
 background = true                                   # runs without a window: tray, "Start with Windows"
 # window = true                                     # only if `show` opens a window of the program's own (not its settings)
 name = "Example"                                    # ◆ or { de = "…", en = "…" }

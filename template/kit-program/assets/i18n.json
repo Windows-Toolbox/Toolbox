@@ -3,14 +3,6 @@
     "de": "Läuft seit {minutes} min",
     "en": "Running for {minutes} min"
   },
-  "page.status": {
-    "de": "Status",
-    "en": "Status"
-  },
-  "page.stopped": {
-    "de": "Gestoppt – mit „Start“ geht es los.",
-    "en": "Stopped – “Start” sets it going."
-  },
   "page.settings": {
     "de": "Einstellungen",
     "en": "Settings"
@@ -23,24 +15,16 @@
     "de": "Aktualisieren alle",
     "en": "Update every"
   },
-  "page.advanced": {
-    "de": "Erweitert",
-    "en": "Advanced"
+  "page.good_to_know": {
+    "de": "Gut zu wissen",
+    "en": "Good to know"
   },
-  "page.open_log": {
-    "de": "Log öffnen",
-    "en": "Open log"
-  },
-  "page.reset": {
-    "de": "Zurücksetzen",
-    "en": "Reset"
+  "page.pc": {
+    "de": "Was dieses Programm an deinem PC tut: Es zählt die Minuten, die es läuft. Es braucht keine Administrator-Rechte, geht nicht ins Internet und schreibt nur in seinen eigenen Ordner.",
+    "en": "What this program does to your PC: it counts the minutes it runs. It needs no administrator rights, does not go online and writes only into its own folder."
   },
   "menu.in_tray": {
     "de": "Minuten zeigen",
     "en": "Show minutes"
-  },
-  "toast.reset": {
-    "de": "Alle Einstellungen stehen wieder auf ihrem Standard.",
-    "en": "Every setting is back at its default."
   }
 }

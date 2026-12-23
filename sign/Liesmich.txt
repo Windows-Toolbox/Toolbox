@@ -1,0 +1,46 @@
+{name} {version}
+================================================================================
+
+DEUTSCH
+
+Starten
+  1. Entpacke die Zip-Datei in einen eigenen Ordner, der bleiben kann, zum Beispiel
+     C:\Tools\{name}. Nicht in „Programme“, nicht direkt aus der Zip-Datei starten.
+  2. Doppelklick auf {exe}.
+
+„Der Computer wurde durch Windows geschützt“
+  Die Datei ist nicht signiert, denn eine Signatur kostet jedes Jahr Geld. Darum warnt
+  Windows beim ersten Start: „Weitere Informationen“, dann „Trotzdem ausführen“.
+
+Deine Einstellungen
+  liegen im Ordner „data“ neben {exe}. Ein Update lässt sie, wie sie sind.
+
+Entfernen
+  „Mit Windows starten“ ausschalten, das Programm beenden, den Ordner löschen. Ob das
+  Programm noch etwas anderes eingerichtet hat, steht in README.md unter „Uninstall“.
+
+--------------------------------------------------------------------------------
+
+ENGLISH
+
+Start
+  1. Unpack the zip file into a folder of its own that can stay, for example
+     C:\Tools\{name}. Not into "Program Files", and do not start it from inside the zip.
+  2. Double-click {exe}.
+
+"Windows protected your PC"
+  The file is not signed, because a signature costs money every year. So Windows warns at
+  the first start: "More info", then "Run anyway".
+
+Your settings
+  are in the folder "data" next to {exe}. An update leaves them as they are.
+
+Remove
+  Switch "Start with Windows" off, quit the program, delete the folder. README.md says
+  under "Uninstall" whether the program has set up anything else.
+
+--------------------------------------------------------------------------------
+
+https://github.com/{repository}
+LICENSE: die Lizenz / the licence (MIT)
+THIRD-PARTY-NOTICES.txt: Lizenzen der verwendeten Bausteine / licences of the libraries used

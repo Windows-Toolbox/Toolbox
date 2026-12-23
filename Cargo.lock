@@ -3067,6 +3067,7 @@ version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.3",
+ "serde_json",
  "toolbox-kit",
 ]
 
@@ -3426,7 +3427,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox"
-version = "1.0.1"
+version = "1.0.0"
 dependencies = [
  "ed25519-dalek",
  "eframe",

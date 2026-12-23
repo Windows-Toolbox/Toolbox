@@ -8,14 +8,15 @@
 # in daily use (DESIGN.md 13). At its first build it gets that one's look and list of programs.
 #
 # .\build.ps1 -ForRelease is for release.ps1: if the exe holds the path of your user folder, and so your Windows name,
-# the script stops with an error before it installs anything. Without the switch that is only a warning.
-param([switch]$Next, [switch]$ForRelease)
+# the script stops with an error before it installs anything. Without the switch that is only a warning. -Into <folder>
+# installs there instead of into dist\.
+param([switch]$Next, [switch]$ForRelease, [string]$Into)
 $ErrorActionPreference = 'Stop'
 # Run from the script's folder, wherever it was started from. $PSScriptRoot is empty when the lines are pasted
 # instead of run as a file – then the current folder is used.
 if ($PSScriptRoot) { Set-Location $PSScriptRoot }
 
-$dist = if ($Next) { 'dist-next' } else { 'dist' }
+$dist = if ($Into) { $Into } elseif ($Next) { 'dist-next' } else { 'dist' }
 $channel = $env:TOOLBOX_CHANNEL
 $env:TOOLBOX_CHANNEL = if ($Next) { 'next' } else { $null } # compiled into the exe (toolbox\src\main.rs)
 # The exe names the source file of every possible panic, and the libraries lie in the user folder (.cargo\registry): the

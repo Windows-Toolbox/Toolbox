@@ -10,3 +10,4 @@ description = "The developer's tool behind release.ps1: packs a dist folder into
 kit.workspace = true
 ed25519-dalek.workspace = true
 getrandom.workspace = true
+serde_json.workspace = true

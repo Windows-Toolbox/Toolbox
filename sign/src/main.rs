@@ -3,10 +3,13 @@
 //!   sign key                 shows the public key – and creates the private one the first time
 //!   sign pack <dist> <zip>   packs the folder (without data\) into the zip and writes <zip>.sig next to it
 //!   sign file <file>         writes <file>.sig (for programs.json)
+//!   sign notices <program> <file>   writes the licences of everything in the exe (`notices.rs`)
 //!
 //! The private key is a 32-byte seed, base64, in `%USERPROFILE%\.windows-toolbox\release-key` – outside every
 //! repo. Whoever has it can release updates that every installed program accepts: keep it safe and backed up.
 //! If it is lost, the next version has to be downloaded by hand once.
+
+mod notices;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -98,7 +101,8 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("{zip_file}: {} files, {} KB", files.len(), bytes.len() / 1024);
         }
         ["file", file] => sign_file(Path::new(file), &std::fs::read(file).map_err(|e| format!("{file}: {e}"))?)?,
-        _ => return Err("usage: sign key | sign pack <dist> <zip> | sign file <file>".into()),
+        ["notices", program, file] => std::fs::write(file, notices::text(Path::new(program))?).map_err(|e| format!("{file}: {e}"))?,
+        _ => return Err("usage: sign key | sign pack <dist> <zip> | sign file <file> | sign notices <program> <file>".into()),
     }
     Ok(())
 }

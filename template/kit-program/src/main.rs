@@ -55,19 +55,13 @@ impl Program for Example {
     const META: kit::Meta = kit::meta!();
 
     fn page(&self, p: &mut Builder, _s: &Settings) {
-        p.section(t!("page.status"), |p| match self.minutes {
-            Some(_) => p.status(self.line(), Health::Ok),
-            None => p.text(t!("page.stopped")),
-        });
+        // Status, start and stop, the log and "Start with Windows" are not here: the kit's frame around the page has them.
         p.section(t!("page.settings"), |p| {
             p.switch(t!("page.in_tray"), "in_tray");
             p.slider(t!("page.every"), "every", 5.0, 300.0, 5.0, "s");
         });
-        p.section(t!("page.advanced"), |p| {
-            p.buttons(|b| {
-                b.button(t!("page.open_log"), "open_log").button(t!("page.reset"), "reset");
-            });
-        });
+        // Always last and folded: what is worth knowing once. ◆ Say honestly what your program does to the PC.
+        p.section_closed(t!("page.good_to_know"), |p| p.text(t!("page.pc")));
     }
 
     fn status(&self, running: bool) -> Status {
@@ -85,17 +79,9 @@ impl Program for Example {
     }
 
     fn action(&mut self, name: &str, s: &mut Settings) -> Option<String> {
-        match name {
-            "open_log" => {
-                kit::process::open(&app::data_dir().join("log.txt").to_string_lossy());
-            }
-            // A changed setting is applied and saved like a `set` from the page.
-            "toggle" => s.in_tray = !s.in_tray,
-            "reset" => {
-                *s = Settings::default();
-                return Some(t!("toast.reset"));
-            }
-            _ => {}
+        // A changed setting is applied and saved like a `set` from the page.
+        if name == "toggle" {
+            s.in_tray = !s.in_tray;
         }
         None
     }

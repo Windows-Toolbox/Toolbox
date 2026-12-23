@@ -1,6 +1,5 @@
-Unpack the zip anywhere and add the folder in the Windows Toolbox with **Add program…** – or get it there with
-one click under **Get programs**.
+**Install:** in the Windows Toolbox under **Get programs** – or download the zip below, unpack it into a folder of its own that can stay
+(not *Program Files*) and double-click the exe.
 
-The `.exe` is not signed (signing costs money). Windows SmartScreen may therefore warn once at the first start of a
-downloaded program: *More info → Run anyway*. Updates that the Toolbox downloads are checked against the program's
-own signature and do not ask.
+**"Windows protected your PC"?** The exe is not signed, because a signature costs money every year: *More info → Run anyway*. Updates
+are checked against the developer's own key.
