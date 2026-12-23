@@ -153,7 +153,19 @@ fn click_slowly(h: &mut Window, name: &str, last: bool) {
 }
 
 fn offer(id: &str, name: &str) -> Offer {
-    Offer { id: id.into(), name: name.into(), description: "What it does".into(), repository: "o/r".into(), update_key: kit::update::KEY.into(), needs: None }
+    Offer { id: id.into(), name: name.into(), description: "What it does".into(), repository: "o/r".into(), update_key: kit::update::KEY.into(), needs: None, soon: false }
+}
+
+/// The list of "Get programs" as it is for the first release. A copy, so that the list in this repo – signed with the
+/// release key – can change without a test or a picture changing with it.
+fn first_list() -> Vec<Offer> {
+    let list: serde_json::Value = serde_json::from_str(include_str!("../../../tests/programs.json")).unwrap();
+    serde_json::from_value(list["programs"].clone()).unwrap()
+}
+
+/// The same list once everything on it is released.
+fn all_released() -> Vec<Offer> {
+    first_list().into_iter().map(|offer| Offer { soon: false, ..offer }).collect()
 }
 
 /// Programs without a page of their own – a kit program's would show a spinner, and every picture would differ.

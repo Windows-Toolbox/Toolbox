@@ -8,12 +8,12 @@ change their settings, let them start with Windows. Every program also runs with
 | Program | Repo | What it does |
 |---|---|---|
 | **Hardware Monitor** | [Hardware-Monitor](https://github.com/Windows-Toolbox/Hardware-Monitor) | CPU and GPU temperature in the taskbar, a window with all hardware values, power consumption with costs, fan curves, drive health, privacy mode. |
-| **Discord Plus** | [Discord-Plus](https://github.com/Windows-Toolbox/Discord-Plus) | Extensions for Discord – so far the call status: shows "In a call" while you are in a call or voice chat, for friends without access to the server or call as well |
+| **Discord Plus** | *coming soon* | Extensions for Discord – so far the call status: shows "In a call" while you are in a call or voice chat, for friends without access to the server or call as well |
 | **Screen Zones** | [Screen-Zones](https://github.com/Windows-Toolbox/Screen-Zones) | Puts games and programs borderless into a fixed zone of the screen (16:9 left/centre/right, 21:9, halves) and keeps them there – one entry per game, at every start |
-| **Steam Shortcuts** | [Steam-Shortcuts](https://github.com/Windows-Toolbox/Steam-Shortcuts) | Adds games and programs to Steam (so the Steam Controller works in them) and points desktop icons at Steam – and back |
+| **Steam Shortcuts** | *coming soon* | Adds games and programs to Steam (so the Steam Controller works in them) and points desktop icons at Steam – and back |
 | **Cube Game** | [Cube-Game](https://github.com/Windows-Toolbox/Cube-Game) | Arena shooter: the game window keeps shrinking, shots against its edges push them back out (WASD + mouse) |
-| **Multiclaude** | [Multiclaude](https://github.com/Windows-Toolbox/Multiclaude) | Switches with one click which Claude subscription the next `claude` in any terminal starts with; the tray shows the Claude logo with the active account's number, a click goes to the next account |
-| **Last Bastion** | [Last-Bastion](https://github.com/Windows-Toolbox/Last-Bastion) | Real-time strategy game, still in the making: no download yet, only the source code |
+| **Multiclaude** | *coming soon* | Switches with one click which Claude subscription the next `claude` in any terminal starts with; the tray shows the Claude logo with the active account's number, a click goes to the next account |
+| **Last Bastion** | *coming soon* | Real-time strategy game |
 
 ## Install
 
@@ -90,7 +90,7 @@ off on its page, the Toolbox's own in the settings; a double-click on the exe th
 
 **Get programs**: the signed list in this repo, `programs.json`, loaded from GitHub when you open the page. It says what a program
 needs before you get it (Steam, Discord, admin rights once …). "Get" installs a program into `programs\<id>\` next to
-`Toolbox.exe`; **Update all** brings every program up to date, one after the other.
+`Toolbox.exe`; a program that is not released yet says "Coming soon" there. **Update all** brings every program up to date, one after the other.
 
 **Updates**: nothing asks for updates by itself unless you switch on **Look for updates** (Settings → Start and updates). Then the Toolbox
 looks when it starts, when you open its window again and once a day, and shows a blue dot and what is new; it installs nothing before you click.

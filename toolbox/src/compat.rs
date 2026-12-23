@@ -197,8 +197,9 @@ fn offers() -> Vec<Offer> {
             repository: "Windows-Toolbox/Screen-Zones".into(),
             update_key: "03P/g6dXQTOEWT4LCAhPitblYen9X+e3RW/UTLgHheM=".into(),
             needs: None,
+            soon: false,
         },
-        Offer { id: "plain".into(), name: two("Schlicht", "Plain"), description: Text::default(), repository: "owner/name".into(), update_key: "abc".into(), needs: None },
+        Offer { id: "plain".into(), name: two("Schlicht", "Plain"), description: Text::default(), repository: "owner/name".into(), update_key: "abc".into(), needs: None, soon: false },
     ]
 }
 
@@ -241,17 +242,22 @@ fn the_golden_list_of_programs() {
     assert_eq!(line_of(&v1_0_1::read_programs(&line).unwrap()), line, "v1.0.1");
 }
 
-/// `needs` came after v1.0.1 (2026-12-22): today's code reads it from a signed list, the old versions pass over it and lose
+/// The list without what the old versions pass over.
+fn as_before(offers: Vec<Offer>) -> Vec<Offer> {
+    offers.into_iter().map(|offer| Offer { needs: None, soon: false, ..offer }).collect()
+}
+
+/// `needs` and `soon` came after v1.0.1 (2026-12-22 and 23): today's code reads it from a signed list, the old versions pass over it and lose
 /// no program – neither the ones that have it nor the ones that do not.
 #[test]
-fn the_old_versions_read_a_list_with_needs() {
+fn the_old_versions_read_a_list_with_what_is_new() {
     let mut with = offers();
     with[0].needs = Some(vec!["Steam".into(), Text::PerLanguage([("de".to_string(), "braucht Discord".to_string()), ("en".to_string(), "needs Discord".to_string())].into())]);
-    with.push(Offer { id: "nothing".into(), needs: Some(vec![]), ..with[1].clone() });
+    with.push(Offer { id: "nothing".into(), needs: Some(vec![]), soon: true, ..with[1].clone() });
     let line = line_of(&with);
-    assert!(line.contains(r#""needs":["Steam",{"de":"braucht Discord","en":"needs Discord"}]"#) && line.contains(r#""needs":[]"#), "{line}");
+    assert!(line.contains(r#""needs":["Steam",{"de":"braucht Discord","en":"needs Discord"}]"#) && line.contains(r#""needs":[],"soon":true"#), "{line}");
     assert_eq!(today_reads(&line), with);
-    let without: Vec<_> = with.into_iter().map(|offer| Offer { needs: None, ..offer }).collect();
+    let without = as_before(with);
     assert_eq!(line_of(&v1_0_0::read_programs(&line).unwrap()), line_of(&without), "v1.0.0");
     assert_eq!(line_of(&v1_0_1::read_programs(&line).unwrap()), line_of(&without), "v1.0.1");
 }
@@ -261,7 +267,7 @@ fn the_old_versions_read_a_list_with_needs() {
 #[test]
 fn the_old_versions_read_the_list_in_this_repo() {
     let json = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("programs.json")).unwrap();
-    let today = line_of(&today_reads(&json));
+    let today = line_of(&as_before(today_reads(&json)));
     assert_eq!(line_of(&v1_0_0::read_programs(&json).unwrap()), today, "v1.0.0");
     assert_eq!(line_of(&v1_0_1::read_programs(&json).unwrap()), today, "v1.0.1");
 }

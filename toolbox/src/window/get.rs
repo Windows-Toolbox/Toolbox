@@ -181,7 +181,7 @@ impl OfferRow<'_> {
         inside.inner
     }
 
-    /// "Get", how far it is, or "on the list". `true`: "Get" was clicked.
+    /// "Get", how far it is, "on the list", or that it is not released yet. `true`: "Get" was clicked.
     fn state(&self, ui: &mut egui::Ui) -> bool {
         if let Some(step) = self.step {
             let text = facts::step_text(step);
@@ -196,6 +196,13 @@ impl OfferRow<'_> {
             false
         } else if self.listed.is_some() {
             muted_label(ui, format!("✔ {}", t!("get.listed")));
+            false
+        } else if self.offer.soon {
+            // In the place of the button, and just as large: "Get" will stand there.
+            let label = t!("get.soon");
+            let button = ui.add_enabled(false, egui::Button::new(&label));
+            named(ui, &button, Role::Button, &format!("{}: {label}", self.name));
+            button.on_disabled_hover_text(t!("get.soon.hint"));
             false
         } else {
             let label = t!("get.button");

@@ -27,6 +27,10 @@ pub struct Offer {
     /// older Toolbox ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<Vec<Text>>,
+    /// Shown, but not to be got yet: it has no public release. Added 2026-12-23; an older Toolbox ignores it, and then
+    /// finds no release.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub soon: bool,
 }
 
 impl Offer {
@@ -140,10 +144,17 @@ mod tests {
     }
 
     #[test]
+    fn a_program_that_is_not_released_yet_says_so() {
+        let read = |soon: &str| serde_json::from_str::<Offer>(&format!(r#"{{"id":"a","name":"A","repository":"o/r","update_key":"k"{soon}}}"#)).unwrap();
+        assert_eq!([read("").soon, read(r#","soon":false"#).soon, read(r#","soon":true"#).soon], [false, false, true]);
+        assert!(!serde_json::to_string(&read("")).unwrap().contains("soon"), "what is not said is not written");
+    }
+
+    #[test]
     fn the_list_says_what_a_program_needs_else_the_table() {
         i18n::load(include_str!("../assets/i18n.json"));
         i18n::set_language("en");
-        let badges = |id: &str, needs: Option<Vec<Text>>| Offer { id: id.into(), name: "A".into(), description: Text::default(), repository: "o/r".into(), update_key: "k".into(), needs }.badges();
+        let badges = |id: &str, needs: Option<Vec<Text>>| Offer { id: id.into(), name: "A".into(), description: Text::default(), repository: "o/r".into(), update_key: "k".into(), needs, soon: false }.badges();
         let two = |de: &str, en: &str| Text::PerLanguage([("de".to_string(), de.to_string()), ("en".to_string(), en.to_string())].into());
         assert_eq!(badges("steam_shortcuts", None), ["needs Steam"]);
         assert_eq!(badges("discord_plus", None), ["needs Discord on this PC", "has to be set up once, about 3 minutes"]);

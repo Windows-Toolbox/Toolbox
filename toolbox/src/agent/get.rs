@@ -58,7 +58,8 @@ pub(super) fn begin_get(a: &mut Agent, id: &str) -> Option<(Offer, PathBuf)> {
         a.toast(t!("toast.get.listed", name = name), false);
         return None;
     }
-    let offer = a.catalog.iter().find(|o| o.id == id)?.clone();
+    // One that is not released yet has no button: nothing to say.
+    let offer = a.catalog.iter().find(|o| o.id == id && !o.soon)?.clone();
     first_step(a, id);
     Some((offer, a.base.clone()))
 }

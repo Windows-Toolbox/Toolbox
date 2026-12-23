@@ -260,10 +260,12 @@ pub(super) fn update_all(shared: &Shared) {
     }
     let shared = shared.clone();
     app::thread("update", move || {
-        let (mut updated, mut current, mut problems, mut restart, mut own) = (0, 0, vec![], false, false);
+        let (mut updated, mut current, mut problems, mut failed, mut restart, mut own) = (0, 0, vec![], false, false, false);
         for target in &targets {
             let outcome = update_one(&shared, target, Mode::Update);
             own |= own_update(target, &outcome);
+            // Without a release there is only nothing to load, as after a click on "Update".
+            failed |= matches!(outcome, Outcome::Failed(_));
             match &outcome {
                 Outcome::Updated(_) => {
                     updated += 1;
@@ -278,9 +280,9 @@ pub(super) fn update_all(shared: &Shared) {
             text = format!("{text} {}", problems.join(" · "));
         }
         if own {
-            lock(&shared).report(About::Answer, text, !problems.is_empty());
+            lock(&shared).report(About::Answer, text, failed);
         } else {
-            lock(&shared).toast(text, !problems.is_empty());
+            lock(&shared).toast(text, failed);
         }
         if restart {
             restart_updated(&shared);

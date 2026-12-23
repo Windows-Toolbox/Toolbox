@@ -450,6 +450,14 @@
     "de": "Lädt die neueste Version, prüft ihre Signatur, entpackt sie nach programs\\ neben der Toolbox und setzt sie auf die Liste.",
     "en": "Loads the latest version, checks its signature, unpacks it into programs\\ next to the Toolbox and puts it on the list."
   },
+  "get.soon": {
+    "de": "Kommt bald",
+    "en": "Coming soon"
+  },
+  "get.soon.hint": {
+    "de": "Dieses Programm ist noch nicht veröffentlicht. Sobald es so weit ist, kannst du es hier holen.",
+    "en": "This program has not been released yet. As soon as it is, you can get it here."
+  },
   "get.listed": {
     "de": "auf der Liste",
     "en": "on the list"
@@ -640,8 +648,8 @@
     "en": "Help and privacy"
   },
   "help.privacy": {
-    "de": "Die Toolbox sendet nichts über dich, auch keine Absturzberichte. Ins Netz geht sie nur für die Programmliste und für Updates: nach deinem Klick oder mit „Nach Updates schauen“. GitHub sieht dabei wie jede Webseite deine Internet-Adresse. Einzelne Programme können selbst ins Netz gehen, zum Beispiel Discord Plus zu Discord.",
-    "en": "The Toolbox sends nothing about you, no crash reports either. It only goes online for the list of programs and for updates: after your click, or with “Look for updates”. GitHub then sees your internet address, like any website. Single programs may go online themselves, for example Discord Plus to Discord."
+    "de": "Die Toolbox sendet nichts über dich, auch keine Absturzberichte. Ins Netz geht sie nur für die Programmliste und für Updates: nach deinem Klick oder mit „Nach Updates schauen“. GitHub sieht dabei wie jede Webseite deine Internet-Adresse. Einzelne Programme können selbst ins Netz gehen, zum Beispiel der Hardware Monitor beim Einrichten.",
+    "en": "The Toolbox sends nothing about you, no crash reports either. It only goes online for the list of programs and for updates: after your click, or with “Look for updates”. GitHub then sees your internet address, like any website. Single programs may go online themselves, for example the Hardware Monitor for its “Set up”."
   },
   "help.diagnosis": {
     "de": "Diagnose kopieren…",

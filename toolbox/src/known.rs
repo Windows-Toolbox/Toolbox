@@ -30,9 +30,10 @@ impl Logins {
     const NONE: Logins = Logins { files: &[], keys: &[] };
 }
 
-const TABLE: [Known; 5] = [
+const TABLE: [Known; 6] = [
     Known { id: "hardware_monitor", offer: None, needs: &["need.admin"], logins: Logins::NONE, alarm: true, main: None },
     Known { id: "cube_game", offer: Some(Group::GAMES), needs: &[], logins: Logins::NONE, alarm: false, main: None },
+    Known { id: "last_bastion", offer: Some(Group::GAMES), needs: &[], logins: Logins::NONE, alarm: false, main: None },
     Known { id: "discord_plus", offer: Some(Group::EXTRAS), needs: &["need.discord", "need.setup"], logins: Logins { files: &["login.json"], keys: &["client_secret"] }, alarm: false, main: Some("toggle") },
     Known { id: "multiclaude", offer: Some(Group::EXTRAS), needs: &["need.claude"], logins: Logins::NONE, alarm: false, main: Some("next") },
     Known { id: "steam_shortcuts", offer: None, needs: &["need.steam"], logins: Logins::NONE, alarm: false, main: None },
@@ -104,7 +105,7 @@ mod tests {
     #[test]
     fn offers_are_grouped_by_id() {
         let group = |id: &str, listed: &[Entry]| offer_group(id, listed).key;
-        for (id, expected) in [("discord_plus", "Extras"), ("multiclaude", "Extras"), ("cube_game", "Games"), ("hardware_monitor", "Tools"), ("screen_zones", "Tools"), ("something_new", "Tools")] {
+        for (id, expected) in [("discord_plus", "Extras"), ("multiclaude", "Extras"), ("cube_game", "Games"), ("last_bastion", "Games"), ("hardware_monitor", "Tools"), ("screen_zones", "Tools"), ("something_new", "Tools")] {
             assert_eq!(group(id, &[]), expected, "{id}");
         }
         // On the list: the same group as the program, whatever that says.

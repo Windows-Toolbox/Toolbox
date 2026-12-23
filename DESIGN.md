@@ -28,7 +28,8 @@ Decisions taken:
 - **Renderer: glow (OpenGL) only.** On a PC without usable OpenGL the window shows a clear message instead of
   staying empty; no wgpu fallback (it would cost ~6 MB in every exe with a window) (section 7).
 - **All repos live in the GitHub organization `Windows-Toolbox`** (display name "Windows Toolbox"), not under the
-  personal account: one link shows every program. Names of folders, repos and exes: table in section 3.
+  personal account: one link shows every program
+  that is released (the repo of one that is still marked `soon` in `programs.json` is private, 15.5). Names of folders, repos and exes: table in section 3.
 
 A throw-away prototype (M0, 2026-11-16) checked every assumption this design rests on; where a section quotes a
 measurement or a finding, it comes from there or from building the programs since.
@@ -737,7 +738,8 @@ program that has no window:
 | the page of the Hardware Monitor, "Which" | both numbers, only the CPU's or only the GPU's. The one that is left out has an empty text, so the other keeps its uid and its place |
 | the settings of the Toolbox | the Toolbox's own icon (`Settings::tray_icon`). For a notification it is there for 20 s, because Windows takes none without an icon (`Agent::lend_icon`) |
 
-Without an icon a program is reached through the Toolbox or by a double-click on its exe, the Toolbox by a double-click on `Toolbox.exe`.
+Without an icon a program is reached through the Toolbox or by a double-click on its exe (a first start by hand then calls `Program::show`
+too, or nothing would be seen of it), the Toolbox by a double-click on `Toolbox.exe`.
 There is no common list of all icons: like Start with Windows, the switch belongs to the program and works without a Toolbox.
 
 **The order of live displays** is the user's: they drag the icons where they like, and Windows keeps each one's
@@ -1874,7 +1876,13 @@ Entries whose id is no `[a-z0-9_]+` and the Toolbox itself are left out, too.
 
 `needs` (optional, 2026-12-22) says what a program needs, before it is got: a list of texts, each shown as a line under the
 description. If it is there it counts, and an empty list means "nothing"; empty texts are left out. If it is missing, the Toolbox's own table
-fills in (section 8). The list in this repo does not have the field yet. 1.0.x ignores it.
+fills in (section 8). 1.0.x ignores it.
+
+`soon` (optional, 2026-12-23; missing = false): the program is shown, but in the place of "Get" stands "Coming soon", and the agent does not get
+it either. For one whose repo is still private or has no release. To release it: make the repo public, publish the release, then take
+`soon` out here and sign the list again. No new Toolbox is needed for that. An older Toolbox ignores the field and says that there is no release.
+
+`toolbox/tests/programs.json` is a copy for the tests and their pictures, as the list is for the first release.
 
 ### 15.6 Signed releases
 

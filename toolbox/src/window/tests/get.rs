@@ -1,7 +1,6 @@
 //! "Get programs". Nothing here loads anything: the test plays the agent.
 
 use super::*;
-use crate::catalog;
 
 const WAIT: &str = "One at a time – the other buttons wait until it is done.";
 
@@ -9,11 +8,6 @@ const WAIT: &str = "One at a time – the other buttons wait until it is done.";
 fn answer(h: &mut Window, list: Result<Vec<Offer>, String>) {
     lock(&h.state().shared).catalog = Some(list);
     h.run_steps(4);
-}
-
-/// The list as it is in this repo, read as the agent reads it – from the file, not from GitHub.
-fn todays_list() -> Vec<Offer> {
-    catalog::parse(include_bytes!("../../../../programs.json"), include_str!("../../../../programs.json.sig"), kit::update::KEY).unwrap()
 }
 
 /// These programs can be updated: they name where their releases are, and the agent has looked at them.
@@ -79,7 +73,7 @@ fn the_list_is_loaded_by_a_click_only() {
     go(&mut h, "Settings");
     h.state().ask(Ask::Start { id: "before".into() });
     go(&mut h, "Get programs");
-    answer(&mut h, Ok(todays_list()));
+    answer(&mut h, Ok(all_released()));
     change(&mut h, |l| l.programs.truncate(1));
     show(&mut h, None);
     assert!(says(&h, "Screen Zones"), "the list is still there");
@@ -88,25 +82,25 @@ fn the_list_is_loaded_by_a_click_only() {
 }
 
 #[test]
-fn todays_programs_stand_in_their_groups() {
+fn the_programs_stand_in_their_groups() {
     let (mut h, _agent) = open("get_groups", SIZE, library(vec![]), None);
     go(&mut h, "Get programs");
-    answer(&mut h, Ok(todays_list()));
-    let all = ["TOOLS", "Screen Zones", "Steam Shortcuts", "Hardware Monitor", "GAMES", "Cube Game", "EXTRAS", "Discord Plus", "Multiclaude", "MUSIC"];
-    assert_eq!(order(&h, &all), all[..9]);
-    assert_eq!(h.get_all_by_role(Role::Button).filter(|n| n.accesskit_node().label().is_some_and(|l| l.ends_with(": Get"))).count(), todays_list().len());
+    answer(&mut h, Ok(all_released()));
+    let all = ["TOOLS", "Screen Zones", "Hardware Monitor", "Steam Shortcuts", "GAMES", "Cube Game", "Last Bastion", "EXTRAS", "Discord Plus", "Multiclaude", "MUSIC"];
+    assert_eq!(order(&h, &all), all[..10]);
+    assert_eq!(h.get_all_by_role(Role::Button).filter(|n| n.accesskit_node().label().is_some_and(|l| l.ends_with(": Get"))).count(), all_released().len());
 
     // What a listed program says of itself counts for its offer too.
     let json = r#"{"id":"discord_plus","name":"Discord Plus","category":"Music","exe":"D.exe"}"#;
     change(&mut h, |l| l.programs.push(entry("C:\\Nowhere\\D", json, Run::default())));
-    assert_eq!(order(&h, &all), ["TOOLS", "Screen Zones", "Steam Shortcuts", "Hardware Monitor", "GAMES", "Cube Game", "EXTRAS", "Multiclaude", "MUSIC", "Discord Plus"]);
+    assert_eq!(order(&h, &all), ["TOOLS", "Screen Zones", "Hardware Monitor", "Steam Shortcuts", "GAMES", "Cube Game", "Last Bastion", "EXTRAS", "Multiclaude", "MUSIC", "Discord Plus"]);
 }
 
 #[test]
 fn an_installed_program_is_on_the_list_and_cannot_be_got() {
     let (mut h, _agent) = open("get_listed", SIZE, library(vec![hardware_monitor()]), None);
     go(&mut h, "Get programs");
-    answer(&mut h, Ok(todays_list()));
+    answer(&mut h, Ok(all_released()));
     assert!(h.query_by_label("Hardware Monitor: Get").is_none());
     let words: Vec<_> = h.query_all_by_label_contains("on the list").map(|n| n.rect()).collect();
     let name = h.get_all_by_role_and_label(Role::Label, "Hardware Monitor").last().unwrap().rect();
@@ -121,12 +115,12 @@ fn an_installed_program_is_on_the_list_and_cannot_be_got() {
 /// alone.
 #[test]
 fn what_a_program_needs_stands_under_its_description() {
-    let (mut h, _agent) = open("get_needs", SIZE, library(vec![]), None);
+    let (mut h, _agent) = open("get_needs", [SIZE[0], 1000.0], library(vec![]), None);
     go(&mut h, "Get programs");
-    answer(&mut h, Ok(todays_list()));
+    answer(&mut h, Ok(all_released()));
     let all = [
-        "Steam Shortcuts", "needs Steam",
         "Hardware Monitor", "asks once for admin rights (for the driver PawnIO)",
+        "Steam Shortcuts", "needs Steam",
         "Cube Game",
         "Discord Plus", "needs Discord on this PC", "has to be set up once, about 3 minutes",
         "Multiclaude", "needs Claude Code and two Claude subscriptions",
@@ -143,11 +137,11 @@ fn what_a_program_needs_stands_under_its_description() {
 
     // On the list already: it needs the same.
     change(&mut h, |l| l.programs.push(hardware_monitor()));
-    assert!(says(&h, "on the list") && says(&h, all[3]));
+    assert!(says(&h, "on the list") && says(&h, all[1]));
     assert_eq!(diamonds(&h), 5);
 
     // What the signed list says wins over the table, also that nothing is needed.
-    let mut list = todays_list();
+    let mut list = all_released();
     list.retain(|o| ["discord_plus", "cube_game"].contains(&o.id.as_str()));
     for offer in &mut list {
         offer.needs = Some(if offer.id == "cube_game" { vec!["needs a mouse".into()] } else { vec![] });
@@ -166,7 +160,7 @@ fn nothing_moves_when_get_becomes_a_step() {
         library.settings.zoom = zoom;
         let (mut h, _agent) = open(name, size, library, None);
         go(&mut h, "Get programs");
-        answer(&mut h, Ok(todays_list()));
+        answer(&mut h, Ok(all_released()));
         // The first line says something else while the others wait.
         let changes = [t!("get.open.hint"), t!("get.wait"), "Discord Plus: Get".into()];
         let places = |h: &Window| -> Vec<_> {
@@ -190,6 +184,35 @@ fn nothing_moves_when_get_becomes_a_step() {
             assert_eq!(now.len(), before.len(), "{name}: {text}");
         }
     }
+}
+
+/// What is not released yet stands on the list, but cannot be got: the button says so, does nothing, and says why. Three
+/// can be got at the first release.
+#[test]
+fn what_is_not_released_yet_cannot_be_got() {
+    let (mut h, agent) = open("get_soon", SIZE, library(vec![]), None);
+    go(&mut h, "Get programs");
+    answer(&mut h, Ok(first_list()));
+    let buttons = |h: &Window, end: &str| {
+        let mut names: Vec<String> = h.query_all_by_role(Role::Button).map(|n| words(&n)).filter_map(|w| w.strip_suffix(end).map(str::to_string)).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(buttons(&h, ": Get"), ["Cube Game", "Hardware Monitor", "Screen Zones"]);
+    let soon = ["Discord Plus", "Last Bastion", "Multiclaude", "Steam Shortcuts"];
+    assert_eq!(buttons(&h, ": Coming soon"), soon);
+    for name in soon {
+        assert!(disabled(&h, &format!("{name}: Coming soon")));
+        click(&mut h, Role::Button, &format!("{name}: Coming soon"));
+    }
+    h.get_by_role_and_label(Role::Button, "Steam Shortcuts: Coming soon").hover();
+    h.run_steps(20);
+    assert!(says(&h, "This program has not been released yet."));
+    click(&mut h, Role::Button, "Cube Game: Get");
+    assert_eq!([agent.read(), agent.read()], [Some(Ask::Catalog), Some(Ask::Get { id: "cube_game".into() })], "nothing in between");
+    // Whoever has it already sees that instead.
+    change(&mut h, |l| l.programs.push(entry("C:\\Nowhere\\S", r#"{"id":"steam_shortcuts","name":"Steam Shortcuts","exe":"S.exe"}"#, Run::default())));
+    assert!(says(&h, "on the list") && !buttons(&h, ": Coming soon").contains(&"Steam Shortcuts".to_string()));
 }
 
 /// The icon comes from the exe of the installed program; what is not installed has a letter.
@@ -298,7 +321,7 @@ fn it_fits_a_narrow_window() {
     updatable(&mut library, &["hardware_monitor"]);
     let (mut h, _agent) = open("get_narrow", SMALLEST, library, None);
     go(&mut h, "Get programs");
-    answer(&mut h, Ok(todays_list()));
+    answer(&mut h, Ok(all_released()));
     change(&mut h, |l| drop(l.updating.insert("screen_zones".into(), Updating::Installing("10.10.10".into()))));
     let (screen, bar) = (h.ctx.content_rect(), h.get_by_role_and_label(Role::Tab, "Overview").rect().max.x);
     let page: Vec<_> = [Role::Label, Role::Button].into_iter().flat_map(|role| h.query_all_by_role(role)).map(|n| (n.rect(), words(&n))).filter(|(r, _)| r.min.x > bar).collect();
@@ -322,13 +345,13 @@ fn pictures() {
             h.run_steps(4);
             results.add(h.try_snapshot(format!("{name}_{theme}")));
         };
-        shot("get", SIZE, library.clone(), Ok(todays_list()));
+        shot("get", SIZE, library.clone(), Ok(first_list()));
         let mut busy = library.clone();
         busy.updating.insert("screen_zones".into(), Updating::Downloading("1.0.0".into()));
-        shot("get_busy", SIZE, busy, Ok(todays_list()));
+        shot("get_busy", SIZE, busy, Ok(first_list()));
         shot("get_failed", SIZE, library.clone(), Err("GitHub cannot be reached: the name could not be resolved".into()));
         library.settings.zoom = 2.0;
         // Higher than the smallest window, or only the first line of a program would be seen.
-        shot("get_narrow", [SMALLEST[0], 900.0], library, Ok(todays_list()));
+        shot("get_narrow", [SMALLEST[0], 900.0], library, Ok(first_list()));
     }
 }

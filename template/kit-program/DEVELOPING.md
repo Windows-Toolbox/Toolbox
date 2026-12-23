@@ -31,4 +31,4 @@ Toolbox's repo on GitHub (`main`).
 `release.ps1 -Check` rehearses it: the zip stays in `target\release-check\`, nothing is uploaded. `release.ps1` signs the zip with the
 release key and publishes it on GitHub; the version comes from `Cargo.toml`, what is new from `CHANGELOG.md`. The Toolbox's repo must lie next to
 this one – the rules are there (`sign\release.ps1`). To appear under **Get programs**, the program gets an entry in the Toolbox's
-`programs.json` (signed again with `cargo run -p sign -- file programs.json`).
+`programs.json` (signed again with `cargo run -p sign -- file programs.json`); with `"soon": true` it is only announced there.

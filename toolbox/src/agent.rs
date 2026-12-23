@@ -1419,6 +1419,9 @@ mod tests {
             assert!(text.starts_with(name) && error, "{text}");
             assert!(lock(&shared).updating.is_empty());
         }
+        // Not released yet, whatever a window asks for.
+        lock(&shared).catalog[0].soon = true;
+        assert!(begin_get(&mut lock(&shared), &id).is_none() && lock(&shared).updating.is_empty());
         // Not on the list of programs to get, not on this list, and the Toolbox itself: nothing begins, nothing is said.
         for ask in [Ask::Get { id: "nobody".into() }, Ask::Fetch { id: "nobody".into() }, Ask::Fetch { id: library::OWN_ID.into() }] {
             handle(&shared, ask);

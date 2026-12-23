@@ -132,17 +132,16 @@ impl Walk {
         self.button(&t!("get.open"));
         self.sent(Ask::Catalog);
         assert_eq!(self.h.state().place, Place::Get, "{}", self.at);
-        // The list as it is in this repo, read from the file.
-        let list = crate::catalog::parse(include_bytes!("../../../../programs.json"), include_str!("../../../../programs.json.sig"), kit::update::KEY).unwrap();
-        lock(&self.h.state().shared).catalog = Some(Ok(list));
+        lock(&self.h.state().shared).catalog = Some(Ok(first_list()));
         self.h.run_steps(4);
         for id in ["need.admin", "need.steam", "need.discord", "need.setup", "need.claude"] {
             self.check(self.says(&i18n::text(id)), id);
         }
-        self.button(&format!("Discord Plus: {}", t!("get.button")));
-        self.sent(Ask::Get { id: "discord_plus".into() });
-        change(&mut self.h, |l| drop(l.updating.insert("discord_plus".into(), Updating::Checking)));
-        self.check(!self.has(&format!("Discord Plus: {}", t!("get.button"))) && self.says(&t!("update.checking")), "its step stands there");
+        self.check(self.has(&format!("Discord Plus: {}", t!("get.soon"))) && !self.has(&format!("Discord Plus: {}", t!("get.button"))), "it comes later");
+        self.button(&format!("Cube Game: {}", t!("get.button")));
+        self.sent(Ask::Get { id: "cube_game".into() });
+        change(&mut self.h, |l| drop(l.updating.insert("cube_game".into(), Updating::Checking)));
+        self.check(!self.has(&format!("Cube Game: {}", t!("get.button"))) && self.says(&t!("update.checking")), "its step stands there");
         change(&mut self.h, |l| l.updating.clear());
     }
 
