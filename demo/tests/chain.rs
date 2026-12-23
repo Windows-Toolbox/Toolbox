@@ -604,8 +604,15 @@ fn a_held_settings_file_holds_up_nobody() {
     };
     set(2.0);
     appears(&file);
-    // Others may read it, but not replace it.
-    let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&file).unwrap();
+    // Others may read it, but not replace it. A file that has just come may be in use for a moment (a virus scanner).
+    let t = Instant::now();
+    let held = loop {
+        match std::fs::OpenOptions::new().read(true).share_mode(1).open(&file) {
+            Ok(held) => break held,
+            Err(e) => assert!(t.elapsed() < Duration::from_secs(5), "{e}"),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
     set(2.5);
     appears(&new);
     let took = set(3.5);
