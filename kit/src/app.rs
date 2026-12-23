@@ -729,6 +729,13 @@ pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'sta
             }
         });
     }
+    // Without an icon a start by hand would show nothing at all: then it leads where a second one does.
+    if workers && how_started(&args) == "by hand" {
+        let mut g = rt.lock();
+        if !icon_wanted(&g) {
+            g.program.show();
+        }
+    }
     loop {
         match server.accept() {
             Ok(conn) => {

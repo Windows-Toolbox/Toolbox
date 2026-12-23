@@ -263,6 +263,10 @@
     "de": "Solange das Programm läuft. Aus: Es zeigt dort nichts mehr, auch keine Zahlen, und läuft trotzdem weiter. Hierher kommst du dann über die Toolbox oder mit einem Doppelklick auf seine exe.",
     "en": "While the program runs. Off: it shows nothing there any more, no numbers either, and still keeps running. You then get here through the Toolbox or with a double-click on its exe."
   },
+  "kit.frame.icon.hint.toolbox": {
+    "de": "Solange das Programm läuft. Aus: Es zeigt dort nichts mehr und läuft trotzdem weiter. Hierher kommst du dann über die Toolbox.",
+    "en": "While the program runs. Off: it shows nothing there any more and still keeps running. You then get here through the Toolbox."
+  },
   "kit.frame.missing": {
     "de": "{file} fehlt.",
     "en": "{file} is missing."

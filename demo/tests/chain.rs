@@ -442,9 +442,11 @@ fn started_is_announced_and_stop_keeps_the_page() {
 }
 
 /// The switch for the icon outlasts the program: in the file next to its settings, and on the page after the next start.
+/// A start by hand then shows the page at once, or nobody would see that anything has started.
 #[test]
 fn a_hidden_icon_stays_hidden() {
     let _turn = turn();
+    let toolbox = PretendToolbox::new();
     let icon = |s: &State| if let State::Page(page) = s { page.icon } else { None };
     let mut demo = Demo::start("icon", true);
     let c = demo.connect("en", &[Want::Page]);
@@ -454,6 +456,7 @@ fn a_hidden_icon_stays_hidden() {
     c.send(&Command::Quit).unwrap();
     demo.wait_exit(Duration::from_secs(5));
     let demo = Demo::start_in(demo.data.clone(), true);
+    toolbox.wait_for_show();
     let c = demo.connect("en", &[Want::Page]);
     assert!(!until(&c, icon));
     c.send(&Command::Quit).unwrap();

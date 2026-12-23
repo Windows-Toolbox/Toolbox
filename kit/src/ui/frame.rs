@@ -437,7 +437,9 @@ fn switches(f: &Facts, host: Host) -> Vec<Switch> {
     }
     // Last: it comes with the page, and nothing before it moves then.
     if let Some(on) = f.icon {
-        switches.push(Switch { label: t!("kit.frame.icon"), hint: t!("kit.frame.icon.hint"), on, event: Event::Icon(!on) });
+        // A double-click on a game's exe leads to the game, not here.
+        let hint = if f.background { t!("kit.frame.icon.hint") } else { t!("kit.frame.icon.hint.toolbox") };
+        switches.push(Switch { label: t!("kit.frame.icon"), hint, on, event: Event::Icon(!on) });
     }
     switches
 }
@@ -1071,7 +1073,8 @@ mod tests {
             let f = Facts { icon: Some(on), ..demo() };
             assert_eq!(switches(&f, Host::Alone), [autostart(false), icon(on)]);
             assert_eq!(switches(&f, Host::Toolbox), [autostart(false), crash(false), icon(on)]);
-            assert_eq!(HOSTS.map(|h| switches(&Facts { background: false, ..f.clone() }, h)), [[icon(on)], [icon(on)]]);
+            let game = Switch { hint: t!("kit.frame.icon.hint.toolbox"), ..icon(on) };
+            assert_eq!(HOSTS.map(|h| switches(&Facts { background: false, ..f.clone() }, h)), [[game.clone()], [game]]);
         }
     }
 
