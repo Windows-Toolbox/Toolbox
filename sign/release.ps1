@@ -107,6 +107,7 @@ try {
 }
 if ($Check) {
     Remove-Item (Join-Path $work 'key-of-this-check')
+    Write-Host "The key named above was only for this rehearsal and is deleted again; your release key was not touched."
     Write-Host "Checked: $zip (not released)"
     return
 }
