@@ -118,5 +118,9 @@ pub(super) fn import(shared: &Shared, file: PathBuf) {
         a.last_sent.clear();
         a.changed();
         a.tell(&Tell::Imported);
+        drop(a);
+        // The switch may be on now, or off.
+        keep_checking(&shared);
+        window_is_back(&lock(&shared));
     });
 }

@@ -3,6 +3,26 @@
     "de": "Toolbox öffnen",
     "en": "Open Toolbox"
   },
+  "tray.crashed": {
+    "de": "▲ {name} abgestürzt – neu starten",
+    "en": "▲ {name} crashed – start again"
+  },
+  "tray.stuck": {
+    "de": "▲ {name} beendet sich nicht …",
+    "en": "▲ {name} does not end …"
+  },
+  "tray.red": {
+    "de": "▲ {name}: {text} …",
+    "en": "▲ {name}: {text} …"
+  },
+  "tray.updates": {
+    "de": "■ {text} …",
+    "en": "■ {text} …"
+  },
+  "tray.more": {
+    "de": "○ Weitere ({count})",
+    "en": "○ More ({count})"
+  },
   "tray.settings": {
     "de": "Einstellungen",
     "en": "Settings"
@@ -578,6 +598,38 @@
   "toast.import_failed": {
     "de": "Importieren ging nicht – {why}",
     "en": "Importing did not work – {why}"
+  },
+  "alarm.red": {
+    "de": "{name} meldet seit einigen Sekunden ein Problem: {text}",
+    "en": "{name} has been reporting a problem for several seconds: {text}"
+  },
+  "notify.title": {
+    "de": "Benachrichtigungen",
+    "en": "Notifications"
+  },
+  "notify.text": {
+    "de": "Kleine Windows-Meldungen unten rechts, wenn das Fenster der Toolbox zu ist. Sind alle aus, siehst du trotzdem, was los war: Das Symbol in der Taskleiste bekommt ein rotes Dreieck oder einen blauen Punkt, und auf der Übersicht steht es unter „Zuletzt“.",
+    "en": "Small Windows messages at the bottom right while the window of the Toolbox is closed. With all of them off you still see what happened: the icon in the taskbar gets a red triangle or a blue dot, and the Overview says it under “Recently”."
+  },
+  "notify.answers": {
+    "de": "Antworten auf Klicks",
+    "en": "Answers to clicks"
+  },
+  "notify.answers.hint": {
+    "de": "Nach einem Klick im Menü des Taskleisten-Symbols: ob etwas geklappt hat oder nicht.",
+    "en": "After a click in the menu of the taskbar icon: whether something worked or not."
+  },
+  "notify.alarms": {
+    "de": "Alarme",
+    "en": "Alarms"
+  },
+  "notify.alarms.hint": {
+    "de": "Wenn der Hardware Monitor mehrere Sekunden lang Rot meldet (zum Beispiel CPU oder GPU zu heiß), oder wenn ein Programm so oft abstürzt, dass die Toolbox es nicht mehr startet. Ein Hardware-Alarm kommt auch im Spiel nach vorn; danach ist zehn Minuten Ruhe.",
+    "en": "When the Hardware Monitor reports red for several seconds (for example CPU or GPU too hot), or when a program crashes so often that the Toolbox no longer starts it. A hardware alarm also comes to the front in a game; then there is silence for ten minutes."
+  },
+  "notify.programs": {
+    "de": "Abstürze und Neustarts von:",
+    "en": "Crashes and restarts of:"
   },
   "help.title": {
     "de": "Hilfe und Datenschutz",

@@ -172,7 +172,7 @@ impl App {
         self.side.shown = now;
         let language = i18n::language();
         let bar = ui.scope_id();
-        for group in groups::programs(library) {
+        for group in groups::programs(&library.programs) {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.add_space(PAD.x);

@@ -315,9 +315,9 @@ fn the_bar_marks_what_is_newer() {
     assert_eq!([description("Game"), description("Settings"), description("Broken")], ["Running · Update to 1.3 available", "Update to 9.0 available", "Crashed"]);
 }
 
-/// The agent hears when the window comes back from the taskbar, and only then.
+/// The agent hears when the window goes into the taskbar and when it comes back, once each.
 #[test]
-fn coming_back_is_told() {
+fn away_and_back_is_told() {
     let (mut h, agent) = open("back", SIZE, library(collection()), None);
     let minimised = |h: &mut Window, on: bool| {
         h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().minimized = Some(on);
@@ -329,7 +329,7 @@ fn coming_back_is_told() {
         minimised(&mut h, on);
     }
     h.state().ask(Ask::UpdateAll);
-    assert_eq!((agent.read::<Ask>(), agent.read::<Ask>()), (Some(Ask::Back), Some(Ask::UpdateAll)), "once");
+    assert_eq!([(); 3].map(|()| agent.read::<Ask>()), [Some(Ask::Away { on: true }), Some(Ask::Away { on: false }), Some(Ask::UpdateAll)]);
 }
 
 /// An update that is under way stands there instead of the status.

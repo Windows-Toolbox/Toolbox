@@ -211,7 +211,7 @@ pub(super) fn update_program(shared: &Shared, id: String) {
         let outcome = update_one(&shared, &target, Mode::Update);
         let (text, error) = outcome_text(&target, &outcome);
         if own_update(&target, &outcome) {
-            lock(&shared).report(text, error);
+            lock(&shared).report(About::Answer, text, error);
         } else {
             lock(&shared).toast(text, error);
         }
@@ -278,7 +278,7 @@ pub(super) fn update_all(shared: &Shared) {
             text = format!("{text} {}", problems.join(" · "));
         }
         if own {
-            lock(&shared).report(text, !problems.is_empty());
+            lock(&shared).report(About::Answer, text, !problems.is_empty());
         } else {
             lock(&shared).toast(text, !problems.is_empty());
         }

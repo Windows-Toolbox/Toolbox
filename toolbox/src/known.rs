@@ -20,6 +20,10 @@ struct Known {
     needs: &'static [&'static str],
     /// Where its logins lie in its `data\`: the export leaves them behind unless the user wants them.
     logins: Logins,
+    /// When its status is red for a while, the user must know at once.
+    alarm: bool,
+    /// The entry of its tray menu that people want most: it stands in the Toolbox's menu itself.
+    main: Option<&'static str>,
 }
 
 /// Files in a program's `data\`, and keys at the top level of its `settings.json`.
@@ -35,14 +39,24 @@ impl Logins {
 
 const TABLE: [Known; 5] = [
     // 1.0.0 to 1.0.3 open their window on `show`.
-    Known { id: "hardware_monitor", window: true, instead_of_general: None, offer: None, needs: &["need.admin"], logins: Logins::NONE },
+    Known { id: "hardware_monitor", window: true, instead_of_general: None, offer: None, needs: &["need.admin"], logins: Logins::NONE, alarm: true, main: None },
     // The window is the game; `show` brings it to the front.
-    Known { id: "cube_game", window: true, instead_of_general: None, offer: Some(Group::GAMES), needs: &[], logins: Logins::NONE },
-    Known { id: "discord_plus", window: false, instead_of_general: Some(Group::EXTRAS), offer: Some(Group::EXTRAS), needs: &["need.discord", "need.setup"], logins: Logins { files: &["login.json"], keys: &["client_secret"] } },
-    Known { id: "multiclaude", window: false, instead_of_general: Some(Group::EXTRAS), offer: Some(Group::EXTRAS), needs: &["need.claude"], logins: Logins::NONE },
+    Known { id: "cube_game", window: true, instead_of_general: None, offer: Some(Group::GAMES), needs: &[], logins: Logins::NONE, alarm: false, main: None },
+    Known { id: "discord_plus", window: false, instead_of_general: Some(Group::EXTRAS), offer: Some(Group::EXTRAS), needs: &["need.discord", "need.setup"], logins: Logins { files: &["login.json"], keys: &["client_secret"] }, alarm: false, main: Some("toggle") },
+    Known { id: "multiclaude", window: false, instead_of_general: Some(Group::EXTRAS), offer: Some(Group::EXTRAS), needs: &["need.claude"], logins: Logins::NONE, alarm: false, main: Some("next") },
     // Only what it needs.
-    Known { id: "steam_shortcuts", window: false, instead_of_general: None, offer: None, needs: &["need.steam"], logins: Logins::NONE },
+    Known { id: "steam_shortcuts", window: false, instead_of_general: None, offer: None, needs: &["need.steam"], logins: Logins::NONE, alarm: false, main: None },
 ];
+
+/// Red in this program's status is an alarm: too hot, or the bridge to the sensors has failed.
+pub fn alarms(id: &str) -> bool {
+    known(id).is_some_and(|k| k.alarm)
+}
+
+/// The action of its tray menu that is one click away.
+pub fn main_action(id: &str) -> Option<&'static str> {
+    known(id).and_then(|k| k.main)
+}
 
 fn known(id: &str) -> Option<&'static Known> {
     TABLE.iter().find(|k| k.id == id)

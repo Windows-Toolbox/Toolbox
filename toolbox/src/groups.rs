@@ -1,10 +1,12 @@
-//! The groups programs stand in, in their order – the same in the side bar, on the Overview and in "Get programs".
+//! The groups programs stand in, in their order – the same in the side bar, on the Overview, in "Get programs" and
+//! in the tray menu.
 
-use super::*;
-use crate::library::Group;
+use kit::t;
+
+use crate::library::{Entry, Group};
 
 /// One group with what stands in it, in the order it came in.
-pub(super) struct Grouped<T> {
+pub struct Grouped<T> {
     pub group: Group,
     pub items: Vec<T>,
 }
@@ -23,7 +25,7 @@ impl<T> Grouped<T> {
 
 /// Tools, Games, Extras, then the others in the order their first item came in; a group without items is not there.
 /// What belongs together is told by the group's key, never by what is shown: the same in every language.
-pub(super) fn grouped<T>(items: impl IntoIterator<Item = (Group, T)>) -> Vec<Grouped<T>> {
+pub fn grouped<T>(items: impl IntoIterator<Item = (Group, T)>) -> Vec<Grouped<T>> {
     const FIRST: [&str; 3] = [Group::TOOLS, Group::GAMES, Group::EXTRAS];
     let mut groups: Vec<Grouped<T>> = vec![];
     for (group, item) in items {
@@ -37,23 +39,24 @@ pub(super) fn grouped<T>(items: impl IntoIterator<Item = (Group, T)>) -> Vec<Gro
 }
 
 /// The programs on the list in their groups.
-pub(super) fn programs(library: &Library) -> Vec<Grouped<&Entry>> {
-    grouped(library.programs.iter().map(|e| (e.group(), e)))
+pub fn programs(programs: &[Entry]) -> Vec<Grouped<&Entry>> {
+    grouped(programs.iter().map(|e| (e.group(), e)))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{entry, library};
+    use kit::i18n;
+
     use super::*;
     use crate::library::Run;
+    use crate::window::tests::entry;
 
     fn program(id: &str, category: &str) -> Entry {
         entry("C:\\Nowhere", &format!(r#"{{"id":"{id}","name":"X","category":{category},"exe":"X.exe"}}"#), Run::default())
     }
 
     fn keys(programs: Vec<Entry>) -> Vec<(String, Vec<String>)> {
-        let library = library(programs);
-        super::programs(&library).into_iter().map(|g| (g.group.key, g.items.iter().map(|e| e.id().to_string()).collect())).collect()
+        super::programs(&programs).into_iter().map(|g| (g.group.key, g.items.iter().map(|e| e.id().to_string()).collect())).collect()
     }
 
     fn expected(groups: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
@@ -79,9 +82,9 @@ mod tests {
     /// A category in two languages, or in English only, is the same group; its heading follows the language.
     #[test]
     fn the_language_changes_the_heading_not_the_grouping() {
-        i18n::load(include_str!("../../assets/i18n.json"));
-        let library = library(vec![program("a", r#"{"de":"Musik","en":"Music"}"#), program("b", r#""Music""#), program("c", r#"{"de":"Allgemein","en":"General"}"#), program("d", r#""General""#)]);
-        let groups = super::programs(&library);
+        i18n::load(include_str!("../assets/i18n.json"));
+        let programs = vec![program("a", r#"{"de":"Musik","en":"Music"}"#), program("b", r#""Music""#), program("c", r#"{"de":"Allgemein","en":"General"}"#), program("d", r#""General""#)];
+        let groups = super::programs(&programs);
         let headings = |language: &str| groups.iter().map(|g| (g.heading(language), g.items.len())).collect::<Vec<_>>();
         assert_eq!(headings("de"), [("Tools".to_string(), 2), ("Musik".to_string(), 2)]);
         assert_eq!(headings("en"), [("Tools".to_string(), 2), ("Music".to_string(), 2)]);

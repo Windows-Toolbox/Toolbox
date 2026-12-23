@@ -1,5 +1,6 @@
 //! The settings, with everything they can show.
 
+use crate::talk::Notify;
 use super::*;
 
 fn plan() -> Plan {
@@ -11,7 +12,7 @@ fn traces() -> Vec<Trace> {
 }
 
 /// High enough for all of it.
-const HIGH: [f32; 2] = [1000.0, 1300.0];
+const HIGH: [f32; 2] = [1000.0, 1700.0];
 
 /// Has the agent heard nothing but this so far? What the window sent before would come first.
 fn silent(h: &Window, agent: &Conn) -> bool {
@@ -35,13 +36,16 @@ fn settings(name: &str, library: Library) -> (Window, Arc<Conn>) {
 
 #[test]
 fn every_button_reaches_the_agent() {
-    let (mut h, agent) = settings("settings", library(collection()));
+    let (mut h, agent) = settings("settings", library([collection(), vec![demo("demo")]].concat()));
     let clicks = [
         (Role::Switch, "Start the Toolbox with Windows", Ask::OwnAutostart { on: true }),
         (Role::Switch, "Show in the Start menu", Ask::StartMenu { on: true }),
         (Role::Switch, "Look for updates", Ask::CheckByItself { on: true }),
         (Role::Button, "Check now", Ask::Check),
         (Role::Button, "Copy diagnosis…", Ask::Diagnosis),
+        (Role::Switch, "Answers to clicks", Ask::Notify { what: Notify::Answers, on: true }),
+        (Role::Switch, "Alarms", Ask::Notify { what: Notify::Alarms, on: true }),
+        (Role::Switch, "Demo", Ask::Notify { what: Notify::Program("demo".into()), on: true }),
         (Role::Button, "Restart the Toolbox", Ask::RestartToolbox),
         (Role::Button, "Quit the Toolbox", Ask::Quit { all: false }),
         (Role::Button, "Quit the Toolbox and all programs", Ask::Quit { all: true }),
@@ -55,13 +59,15 @@ fn every_button_reaches_the_agent() {
     for name in ["Open Windows settings", "Open folder", "Export…", "Import…", "Add program…"] {
         assert!(button(&h, name), "{name}");
     }
+    // A plain exe does not say how it ended: no switch for its crashes.
+    assert!(h.query_by_role_and_label(Role::Switch, "Broken").is_none());
 }
 
 /// The sections stand in the order of the contract. "For developers" is folded at every start of the window, the others
 /// are open; the version is the last line.
 #[test]
 fn the_sections_and_their_order() {
-    let (mut h, _agent) = open("settings_sections", HIGH, library(collection()), None);
+    let (mut h, _agent) = open("settings_sections", HIGH, library([collection(), vec![demo("demo")]].concat()), None);
     go(&mut h, "Settings");
     let order = [
         "Settings of the Toolbox",
@@ -77,6 +83,10 @@ fn the_sections_and_their_order() {
         "Update the Toolbox",
         "Icon in the taskbar",
         "Open Windows settings",
+        "Notifications",
+        "Answers to clicks",
+        "Alarms",
+        "Crashes and restarts of:",
         "Back up settings",
         "Export…",
         "Import…",
@@ -474,7 +484,7 @@ fn an_import_brings_its_own_look() {
 fn pictures() {
     let mut results = egui_kittest::SnapshotResults::new();
     for theme in ["dark", "light"] {
-        let mut library = themed(theme, library(collection()));
+        let mut library = themed(theme, library([collection(), vec![demo("demo")]].concat()));
         library.missing = vec![Missing { stored: "..\\Gone".into(), folder: "C:\\Nowhere\\Gone".into(), problem: Problem::NotFound }];
         // Switched off by Windows, and a shortcut that starts another copy.
         library.own = crate::system::Own { exe: "C:\\Nowhere\\Toolbox.exe".into(), autostart: kit::autostart::Entry { state: Autostart::DisabledByWindows, target: Some("C:\\Nowhere\\Toolbox.exe".into()) }, shortcut: Some("C:\\Windows\\explorer.exe".into()) };

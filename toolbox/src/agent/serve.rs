@@ -127,7 +127,7 @@ pub(super) fn serve(shared: Shared, conn: Arc<Conn>) {
                     });
                 }
                 let mut a = lock(&shared);
-                a.windows.push(WindowLink { conn: conn.clone(), tx });
+                a.windows.push(WindowLink { conn: conn.clone(), tx, away: false });
                 a.window_started = None;
                 window_is_back(&a);
                 a.refresh();
@@ -140,6 +140,18 @@ pub(super) fn serve(shared: Shared, conn: Arc<Conn>) {
                     a.watching = true;
                     watch(&shared);
                 }
+            }
+            continue;
+        }
+        if let Ask::Away { on } = ask {
+            let mut a = lock(&shared);
+            if let Some(window) = a.windows.iter_mut().find(|w| Arc::ptr_eq(&w.conn, &conn)) {
+                window.away = on;
+                if !on {
+                    window_is_back(&a);
+                }
+                // What is in sight now needs no mark.
+                a.changed();
             }
             continue;
         }
@@ -213,6 +225,7 @@ pub(super) fn handle(shared: &Shared, ask: Ask) {
             // … and its other traces go: added again one day, it would silently have the switch on.
             if let Some(id) = a.programs.iter().find(|e| e.stored == stored).map(|e| e.id().to_string()) {
                 a.settings.value.restart_after_crash.retain(|i| i != &id);
+                a.settings.value.notify_programs.retain(|i| i != &id);
                 a.restarts.remove(&id);
                 if a.recent.value.crashes.remove(&id).is_some() {
                     a.save_recent();
@@ -250,7 +263,7 @@ pub(super) fn handle(shared: &Shared, ask: Ask) {
         Ask::UpdateAll => update_all(shared),
         Ask::Check => check_now(shared),
         Ask::CheckByItself { on } => set_checking(shared, on),
-        Ask::Back => window_is_back(&lock(shared)),
+        Ask::Notify { what, on } => set_notify(shared, what, on),
         Ask::NewsSeen { id } => {
             let mut a = lock(shared);
             if a.updates.value.news.remove(&id).is_some() {
@@ -300,7 +313,7 @@ pub(super) fn handle(shared: &Shared, ask: Ask) {
             }
         }
         Ask::Fetch { id } => fetch_program(shared, id),
-        Ask::Window | Ask::Unknown => {}
+        Ask::Window | Ask::Away { .. } | Ask::Unknown => {}
     }
 }
 

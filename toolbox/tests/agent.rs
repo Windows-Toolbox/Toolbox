@@ -1208,6 +1208,10 @@ fn a_real_crash() {
     let toolbox = Toolbox::start("crash");
     let (window, _) = toolbox.window();
     let mut child = add_a_program_that_hears_nothing(&toolbox, &window);
+    // Its crashes are to be notified, and the window lies in the taskbar.
+    window.send(&json!({"type": "notify", "what": {"program": "fake_kit"}, "on": true})).unwrap();
+    window.send(&json!({"type": "away", "on": true})).unwrap();
+    library(&window, |l| l["settings"]["notify_programs"] == json!(["fake_kit"]));
     window.send(&json!({"type": "open", "id": "fake_kit"})).unwrap();
     assert_eq!(child.wait().unwrap().code(), Some(101));
     let since = Instant::now();
@@ -1217,6 +1221,9 @@ fn a_real_crash() {
     let after = library(&window, |l| l["recent"].as_array().unwrap().len() == 2);
     assert!(after["crashes"]["fake_kit"]["time"].is_u64() && after["programs"][0]["run"]["crashed"] == true, "{after}");
     assert!(toolbox.log().contains(&"fake_kit ended without saying bye (panic)".to_string()), "{:?}", toolbox.log());
+    // Nobody asked to be told about answers: only the crash comes up.
+    let notified: Vec<String> = toolbox.log().into_iter().filter(|l| l.starts_with("notification: ")).collect();
+    assert_eq!(notified, ["notification: Windows Toolbox: Fake crashed and was started again (1 of 3)."]);
 }
 
 /// The life of the agent in its log: one line for the start and one for the end, with the reason.

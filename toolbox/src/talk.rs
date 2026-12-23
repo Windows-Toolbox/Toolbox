@@ -15,6 +15,17 @@ use crate::catalog::Offer;
 use crate::library::{Added, Library};
 use crate::system::Trace;
 
+/// What Windows notifications can be about, each with a switch of its own.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Notify {
+    /// What came of a click in the tray menu.
+    Answers,
+    Alarms,
+    /// Crashes of this program, and that it was started again.
+    Program(String),
+}
+
 /// To the agent.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -96,8 +107,10 @@ pub enum Ask {
     Check,
     /// "Look for updates" switched on or off.
     CheckByItself { on: bool },
-    /// The window came back from the taskbar.
-    Back,
+    /// This window went into the taskbar, or came back from it.
+    Away { on: bool },
+    /// One of the switches of "Notifications".
+    Notify { what: Notify, on: bool },
     /// What is new in this program was read.
     NewsSeen { id: String },
     /// "Copy diagnosis…": the answer is `Tell::Diagnosis`.

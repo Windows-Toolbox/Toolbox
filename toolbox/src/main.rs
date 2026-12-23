@@ -8,6 +8,7 @@ mod backup;
 mod catalog;
 mod diagnosis;
 mod known;
+mod groups;
 mod library;
 mod recent;
 mod system;

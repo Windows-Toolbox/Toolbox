@@ -181,6 +181,7 @@ fn facts(library: &Library, windows: &str) -> Vec<String> {
         format!("Folder: {}", library.folder.display()),
         format!("Language {}, theme {}, size {:.0} %", s.language, s.theme, s.zoom * 100.0),
         format!("Look for updates: {}, last look: {}", on(s.update_check), if library.looked.is_empty() { "never" } else { &library.looked }),
+        format!("Notifications: answers {}, alarms {}, crashes of {}", on(s.notify_answers), on(s.notify_alarms), if s.notify_programs.is_empty() { "none".into() } else { s.notify_programs.join(", ") }),
         String::new(),
         "Programs".into(),
     ];

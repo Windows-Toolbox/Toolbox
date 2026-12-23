@@ -16,7 +16,7 @@ use kit::manifest::Kind;
 use kit::process::{self, Process};
 use kit::proto::{Command, PROTOCOL, State, ToolboxHello, Tray as ProgramTray, Want};
 use kit::settings::Settings;
-use kit::tray::{self, Event, Icon, Item, Tray, Waker};
+use kit::tray::{self, Event, Icon, Item, Mark, Tray, Waker};
 use kit::{app, i18n, t, update};
 use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
@@ -26,13 +26,14 @@ use crate::diagnosis;
 use crate::library::{self, Entry, Files, Library, Missing, Run, Target, Updatable, Updating};
 use crate::recent;
 use crate::system::{self, Own, Trace};
-use crate::talk::{Ask, Tell};
+use crate::talk::{Ask, Notify, Tell};
 use crate::versions::{self, updates_text};
 
 mod check;
 mod get;
 mod lifecycle;
 mod menu;
+mod notices;
 mod serve;
 mod traces;
 mod transfer;
@@ -42,6 +43,7 @@ use check::*;
 use get::*;
 use lifecycle::*;
 use menu::*;
+use notices::*;
 use serve::*;
 use traces::*;
 use transfer::*;
@@ -107,6 +109,8 @@ struct Quit {
 struct WindowLink {
     conn: Arc<Conn>,
     tx: SyncSender<String>,
+    /// It lies in the taskbar: nobody sees what it says.
+    away: bool,
 }
 
 /// What an entry of the tray menu does.
@@ -135,6 +139,8 @@ struct Agent {
     checking: bool,
     /// … and who does it by itself, while the switch is on.
     checker: Checker,
+    /// What the tray has to say by itself.
+    notices: Notices,
     /// The Toolbox's folder; stored program folders are relative to it.
     base: PathBuf,
     programs: Vec<Entry>,
@@ -245,6 +251,7 @@ impl Agent {
 
     /// Something the window or the tray shows may have changed.
     fn changed(&mut self) {
+        self.note_troubles();
         if !self.windows.is_empty() {
             if let Ok(line) = serde_json::to_string(&Tell::Library(self.library())) {
                 if line != self.last_sent {
@@ -260,17 +267,19 @@ impl Agent {
         }
     }
 
-    /// The answer to a click, for the window's bottom bar. If no window is there to take it, it is kept among the recent
-    /// messages (`Library::recent`). What went wrong also goes to the log.
+    /// The answer to a click, for the window's bottom bar. If no window is in sight to show it, it is kept among the recent
+    /// messages (`Library::recent`), and a notification if wanted. What went wrong also goes to the log.
     fn toast(&mut self, text: String, error: bool) {
-        if !self.say(&text, error) {
+        if !self.say(&text, error) || !self.watched() {
+            self.notify(About::Answer, &text, error);
             self.remember(text, error);
         }
     }
 
     /// Something that happened by itself, or that is worth more than a glance: shown like `toast`, and always kept.
-    fn report(&mut self, text: String, error: bool) {
+    fn report(&mut self, about: About, text: String, error: bool) {
         self.say(&text, error);
+        self.notify(about, &text, error);
         self.remember(text, error);
     }
 
@@ -328,6 +337,7 @@ impl Agent {
                 link.conn.close();
             }
             self.stuck.remove(&id);
+            self.no_longer_red(&id);
         }
     }
 
@@ -465,6 +475,7 @@ pub fn run(open: bool) {
         updates: Settings::load(app::data_dir().join("updates.json")),
         checking: false,
         checker: Checker::default(),
+        notices: Notices::default(),
         base,
         programs,
         missing,
@@ -530,9 +541,16 @@ pub fn run(open: bool) {
                         tray.quit();
                     } else {
                         show_icons(&a, tray, &mut live_shown);
+                        if let Some(note) = a.take_notification() {
+                            tray.notify(ICON_TOOLBOX, &note);
+                        }
                     }
                 }
-                Event::Notified => open_window(&mut lock(&shared), Some(library::OWN_ID.into())),
+                Event::Notified => {
+                    let mut a = lock(&shared);
+                    let about = a.notified();
+                    open_window(&mut a, Some(about));
+                }
                 // A live display belongs to its program: the click shows that program (its window, or its page).
                 Event::LeftClick(uid) => {
                     let mut a = lock(&shared);
@@ -630,6 +648,7 @@ mod tests {
             updates: Settings::load(std::env::temp_dir().join(recent.replace("recent", "updates"))),
             checking: false,
             checker: Checker::default(),
+            notices: Notices::default(),
             recent: Settings::load(std::env::temp_dir().join(recent)),
             base: PathBuf::new(),
             programs,
@@ -689,8 +708,8 @@ mod tests {
                 "Open Toolbox",
                 "-",
                 "● Monitor\t52 °C > Settings | Restart | Stop",
-                "○ Rayman > Play",
                 "● Game > Running",
+                "○ More (1) > ○ Rayman > Play",
                 "-",
                 "Quit > Only the Toolbox | Toolbox and all programs | Restart the Toolbox",
             ]
@@ -699,19 +718,63 @@ mod tests {
         assert_eq!(a.menu[1], Choice::Open(Some("monitor".into())));
         assert_eq!(a.menu[3], Choice::Stop("monitor".into()));
         assert_eq!(a.menu[4], Choice::Start("rayman".into()));
+        // Nothing runs: no submenu for all there is.
+        for e in &mut a.programs {
+            e.run = Run { running: Some(false), ..Default::default() };
+        }
+        assert_eq!(labels(&build_menu(&mut a))[2..5], ["○ Monitor > Start | Settings", "○ Rayman > Play", "○ Game > Start"]);
+        a.programs[0].run.running = Some(true);
+        let menu = build_menu(&mut a);
         assert_eq!(a.menu.last(), Some(&Choice::RestartToolbox));
         assert!(own_exe().is_file());
         // The ids are the positions: the fourth entry is "Stop" of the monitor.
         let Item::Sub { items, .. } = &menu[2] else { panic!() };
         assert!(matches!(&items[2], Item::Entry { id: 4, .. }));
-        let _ = MenuEntry::default();
     }
 
     #[test]
     fn a_crashed_program_shows_it() {
         let mut a = agent(vec![entry(r#"{"id":"monitor","name":"Monitor","exe":"M.exe","protocol":1}"#, Some(false))]);
         a.programs[0].run.crashed = true;
-        assert_eq!(labels(&build_menu(&mut a))[2], "⚠ Monitor > Start | Settings");
+        assert_eq!(labels(&build_menu(&mut a))[..5], ["▲ Monitor crashed – start again", "-", "Open Toolbox", "-", "▲ Monitor > Start | Settings"]);
+        assert_eq!(a.menu[0], Choice::Start("monitor".into()));
+    }
+
+    /// First what is wrong, then what is new; the groups of the window; and what people want most stands in the menu itself.
+    #[test]
+    fn the_whole_tray_menu() {
+        let program = |id: &str, name: &str, category: &str, running| entry(&format!(r#"{{"id":"{id}","name":"{name}","category":"{category}","exe":"M.exe","protocol":1,"background":true}}"#), Some(running));
+        let mut a = agent(vec![program("discord_plus", "Discord Plus", "Extras", false), program("multiclaude", "Multiclaude", "Extras", true), program("zones", "Zones", "Tools", true), program("game", "Game", "Games", false)]);
+        a.programs[0].run.crashed = true;
+        a.stuck.insert("zones".into(), Stuck::Quit);
+        a.updates.value.newer.insert("game".into(), versions::Version { version: "9".into(), notes: String::new() });
+        let id = format!("toolbox-menu-test-{}", std::process::id());
+        let _server = ipc::Server::bind(&id).unwrap();
+        let mut link = Link::new(ipc::connect(&id).unwrap());
+        let of = |label: &str, action: &str| MenuEntry { label: label.into(), action: action.into() };
+        link.tray.menu = vec![of("Something", "other"), of("Switch to account 2", "next")];
+        a.links.insert("multiclaude".into(), link);
+        assert_eq!(
+            labels(&build_menu(&mut a)),
+            [
+                "▲ Discord Plus crashed – start again",
+                "▲ Zones does not end …",
+                "■ 1 update available …",
+                "-",
+                "Open Toolbox",
+                "-",
+                "TOOLS",
+                "● Zones > Settings | Restart | Stop",
+                "EXTRAS",
+                "● Multiclaude > Settings | Something | Restart | Stop",
+                "      Switch to account 2",
+                "○ More (2) > ○ Game > Start | Settings | ▲ Discord Plus > Start | Settings",
+                "-",
+                "Quit > Only the Toolbox | Toolbox and all programs | Restart the Toolbox",
+            ]
+        );
+        assert_eq!(a.menu[..4], [Choice::Start("discord_plus".into()), Choice::Open(Some("zones".into())), Choice::Open(Some(library::OWN_ID.into())), Choice::Open(None)]);
+        assert!(a.menu.contains(&Choice::Program("multiclaude".into(), "next".into())));
     }
 
     /// The file a test of `report` or `remember` has written.
@@ -1270,7 +1333,7 @@ mod tests {
         let id = format!("toolbox-{name}-window-{}", std::process::id());
         let server = ipc::Server::bind(&id).unwrap();
         let (tx, told) = std::sync::mpsc::sync_channel(64);
-        lock(shared).windows.push(WindowLink { conn: ipc::connect(&id).unwrap(), tx });
+        lock(shared).windows.push(WindowLink { conn: ipc::connect(&id).unwrap(), tx, away: false });
         (told, server)
     }
 
@@ -1431,7 +1494,7 @@ mod tests {
         {
             let mut a = lock(&shared);
             a.next = true;
-            a.windows.push(WindowLink { conn: ipc::connect(&id).unwrap(), tx });
+            a.windows.push(WindowLink { conn: ipc::connect(&id).unwrap(), tx, away: false });
         }
         let asks: [fn(&Shared); 4] = [|s| find_traces(s, false), |s| find_traces(s, true), |s| clean_up(s, vec![]), uninstall];
         for ask in asks {

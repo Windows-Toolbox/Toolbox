@@ -5,6 +5,7 @@ use kit::ui::Rank;
 
 use super::*;
 use crate::known;
+use crate::talk::Notify;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -90,6 +91,8 @@ impl App {
             ui.add_space(2.0);
             open_button(ui, t!("gear.tray.open"), "ms-settings:taskbar");
         });
+
+        ui::section(ui, &t!("notify.title"), "notify", |ui| self.notify_section(ui, library));
 
         ui::section(ui, &t!("gear.backup"), "backup", |ui| {
             ui::hint(ui, t!("gear.backup.text"));
@@ -236,6 +239,34 @@ impl App {
             }
         });
         self.own_update(ui, library);
+    }
+
+    /// The switches for Windows notifications, all off by themselves.
+    fn notify_section(&mut self, ui: &mut egui::Ui, library: &Library) {
+        let s = &library.settings;
+        let switch = |ui: &mut egui::Ui, on: bool, text: String, what: Notify| {
+            let mut on = on;
+            if ui::toggle(ui, &mut on, &text).changed() {
+                self.ask(Ask::Notify { what, on });
+            }
+        };
+        ui::hint(ui, t!("notify.text"));
+        ui.add_space(4.0);
+        switch(ui, s.notify_answers, t!("notify.answers"), Notify::Answers);
+        ui::hint(ui, t!("notify.answers.hint"));
+        ui.add_space(4.0);
+        switch(ui, s.notify_alarms, t!("notify.alarms"), Notify::Alarms);
+        ui::hint(ui, t!("notify.alarms.hint"));
+        // A plain exe does not say how it ended.
+        let programs: Vec<&Entry> = library.programs.iter().filter(|e| e.kind == Kind::Kit).collect();
+        if !programs.is_empty() {
+            ui.add_space(4.0);
+            ui.label(t!("notify.programs"));
+            for e in programs {
+                let on = s.notify_programs.iter().any(|id| id == e.id());
+                switch(ui, on, e.manifest.name.get(&i18n::language()).to_string(), Notify::Program(e.id().into()));
+            }
+        }
     }
 
     /// What the Toolbox sends (nothing), and the two ways to get help.

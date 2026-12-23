@@ -1,6 +1,7 @@
 //! The tray: the icons, the menu, and what a chosen entry does.
 
 use super::*;
+use crate::{groups, known};
 
 /// Every running program's status line ("Name: line"), and its live displays with their program's id – in the
 /// order of the list, at most 3 per program. The n-th display is the icon `ICON_FIRST_LIVE + n`. A program that
@@ -31,7 +32,7 @@ pub(super) fn lines_and_live(a: &Agent) -> (Vec<String>, Vec<(String, String, ki
 pub(super) fn show_icons(a: &Agent, tray: &mut Tray, live_shown: &mut u32) {
     let (lines, live) = lines_and_live(a);
     let tip = std::iter::once(crate::NAME.to_string()).chain(lines).collect::<Vec<_>>().join("\n");
-    tray.set_icon(ICON_TOOLBOX, Icon::Program, &tip);
+    tray.set_icon(ICON_TOOLBOX, a.mark().map_or(Icon::Program, Icon::Marked), &tip);
     for (i, (_, own, display)) in live.iter().enumerate() {
         let text: String = display.text.chars().take(3).collect();
         tray.set_icon(ICON_FIRST_LIVE + i as u32, Icon::Text(&text, tray::health_color(display.state), display.stripe), own);
@@ -42,64 +43,114 @@ pub(super) fn show_icons(a: &Agent, tray: &mut Tray, live_shown: &mut u32) {
     *live_shown = live.len() as u32;
 }
 
-/// The tray menu (DESIGN.md 6): one line per program with its submenu, one level deep. What each entry does is
-/// noted in `a.menu`; an entry's id is its position there + 1.
-pub(super) fn build_menu(a: &mut Agent) -> Vec<Item> {
-    let language = i18n::language();
-    let mut choices: Vec<Choice> = vec![];
-    let mut entry = |label: String, choice: Choice| {
-        choices.push(choice);
-        Item::entry(choices.len() as u32, label)
-    };
-    let mut items = vec![entry(t!("tray.open"), Choice::Open(None)), Item::Separator];
-    for e in &a.programs {
+/// The tray menu as it is being built: each entry's id is its position in `choices` + 1.
+struct Menu {
+    choices: Vec<Choice>,
+    language: String,
+}
+
+impl Menu {
+    fn entry(&mut self, label: String, choice: Choice) -> Item {
+        self.choices.push(choice);
+        Item::entry(self.choices.len() as u32, label)
+    }
+
+    /// A program's line with its submenu – and below it what people want most of it (`known::main_action`), one click
+    /// away.
+    fn program(&mut self, e: &Entry, link: Option<&Link>) -> Vec<Item> {
         let id = e.id().to_string();
         let running = e.run.running == Some(true);
-        let link = a.links.get(&id);
-        let start_label = e.manifest.button.as_ref().map(|b| b.get(&language).to_string()).filter(|b| !b.is_empty()).unwrap_or_else(|| t!("page.start"));
+        let start_label = e.manifest.button.as_ref().map(|b| b.get(&self.language).to_string()).filter(|b| !b.is_empty()).unwrap_or_else(|| t!("page.start"));
         let mut sub = vec![];
+        let mut main = None;
         match e.kind {
             Kind::Kit => {
                 if !running {
-                    sub.push(entry(start_label, Choice::Start(id.clone())));
+                    sub.push(self.entry(start_label, Choice::Start(id.clone())));
                 }
-                sub.push(entry(t!("tray.settings"), Choice::Open(Some(id.clone()))));
+                sub.push(self.entry(t!("tray.settings"), Choice::Open(Some(id.clone()))));
                 if running {
                     // What the program wants in its menu.
                     for m in link.iter().flat_map(|l| &l.tray.menu) {
-                        sub.push(entry(m.label.clone(), Choice::Program(id.clone(), m.action.clone())));
+                        let choice = Choice::Program(id.clone(), m.action.clone());
+                        if main.is_none() && known::main_action(&id) == Some(m.action.as_str()) {
+                            main = Some(self.entry(format!("      {}", m.label), choice));
+                        } else {
+                            sub.push(self.entry(m.label.clone(), choice));
+                        }
                     }
-                    sub.push(entry(t!("page.restart"), Choice::Restart(id.clone())));
-                    sub.push(entry(t!("page.stop"), Choice::Stop(id.clone())));
+                    sub.push(self.entry(t!("page.restart"), Choice::Restart(id.clone())));
+                    sub.push(self.entry(t!("page.stop"), Choice::Stop(id.clone())));
                 }
             }
             Kind::Exe => {
-                sub.push(if running { Item::info(t!("status.running")) } else { entry(start_label, Choice::Start(id.clone())) });
+                sub.push(if running { Item::info(t!("status.running")) } else { self.entry(start_label, Choice::Start(id.clone())) });
             }
         }
         let dot = if e.run.crashed {
-            "⚠"
+            "▲"
         } else if running {
             "●"
         } else {
             "○"
         };
-        let name = e.manifest.name.get(&language);
+        let name = e.manifest.name.get(&self.language);
         let line = link.map(|l| l.tray.line.as_str()).filter(|l| !l.is_empty() && running).unwrap_or(if running { &e.run.text } else { "" });
         // A tab puts the status line into the menu's right column.
         let label = if line.is_empty() { format!("{dot} {name}") } else { format!("{dot} {name}\t{line}") };
-        items.push(Item::Sub { label, items: sub });
+        [Item::Sub { label, items: sub }].into_iter().chain(main).collect()
+    }
+}
+
+/// The tray menu (DESIGN.md 6): first what is wrong and what is new, then the running programs in the groups of the window,
+/// and what does not run in a submenu. What each entry does is noted in `a.menu`; an entry's id is its position there + 1.
+pub(super) fn build_menu(a: &mut Agent) -> Vec<Item> {
+    let mut menu = Menu { choices: vec![], language: i18n::language() };
+    let mut items = vec![];
+    for (e, trouble) in a.troubles() {
+        let id = e.id().to_string();
+        items.push(match trouble {
+            Trouble::Crashed => menu.entry(t!("tray.crashed", name = name_of(e)), Choice::Start(id)),
+            Trouble::Stuck => menu.entry(t!("tray.stuck", name = name_of(e)), Choice::Open(Some(id))),
+            Trouble::Red => menu.entry(t!("tray.red", name = name_of(e), text = e.run.text), Choice::Open(Some(id))),
+        });
+    }
+    let newer = a.newer().len();
+    if newer > 0 {
+        items.push(menu.entry(t!("tray.updates", text = updates_text(newer)), Choice::Open(Some(library::OWN_ID.into()))));
+    }
+    if !items.is_empty() {
+        items.push(Item::Separator);
+    }
+    items.push(menu.entry(t!("tray.open"), Choice::Open(None)));
+    items.push(Item::Separator);
+
+    let (running, others): (Vec<Entry>, Vec<Entry>) = a.programs.iter().cloned().partition(|e| e.run.running == Some(true));
+    let groups = groups::programs(&running);
+    for group in &groups {
+        if groups.len() > 1 {
+            items.push(Item::info(group.heading(&menu.language).to_uppercase()));
+        }
+        for e in &group.items {
+            items.extend(menu.program(e, a.links.get(e.id())));
+        }
+    }
+    let idle: Vec<Item> = groups::programs(&others).iter().flat_map(|g| &g.items).flat_map(|e| menu.program(e, None)).collect();
+    if running.is_empty() {
+        items.extend(idle);
+    } else if !idle.is_empty() {
+        items.push(Item::Sub { label: t!("tray.more", count = idle.len()), items: idle });
     }
     if !a.programs.is_empty() {
         items.push(Item::Separator);
     }
     let quit = vec![
-        entry(t!("tray.quit.toolbox"), Choice::Quit { all: false }),
-        entry(t!("tray.quit.all"), Choice::Quit { all: true }),
-        entry(t!("toolbox.restart"), Choice::RestartToolbox),
+        menu.entry(t!("tray.quit.toolbox"), Choice::Quit { all: false }),
+        menu.entry(t!("tray.quit.all"), Choice::Quit { all: true }),
+        menu.entry(t!("toolbox.restart"), Choice::RestartToolbox),
     ];
     items.push(Item::Sub { label: t!("tray.quit"), items: quit });
-    a.menu = choices;
+    a.menu = menu.choices;
     items
 }
 

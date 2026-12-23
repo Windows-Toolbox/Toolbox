@@ -76,6 +76,7 @@ fn heard(shared: &Shared, id: &str, conn: &Conn, state: State) {
                 a.changed();
                 first
             };
+            watch_red(shared, id);
             if first {
                 look_whose(shared, id, running);
             }
@@ -235,6 +236,7 @@ fn closed(shared: &Shared, id: &str, conn: &Arc<Conn>) {
         }
         let Some(link) = a.links.remove(id) else { return };
         a.stuck.remove(id);
+        a.no_longer_red(id);
         let ran = a.entry(id).is_some_and(|e| e.run.running == Some(true));
         let close = Close { ending: a.ending(), forced: link.forced, quit_asked: link.quit_asked, stop_asked: link.stop_asked, ..Default::default() };
         let crashed = !link.bye && matches!(judge(&close), Verdict::Crash { .. });
@@ -290,7 +292,9 @@ fn closed(shared: &Shared, id: &str, conn: &Arc<Conn>) {
     a.recent.value.crashes.insert(id.to_string(), recent::Crash { time, at });
     let name = a.entry(id).map_or_else(|| id.to_string(), name_of);
     if !again {
-        return a.remember(t!("home.crashed", name = name), true);
+        let text = t!("home.crashed", name = name);
+        a.notify(About::Crash(id), &text, true);
+        return a.remember(text, true);
     }
     // "Restart after a crash": at most three times in ten minutes; then the agent gives up and says so, so a program
     // that crashes at once does not run in circles.
@@ -298,10 +302,10 @@ fn closed(shared: &Shared, id: &str, conn: &Arc<Conn>) {
         if let Some(e) = a.entry_mut(id) {
             e.run.gave_up = true;
         }
-        return a.report(t!("toast.crash.gave_up", name = name), true);
+        return a.report(About::GaveUp(id), t!("toast.crash.gave_up", name = name), true);
     };
     app::log(&format!("{id} is started again after its crash ({n} of {RESTARTS})"));
-    a.report(t!("toast.crash.restarted", name = name, n = n), false);
+    a.report(About::Crash(id), t!("toast.crash.restarted", name = name, n = n), false);
     drop(a);
     act(shared, start_after_crash, id.to_string());
 }
@@ -446,7 +450,7 @@ impl Drop for Starting {
 
 fn did_not_start(a: &mut Agent, id: &str, why: String) {
     let name = a.entry(id).map_or_else(|| id.to_string(), name_of);
-    a.report(t!("toast.did_not_start", name = name, why = why), true);
+    a.report(About::Answer, t!("toast.did_not_start", name = name, why = why), true);
 }
 
 /// `what` failed. The program is stuck as long as the agent is connected to it. Nothing to say if it has left the list.
@@ -458,7 +462,7 @@ fn did_not_stop(a: &mut Agent, id: &str, what: Stuck) {
             *stuck = what;
         }
     }
-    a.report(t!("toast.did_not_stop", name = name), true);
+    a.report(About::Answer, t!("toast.did_not_stop", name = name), true);
 }
 
 fn why_ended(code: Option<u32>) -> String {
@@ -764,7 +768,7 @@ pub(super) fn force_end(shared: &Shared, id: &str) {
     match ended {
         Ok(()) => {
             app::log(&format!("{id} was ended by force"));
-            lock(shared).report(t!("toast.forced", name = name), false);
+            lock(shared).report(About::Answer, t!("toast.forced", name = name), false);
         }
         Err(why) => {
             app::log(&format!("{id} could not be ended by force: {why}"));
@@ -773,7 +777,7 @@ pub(super) fn force_end(shared: &Shared, id: &str) {
                 link.forced = false;
             }
             // Kept too: it says what is left to do, and the line at the bottom may cut it off.
-            a.report(t!("toast.force_failed", name = name), true);
+            a.report(About::Answer, t!("toast.force_failed", name = name), true);
         }
     }
 }

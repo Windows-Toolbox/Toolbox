@@ -209,7 +209,7 @@ impl App {
             ui.scope_builder(UiBuilder::new().scope_id(page.with("welcome")), |ui| self.welcome(ui, library));
         }
         let language = i18n::language();
-        for group in groups::programs(library) {
+        for group in groups::programs(&library.programs) {
             ui.add_space(8.0);
             let heading = ui::caption(ui, &group.heading(&language));
             ui.label(heading);

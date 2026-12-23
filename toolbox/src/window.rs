@@ -23,6 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWi
 
 use crate::backup::Plan;
 use crate::catalog::Offer;
+use crate::groups;
 use crate::library::{self, Added, Conflict, Entry, Library, Problem, Target, Updatable, Updating};
 use crate::system::Trace;
 use crate::talk::{Ask, Tell};
@@ -30,7 +31,6 @@ use crate::talk::{Ask, Tell};
 mod developer;
 mod facts;
 mod get;
-mod groups;
 mod home;
 mod import;
 mod link;
@@ -235,8 +235,8 @@ impl App {
     /// agent has ended – or it asks the window to come back. And since when a program warns (`home::State::note`).
     fn hear(&mut self, ctx: &egui::Context) {
         let minimised = ctx.input(|i| i.viewport().minimized) == Some(true);
-        if std::mem::replace(&mut self.minimised, minimised) && !minimised {
-            self.ask(Ask::Back);
+        if std::mem::replace(&mut self.minimised, minimised) != minimised {
+            self.ask(Ask::Away { on: minimised });
         }
         let mut s = lock(&self.shared);
         if let Some(library) = &s.library {
