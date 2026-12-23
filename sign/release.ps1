@@ -95,6 +95,15 @@ if (-not $Check) {
     $released = $LASTEXITCODE -eq 0
     $ErrorActionPreference = 'Stop'
     if ($released) { throw "$tag was already released - raise the version in Cargo.toml" }
+    # A tag without its release would silently give the release that old commit instead of this one.
+    if (Invoke-Git $Folder @('tag', '--list', $tag)) { throw "the tag $tag is already there on this PC - delete it, or raise the version in Cargo.toml" }
+    if (Invoke-Git $Folder @('ls-remote', '--tags', 'origin', "refs/tags/$tag")) { throw "the tag $tag is already there on GitHub - delete it, or raise the version in Cargo.toml" }
+    # `sign` makes a new key if there is none, and no installed program would take a release signed with that.
+    $keyFile = if ($env:TOOLBOX_RELEASE_KEY) { $env:TOOLBOX_RELEASE_KEY } else { Join-Path $env:USERPROFILE '.windows-toolbox\release-key' }
+    if (-not (Test-Path -LiteralPath $keyFile)) { throw "the release key is missing: $keyFile - bring back your copy of it" }
+    $public = & cargo @sign key
+    if ($LASTEXITCODE -ne 0) { throw 'the release key could not be read' }
+    if ("$public".Trim() -cne $manifest.update_key) { throw "the release key in $keyFile is not the one the programs accept (update_key in program.json)" }
 }
 $zip = Join-Path $work "$name.zip"
 $key = $env:TOOLBOX_RELEASE_KEY
