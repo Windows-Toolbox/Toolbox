@@ -87,7 +87,7 @@ fn the_sections_and_their_order() {
         let (a, b) = (place(&h, pair[0]), place(&h, pair[1]));
         assert!(a.y < b.y - 4.0 || ((a.y - b.y).abs() <= 4.0 && a.x < b.x), "{:?} at {a:?}, {:?} at {b:?}", pair[0], pair[1]);
     }
-    let version = h.get_by_label_contains("Closing the window ends nothing").rect();
+    let version = h.get_by_label_contains("You can simply close this window").rect();
     assert!(version.min.y > place(&h, "For developers").y);
     // The warning is read before the button is pressed.
     let warning = h.get_by_label_contains("It holds logins: do not pass it on.").rect();

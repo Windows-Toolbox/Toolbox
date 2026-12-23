@@ -854,7 +854,12 @@ fn an_end_that_was_asked_for_is_no_crash() {
     drop(program);
     let after = library(&window, NOT_RUNNING);
     assert_eq!(after["programs"][0]["run"]["crashed"], false);
-    // Longer than the agent takes to decide about a crash.
+    // The start itself may take its time (`START`) …
+    let asked = Instant::now();
+    while starts(&toolbox).is_empty() && asked.elapsed() < START {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // … and then longer than the agent takes to decide about a crash.
     std::thread::sleep(Duration::from_secs(4));
     assert_eq!(starts(&toolbox), ["--by toolbox"]);
     let (after, toasts) = {

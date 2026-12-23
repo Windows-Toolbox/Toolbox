@@ -105,7 +105,7 @@ needs before you get it (Steam, Discord, admin rights once …). "Get" installs 
 (also Ctrl + mouse wheel); for the Toolbox itself **Start the Toolbox with Windows** (only the tray icon), **Show in the Start
 menu**, **Update the Toolbox**, **Restart** and **Quit**; and, folded under **For developers**, **Add program…** with the folders of
 all programs on the list. Language, colours and size are handed to every running kit program, so their own windows look the
-same. Closing the window ends nothing – the Toolbox and the programs keep running. It opens again where you closed it, in
+same. You can simply close the window – the Toolbox and the programs keep running. It opens again where you closed it, in
 the same size. Also there:
 
 - **Back up settings**: *Export…* writes one zip with the settings of the Toolbox and everything every program on the

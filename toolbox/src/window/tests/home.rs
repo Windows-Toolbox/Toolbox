@@ -531,7 +531,7 @@ fn the_overview_and_the_page_agree_about_a_stuck_program() {
 
 const FIRST: &str = "Welcome to the Windows Toolbox";
 const USUAL: &str = "No programs yet";
-const CARDS: [&str; 3] = ["Next to the clock", "Closing ends nothing", "A folder that stays"];
+const CARDS: [&str; 3] = ["The icon in the taskbar at the bottom", "You can simply close this window", "Give the Toolbox a folder of its own"];
 const DONE: &str = "Got it";
 const TRAY: &str = "Open Windows settings";
 

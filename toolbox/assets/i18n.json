@@ -96,28 +96,28 @@
     "en": "Small tools for Windows in one place: get, start, update. Everything stays in this folder. Nothing goes online without your click."
   },
   "welcome.clock.title": {
-    "de": "Neben der Uhr",
-    "en": "Next to the clock"
+    "de": "Das Symbol unten in der Taskleiste",
+    "en": "The icon in the taskbar at the bottom"
   },
   "welcome.clock.text": {
-    "de": "Dort sitzt das Symbol der Toolbox. Windows 11 versteckt neue Symbole erst hinter dem Pfeil ^. Ziehe es von dort in die Taskleiste, oder schalte es in den Windows-Einstellungen unter „Weitere Taskleistensymbole“ ein.",
-    "en": "The Toolbox's icon sits there. Windows 11 first hides new icons behind the arrow ^. Drag it from there into the taskbar, or switch it on in the Windows settings under “Other system tray icons”."
+    "de": "Die Toolbox hat unten rechts in der Taskleiste ein Symbol. Windows 11 versteckt neue Symbole erst hinter dem Pfeil ^. Ziehe es von dort in die Taskleiste, oder schalte es in den Windows-Einstellungen unter „Weitere Taskleistensymbole“ ein.",
+    "en": "The Toolbox has an icon at the bottom right, in the taskbar. Windows 11 first hides new icons behind the arrow ^. Drag it from there into the taskbar, or switch it on in the Windows settings under “Other system tray icons”."
   },
   "welcome.close.title": {
-    "de": "Schließen beendet nichts",
-    "en": "Closing ends nothing"
+    "de": "Dieses Fenster kannst du einfach schließen",
+    "en": "You can simply close this window"
   },
   "welcome.close.text": {
-    "de": "Wenn du dieses Fenster schließt, laufen die Toolbox und deine Programme weiter. Alles beenden: Rechtsklick auf das Symbol neben der Uhr → Beenden → „Toolbox und alle Programme“.",
-    "en": "When you close this window, the Toolbox and your programs keep running. To quit everything: right-click the icon next to the clock → Quit → “Toolbox and all programs”."
+    "de": "Die Toolbox und deine Programme laufen dann im Hintergrund weiter. Das ist kein Problem: Sie sind so gebaut, dass sie dort kaum Leistung brauchen, und schließen sich nie von selbst. Alles beenden: Rechtsklick auf das Toolbox-Symbol unten in der Taskleiste → Beenden → „Toolbox und alle Programme“.",
+    "en": "The Toolbox and your programs then keep running in the background. That is no problem: they are built to need hardly any power there, and they never close by themselves. To quit everything: right-click the Toolbox's icon in the taskbar at the bottom → Quit → “Toolbox and all programs”."
   },
   "welcome.place.title": {
-    "de": "Ein fester Ordner",
-    "en": "A folder that stays"
+    "de": "Gib der Toolbox einen eigenen Ordner",
+    "en": "Give the Toolbox a folder of its own"
   },
   "welcome.place.text": {
-    "de": "Die Toolbox liegt gerade in {folder}. Dort wird oft aufgeräumt oder in die Cloud kopiert. Besser ist ein eigener Ordner, zum Beispiel C:\\Tools: Einstellungen → „Toolbox und alle Programme beenden“, den ganzen Ordner verschieben, neu starten.",
-    "en": "The Toolbox is in {folder} right now. That is a place that often gets cleaned up or copied to the cloud. A folder of its own is better, for example C:\\Tools: Settings → “Quit the Toolbox and all programs”, move the whole folder, start it again."
+    "de": "Die Toolbox liegt gerade in {folder}. Dort landen auch alle Programme, die du holst. An so einem Ort löscht man beim Aufräumen leicht etwas mit, oder OneDrive kopiert es in die Cloud. Besser ist zum Beispiel C:\\Tools. So ziehst du um:\n1. Klicke links unten auf „Einstellungen“ und dort auf „Toolbox und alle Programme beenden“.\n2. Verschiebe den ganzen Ordner der Toolbox nach C:\\Tools.\n3. Öffne ihn dort und doppelklicke auf Toolbox.exe.",
+    "en": "The Toolbox is in {folder} right now. All programs you get end up there too. In a place like this, things are easily deleted when you tidy up, or OneDrive copies them to the cloud. A better place is C:\\Tools, for example. This is how you move:\n1. Click “Settings” at the bottom left, and there “Quit the Toolbox and all programs”.\n2. Move the Toolbox's whole folder to C:\\Tools.\n3. Open it there and double-click Toolbox.exe."
   },
   "welcome.done": {
     "de": "Verstanden",
@@ -209,8 +209,8 @@
     "en": "Icon in the taskbar"
   },
   "gear.tray.text": {
-    "de": "Die Toolbox sitzt als Symbol neben der Uhr: Linksklick öffnet dieses Fenster, Rechtsklick zeigt alle Programme. Windows 11 versteckt neue Symbole zuerst hinter dem Pfeil ^. Ziehe das Symbol von dort in die Taskleiste – oder schalte es in den Windows-Einstellungen unter „Weitere Taskleistensymbole“ ein. Nach dem Verschieben des Toolbox-Ordners musst du das einmal wiederholen.",
-    "en": "The Toolbox sits as an icon next to the clock: a left click opens this window, a right click shows all programs. Windows 11 first hides new icons behind the arrow ^. Drag the icon from there into the taskbar – or switch it on in the Windows settings under “Other system tray icons”. After moving the Toolbox's folder you have to do that once more."
+    "de": "Die Toolbox hat unten rechts in der Taskleiste ein Symbol: Linksklick öffnet dieses Fenster, Rechtsklick zeigt alle Programme. Windows 11 versteckt neue Symbole zuerst hinter dem Pfeil ^. Ziehe das Symbol von dort in die Taskleiste – oder schalte es in den Windows-Einstellungen unter „Weitere Taskleistensymbole“ ein. Nach dem Verschieben des Toolbox-Ordners musst du das einmal wiederholen.",
+    "en": "The Toolbox has an icon at the bottom right, in the taskbar: a left click opens this window, a right click shows all programs. Windows 11 first hides new icons behind the arrow ^. Drag the icon from there into the taskbar – or switch it on in the Windows settings under “Other system tray icons”. After moving the Toolbox's folder you have to do that once more."
   },
   "gear.tray.open": {
     "de": "Windows-Einstellungen öffnen",
@@ -221,8 +221,8 @@
     "en": "Toolbox"
   },
   "gear.version": {
-    "de": "Windows Toolbox {version}. Das Fenster zu schließen beendet nichts – die Toolbox und die Programme laufen weiter.",
-    "en": "Windows Toolbox {version}. Closing the window ends nothing – the Toolbox and the programs keep running."
+    "de": "Windows Toolbox {version}. Du kannst dieses Fenster einfach schließen – die Toolbox und die Programme laufen weiter.",
+    "en": "Windows Toolbox {version}. You can simply close this window – the Toolbox and the programs keep running."
   },
   "gear.quit": {
     "de": "Toolbox beenden",

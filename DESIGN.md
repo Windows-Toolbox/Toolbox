@@ -929,11 +929,11 @@ that is not on the list leads to the Overview with a message. `show` without an 
   anything; a message that stands under "Needs attention" word for word is not repeated. With no program on the list a
   text on how to get one stands there instead of the cards.
 - **The welcome** (2026-12-22) is part of the Overview when the Toolbox runs for the first time – when it had no settings file (key
-  `_welcome` in it). It says what the Toolbox is, with "Get programs …" as the main button, and has small cards: *Next to the clock* (where
-  the icon is, with the button for the Windows settings), *Closing ends nothing*, and only where it applies *A folder that
-  stays*: the Toolbox lies in Downloads, in Documents, on the desktop or in a OneDrive folder (section 9). It
-  stays, also below the cards of the first programs, until **Got it** is clicked, and never comes back. Whoever has
-  settings already never sees it.
+  `_welcome` in it). It says what the Toolbox is, with "Get programs …" as the main button, and has small cards: *The icon in the
+  taskbar at the bottom* (with the button for the Windows settings), *You can simply close this window*, and only where it
+  applies *Give the Toolbox a folder of its own*, with the steps to move: the Toolbox lies in Downloads, in Documents, on
+  the desktop or in a OneDrive folder (section 9). It stays, also below the cards of the first programs, until **Got it**
+  is clicked, and never comes back. Whoever has settings already never sees it.
 - **A program**: its page inside the frame (4.4). Only the visible page is connected to its program, and only while the window
   is open.
 - **Get programs** (section 9): the signed list, loaded when the page is opened by a click and never by itself, in the same

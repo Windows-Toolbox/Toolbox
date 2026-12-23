@@ -830,8 +830,10 @@ fn the_way_back_onto_the_list_is_named() {
         // A script does not come back that way.
         assert!(!toolbox["page.remove.hint.script"][language].contains(word("gear.add")));
         // Before the folder is moved, the programs in it have to end too: the button for that is named.
-        let end = format!("{} → {}{}{}", word("place.settings"), quoted[0], word("gear.quit.all"), quoted[1]);
-        assert!(toolbox["welcome.place.text"][language].contains(&end), "{end:?} is missing");
+        for name in [word("place.settings"), word("gear.quit.all")] {
+            let name = format!("{}{name}{}", quoted[0], quoted[1]);
+            assert!(toolbox["welcome.place.text"][language].contains(&name), "{name:?} is missing");
+        }
     }
 }
 
