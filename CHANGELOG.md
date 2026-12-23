@@ -8,6 +8,7 @@ First public version.
 - **Get programs** with one click, and update them; every download is checked against the developer's key.
 - **Start with Windows** and **Restart after a crash** for each program, off until you switch them on.
 - **The tray menu** says first what is wrong and lists every running program with its own entries.
+- **Icons in the taskbar:** each program's icon and the Toolbox's own can be switched off.
 - **Look for updates** and **notifications** if you want them; both are off at first, and nothing is installed without a click.
 - **Back up settings:** export the settings of the Toolbox and of all programs into one file, and import them again.
 - **Copy diagnosis** for when you ask somebody for help, with names and addresses replaced.

@@ -13,7 +13,7 @@ change their settings, let them start with Windows. Every program also runs with
 | **Steam Shortcuts** | [Steam-Shortcuts](https://github.com/Windows-Toolbox/Steam-Shortcuts) | Adds games and programs to Steam (so the Steam Controller works in them) and points desktop icons at Steam – and back |
 | **Cube Game** | [Cube-Game](https://github.com/Windows-Toolbox/Cube-Game) | Arena shooter: the game window keeps shrinking, shots against its edges push them back out (WASD + mouse) |
 | **Multiclaude** | [Multiclaude](https://github.com/Windows-Toolbox/Multiclaude) | Switches with one click which Claude subscription the next `claude` in any terminal starts with; the tray shows the Claude logo with the active account's number, a click goes to the next account |
-| **Last Bastion** | [Last-Bastion](https://github.com/Windows-Toolbox/Last-Bastion) | Real-time strategy game; only its `program.json` ties it to the Toolbox |
+| **Last Bastion** | [Last-Bastion](https://github.com/Windows-Toolbox/Last-Bastion) | Real-time strategy game, still in the making: no download yet, only the source code |
 
 ## Install
 
@@ -26,7 +26,19 @@ change their settings, let them start with Windows. Every program also runs with
 first start: *More info → Run anyway*. What the Toolbox downloads afterwards – programs and updates – is checked against the
 developer's own key.
 
-**Needs** Windows 10 or 11, 64 bit. Nothing else has to be installed.
+**Needs** Windows 11, 64 bit. Windows 10 should work but has not been tested, nor have virtual PCs and remote desktops. Nothing else
+has to be installed. If **Smart App Control** is on in Windows 11, it may block the programs, because they are not signed.
+
+## Kurz auf Deutsch
+
+Ein Fenster für eine Sammlung kleiner Windows-Programme: mit einem Klick holen, starten, stoppen, einstellen und mit Windows starten
+lassen. Jedes Programm läuft auch ohne die Toolbox. Alles gibt es auf Deutsch, die Sprache stellst du in den Einstellungen ein.
+
+1. `toolbox-<Version>.zip` von der [Release-Seite](https://github.com/Windows-Toolbox/Toolbox/releases/latest) laden.
+2. In einen eigenen Ordner entpacken, der bleiben kann, zum Beispiel `C:\Tools\Toolbox` (nicht unter *Programme*).
+3. `Toolbox.exe` doppelklicken und **Programme holen** wählen. Warnt Windows beim ersten Start: *Weitere Informationen → Trotzdem ausführen*.
+
+Zum Entfernen: **Einstellungen → Aufräumen und deinstallieren → Alles deinstallieren…**, danach den Ordner löschen.
 
 ## Using the Toolbox
 
@@ -54,6 +66,7 @@ Below, **Recently** lists the last messages, so none is missed while the window 
   so; switching on makes Windows start this copy,
 - **Restart after a crash** for the same programs – off until switched on; at most three times in ten minutes, then
   the Toolbox gives up and says so,
+- **Icon in the taskbar**: switched off, the program shows no icon and no numbers there and still keeps running,
 - **Update** (in the ⋯ menu) for a program whose manifest names its repository: asks GitHub, loads a newer release only,
   checks its signature, swaps the files (`data\` stays as it is) and starts the program again if it ran. A copy you build
   yourself shows "built here – run build.ps1" instead.
@@ -72,7 +85,8 @@ whether there are updates, then lists the running programs in their groups, each
 with its status and its own entries (Start, Stop, Restart, Settings, whatever the program adds), the others under **More**, and at the end
 **Quit ▸ Only the Toolbox · Toolbox and all programs · Restart the Toolbox**. The icon gets a red triangle when something went wrong while the window was closed, and a blue dot when an update is known. A running program also
 shows icons of its own, with and without the Toolbox – its live displays (the temperatures) or its symbol. Windows 11 hides new icons in the
-overflow (`^`) – the settings explain how to show it and have a button for the Windows settings page.
+overflow (`^`) – the settings explain how to show it and have a button for the Windows settings page. Each program's icon can be switched
+off on its page, the Toolbox's own in the settings; a double-click on the exe then opens the window.
 
 **Get programs**: the signed list in this repo, `programs.json`, loaded from GitHub when you open the page. It says what a program
 needs before you get it (Steam, Discord, admin rights once …). "Get" installs a program into `programs\<id>\` next to
@@ -103,7 +117,7 @@ the same size. Also there:
 - **Clean up and uninstall**: everything the Toolbox and its programs put into Windows is named `WindowsToolbox`.
   *Clean up…* lists what belongs to no program any more (a program whose folder was deleted) and removes it after a
   click; *Uninstall all…* lists everything, removes it, ends every program and the Toolbox, then says
-  which folders you can now simply delete and opens the Toolbox's. What a program set up with admin rights itself (the Hardware Monitor's task, PawnIO) stays.
+  which folders you can now simply delete and opens the Toolbox's. Only the driver PawnIO stays (see Uninstall).
 
 **Two copies of one program**: a program is known by its `id`, and only one copy of it can be on the list. Adding a
 second one (your own build next to a release) asks which of the two to keep. If a copy from another folder runs, the
@@ -112,9 +126,9 @@ Toolbox leaves it alone.
 **Two copies of the Toolbox**: only one can run. If you start one from another folder, a message says which one is running,
 and then that one's window opens.
 
-**Your data**: `dist\data\settings.json` (look, language, the list of program folders), `dist\data\window.json` (where
-the window stood), `dist\data\recent.json` (the last messages and crashes), `dist\data\updates.json` (what is known about newer versions) and `dist\data\log.txt`. The folders are remembered relative to the Toolbox where possible, so
-moving everything together keeps the list valid. Every program keeps its own settings in its own `dist\data\`;
+**Your data**: `data\settings.json` (look, language, the list of program folders), `data\window.json` (where
+the window stood), `data\recent.json` (the last messages and crashes), `data\updates.json` (what is known about newer versions) and `data\log.txt`. The folders are remembered relative to the Toolbox where possible, so
+moving everything together keeps the list valid. Every program keeps its own settings in its own `data\`;
 Settings → Back up settings takes all of them along in one zip, except for logins.
 
 ## Uninstall
