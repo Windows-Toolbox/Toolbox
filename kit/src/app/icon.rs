@@ -100,7 +100,7 @@ pub(super) fn own_icon<P: Program>(rt: Runtime<P>) {
                         None => g.program.show(),
                     }
                 }
-                tray::Event::LeftClick(_) => settings(&rt, &name),
+                tray::Event::LeftClick(_) | tray::Event::Notified => settings(&rt, &name),
                 tray::Event::Menu => {
                     let tray = rt.lock().program.tray();
                     let mut items = vec![];
@@ -308,7 +308,10 @@ pub(super) fn update_alone<P: Program>(rt: &Runtime<P>, name: &str) {
             if crate::update::compare_versions(&release.version, P::META.version) != std::cmp::Ordering::Greater {
                 return Ok(Some(crate::t!("kit.update.up_to_date", version = P::META.version)));
             }
-            if !confirm(&name, &crate::t!("kit.update.ask", version = release.version, installed = P::META.version, name = name)) {
+            // A message box does not scroll: only as much as fits on a small screen.
+            const ROOM: usize = 700;
+            let notes = if release.notes.is_empty() { String::new() } else { format!("{}\n\n", crate::update::shortened(&release.notes, ROOM)) };
+            if !confirm(&name, &crate::t!("kit.update.ask", version = release.version, installed = P::META.version, name = name, notes = notes)) {
                 return Ok(None);
             }
             let zip = crate::update::download(&release, key)?;

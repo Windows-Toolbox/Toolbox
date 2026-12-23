@@ -11,7 +11,7 @@ use std::path::Path;
 use egui::{Align, Color32, Id, Layout, RichText, TextStyle, UiBuilder, Vec2, vec2};
 
 use super::page::health_mark;
-use super::{Question, Rank, Shape, Tone, ask, bad, button, heading, hint, link_target, more_menu, muted, notice, program_icon_tile, status_line, toggle};
+use super::{Question, Rank, Shape, Tone, ask, bad, button, heading, hint, link_target, more_menu, muted, notice_with, program_icon_tile, section_folded, status_line, toggle};
 use crate::proto::Health;
 use crate::t;
 
@@ -118,12 +118,23 @@ pub struct Facts<'a> {
     /// It could be updated, but another program is just being: "Update" is there, grey.
     pub update_waits: bool,
     pub built_here: bool,
+    /// A newer version is known to be there: which one, and what is new in it.
+    pub newer: Option<News<'a>>,
+    /// It was updated: the version that is here now and what is new in it, until the user has seen it.
+    pub news: Option<News<'a>>,
     /// `None` = not known: no switch.
     pub autostart: Option<Autostart>,
     pub restart_after_crash: bool,
     pub page: PageState,
     /// Why it did not come (`PageState::Failed`), if Windows gave a reason.
     pub page_error: Option<&'a str>,
+}
+
+/// A version, and what is new in it ("" = not said).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct News<'a> {
+    pub version: &'a str,
+    pub notes: &'a str,
 }
 
 /// Where the things lie that the frame can open; its buttons are links to them (`ui::link_target`).
@@ -170,6 +181,8 @@ pub enum Event {
     ForceEnd,
     /// Load its files again.
     Fetch,
+    /// What is new was read.
+    NewsSeen,
 }
 
 /// What the frame shows, in words and events. The Overview uses `status` and `main` for its cards.
@@ -228,6 +241,8 @@ pub enum Item {
 pub struct Notice {
     pub tone: Tone,
     pub text: String,
+    /// More under the text, "" = nothing: what is new in a version.
+    pub details: String,
     /// What can be done about it: the label and what it means.
     pub button: Option<(String, Event)>,
 }
@@ -351,7 +366,7 @@ fn menu(f: &Facts, host: Host, main: &Main) -> Vec<Item> {
 
 fn notices(f: &Facts, host: Host) -> Vec<Notice> {
     let mut notices = vec![];
-    let mut say = |tone, text, button| notices.push(Notice { tone, text, button });
+    let mut say = |tone, text, button| notices.push(Notice { tone, text, details: String::new(), button });
     // Nobody but the Toolbox can end another process.
     if f.stuck && host == Host::Toolbox {
         say(Tone::Bad, t!("kit.frame.stuck", name = f.name), Some((t!("kit.frame.force"), Event::ForceEnd)));
@@ -384,6 +399,14 @@ fn notices(f: &Facts, host: Host) -> Vec<Notice> {
             text = format!("{text} {}", t!("kit.frame.no_page.log"));
         }
         say(Tone::Warn, text, Some((t!("kit.frame.retry"), Event::Retry)));
+    }
+    // Good news last: what is wrong comes first. Nothing to press while an update is under way.
+    if let Some(newer) = f.newer {
+        let button = (f.can_update && f.step.is_none()).then(|| (t!("kit.frame.update"), Event::Update));
+        notices.push(Notice { tone: Tone::Accent, text: t!("kit.frame.newer", version = newer.version), details: newer.notes.to_string(), button });
+    }
+    if let Some(news) = f.news {
+        notices.push(Notice { tone: Tone::Good, text: t!("kit.frame.news", version = news.version), details: news.notes.to_string(), button: Some((t!("kit.frame.news.seen"), Event::NewsSeen)) });
     }
     notices
 }
@@ -430,14 +453,22 @@ pub fn show(ui: &mut egui::Ui, f: &Facts, host: Host) -> Vec<Event> {
         events.push(Event::Remove);
     }
     // As without an update, one for one: a button that is gone only for as long as that takes leaves its room.
-    let usual = notices(&Facts { step: None, can_fetch: f.can_fetch || f.fetch_waits, ..f.clone() }, host);
+    let usual = notices(&Facts { step: None, can_fetch: f.can_fetch || f.fetch_waits, can_update: f.can_update || f.update_waits, ..f.clone() }, host);
     for (i, (n, usual)) in frame.notices.iter().zip(&usual).enumerate() {
         ui.add_space(if i == 0 { 6.0 } else { 2.0 });
         // The id says what the button does: when another notice comes above this one, the focus must not find itself on
         // the button of that one – it may be the red one.
         let name = usual.button.as_ref().map_or_else(|| format!("notice {i}"), |(_, event)| format!("{event:?}"));
         ui.scope_builder(part(&name), |ui| {
-            notice(ui, n.tone, &n.text, |ui| match (&n.button, &usual.button) {
+            let details = |ui: &mut egui::Ui| match n.tone {
+                _ if n.details.is_empty() => {}
+                // What is here already is to be read; what could come is one click away.
+                Tone::Good => drop(hint(ui, n.details.as_str())),
+                _ => {
+                    section_folded(ui, &t!("kit.frame.whats_new"), "whats_new", false, |ui| hint(ui, n.details.as_str()));
+                }
+            };
+            notice_with(ui, n.tone, &n.text, details, |ui| match (&n.button, &usual.button) {
                 (Some((label, event)), _) => {
                     let response = button(ui, label, if *event == Event::ForceEnd { Rank::Danger } else { Rank::Plain });
                     with_path(&response, f, *event);
@@ -908,7 +939,7 @@ mod tests {
     #[test]
     fn the_notices() {
         let notices = |f: Facts, host| describe(&f, host).notices;
-        let one = |tone, text: String, button: Option<(String, Event)>| vec![Notice { tone, text, button }];
+        let one = |tone, text: String, button: Option<(String, Event)>| vec![Notice { tone, text, details: String::new(), button }];
         let log = Some((t!("kit.frame.log"), Event::Log));
         for host in HOSTS {
             assert_eq!(notices(demo(), host), []);
@@ -943,6 +974,27 @@ mod tests {
         }
     }
 
+    /// A newer version, and what was new in the one that came: the last notices, under whatever is wrong.
+    #[test]
+    fn versions() {
+        let (newer, news) = (News { version: "1.3", notes: "• Faster\n• Smaller" }, News { version: "1.2", notes: "" });
+        let shown = |f: Facts| describe(&f, Host::Toolbox).notices.into_iter().map(|n| (n.tone, n.text, n.details, n.button.map(|(_, e)| e))).collect::<Vec<_>>();
+        let there = |button| (Tone::Accent, t!("kit.frame.newer", version = "1.3"), newer.notes.to_string(), button);
+        assert_eq!(shown(Facts { newer: Some(newer), can_update: true, ..demo() }), [there(Some(Event::Update))]);
+        assert_eq!(shown(Facts { newer: Some(newer), can_update: false, update_waits: true, ..demo() }), [there(None)], "another one is being updated");
+        assert_eq!(shown(Facts { newer: Some(newer), can_update: true, step: Some("Loading"), ..demo() }), [there(None)]);
+        let seen = (Tone::Good, t!("kit.frame.news", version = "1.2"), String::new(), Some(Event::NewsSeen));
+        assert_eq!(shown(Facts { news: Some(news), ..demo() }), [seen]);
+        let all = shown(Facts { newer: Some(newer), news: Some(news), run: Run::Crashed, ..demo() });
+        assert_eq!(all.iter().map(|n| n.0).collect::<Vec<_>>(), [Tone::Bad, Tone::Accent, Tone::Good]);
+
+        let mut app = App::new(Host::Toolbox, vec2(700.0, 500.0));
+        let f = Facts { newer: Some(newer), news: Some(News { notes: "Many colours", ..news }), can_update: true, ..demo() };
+        assert_eq!(app.click(&f, &t!("kit.frame.update")), [Event::Update]);
+        assert!(app.sees("Many colours") && !app.sees(newer.notes), "what could come is folded");
+        assert_eq!(app.click(&f, &t!("kit.frame.news.seen")), [Event::NewsSeen]);
+    }
+
     /// It did not end, its files can be loaded again, it crashed before – over every kind × run × host, with and without its
     /// file and a step. All of it only adds to the frame; what is there otherwise stays as it was.
     #[test]
@@ -950,7 +1002,7 @@ mod tests {
         let file = Path::new("C:\\Demo\\demo.exe");
         let (step, at) = ("Installing 1.3.0 …", "2026-12-22 19:31");
         let missing = format!("{} {}", t!("kit.frame.missing", file = file.display()), t!("kit.frame.missing.why"));
-        let stuck_notice = Notice { tone: Tone::Bad, text: t!("kit.frame.stuck", name = "Kit demo"), button: Some((t!("kit.frame.force"), Event::ForceEnd)) };
+        let stuck_notice = Notice { tone: Tone::Bad, text: t!("kit.frame.stuck", name = "Kit demo"), details: String::new(), button: Some((t!("kit.frame.force"), Event::ForceEnd)) };
         assert!(stuck_notice.text.contains("Kit demo") && !stuck_notice.text.contains('{'));
         let mut rows = 0;
         for (kind, run, host) in KINDS.into_iter().flat_map(|k| RUNS.into_iter().flat_map(move |r| HOSTS.map(|h| (k, r, h)))) {

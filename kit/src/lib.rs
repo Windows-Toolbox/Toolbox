@@ -23,6 +23,8 @@ pub mod ipc;
 #[cfg(feature = "runtime")]
 pub mod manifest;
 #[cfg(feature = "runtime")]
+pub mod notify;
+#[cfg(feature = "runtime")]
 pub mod page;
 #[cfg(feature = "runtime")]
 pub mod process;

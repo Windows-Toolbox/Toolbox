@@ -232,6 +232,53 @@ pub struct Release {
     /// zips: it is still worth knowing its version, which may well be older than the installed one).
     pub zip: Option<String>,
     pub signature: Option<String>,
+    /// What is new, as plain words (`notes`); "" if the release does not say. Nobody has signed this text: it is only shown.
+    pub notes: String,
+}
+
+/// The most characters of a release's notes that are shown.
+const LONGEST_NOTES: usize = 3000;
+
+/// What a release says is new, from the Markdown of its description: the part under the heading that names this version
+/// ("## New in 1.2"), or everything if there is none. Plain words come out – headings, stars and backticks go, a
+/// paragraph is one line again, however it was wrapped in the file. What came over the network is not trusted: control
+/// characters go too, and it has a largest length.
+pub fn notes(description: &str, version: &str) -> String {
+    let heading = |line: &str| line.starts_with('#');
+    let names_it = |line: &str| line.split(|c: char| !(c.is_ascii_digit() || c == '.')).any(|word| word.trim_matches('.') == version);
+    let lines: Vec<&str> = description.lines().map(str::trim_end).collect();
+    let part = match lines.iter().position(|l| heading(l) && names_it(l)) {
+        Some(at) => lines[at + 1..].split(|l| heading(l)).next().unwrap_or_default(),
+        None => &lines[..],
+    };
+    let mut out: Vec<String> = vec![];
+    let mut goes_on = false;
+    for line in part {
+        let bullet = ["- ", "* "].iter().find_map(|b| line.trim_start().strip_prefix(b));
+        let words = bullet.unwrap_or(line).trim().trim_start_matches('#').trim_start();
+        let words: String = words.replace("**", "").chars().filter(|c| *c != '`' && !c.is_control()).collect();
+        match out.last_mut() {
+            _ if words.is_empty() => {
+                goes_on = false;
+                continue;
+            }
+            Some(last) if goes_on && bullet.is_none() && !heading(line) => {
+                last.push(' ');
+                last.push_str(&words);
+            }
+            _ => out.push(if bullet.is_some() { format!("• {words}") } else { words }),
+        }
+        goes_on = !heading(line);
+    }
+    shortened(&out.join("\n"), LONGEST_NOTES)
+}
+
+/// At most `most` characters, the "…" at a cut included.
+pub fn shortened(text: &str, most: usize) -> String {
+    if text.chars().count() <= most {
+        return text.to_string();
+    }
+    text.chars().take(most - 1).chain(['…']).collect()
 }
 
 fn is_repository(repository: &str) -> bool {
@@ -246,7 +293,8 @@ pub fn parse_release(json: &str, id: &str) -> Result<Release, String> {
     let v: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("GitHub's answer cannot be read: {e}"))?;
     let version = v["tag_name"].as_str().ok_or("GitHub's answer names no release")?.trim_start_matches('v').to_string();
     let asset = |name: String| v["assets"].as_array().into_iter().flatten().find(|a| a["name"] == name.as_str()).and_then(|a| a["browser_download_url"].as_str()).map(str::to_string);
-    Ok(Release { zip: asset(format!("{id}-{version}.zip")), signature: asset(format!("{id}-{version}.zip.sig")), version })
+    let notes = notes(v["body"].as_str().unwrap_or_default(), &version);
+    Ok(Release { zip: asset(format!("{id}-{version}.zip")), signature: asset(format!("{id}-{version}.zip.sig")), version, notes })
 }
 
 /// The latest release of `repository` (`owner/name`) – `None` if there is none yet. Asks GitHub; called only
@@ -624,6 +672,22 @@ mod tests {
         for bad in ["nothing", "a/b/c", "a/", "../x", "a/b?x", "a b/c"] {
             assert!(!is_repository(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn what_a_release_says_is_new() {
+        let description = "Unpack the zip anywhere.\r\nIt is `Demo.exe`.\r\n\r\n## New in 1.2\r\n\r\nPress **Set up**\r\nonce.\r\n\r\n- **Faster:** twice\r\n  as fast\r\n- `data\\` stays\r\n\r\n## New in 1.1\r\n- Old\r\n";
+        assert_eq!(notes(description, "1.2"), "Press Set up once.\n• Faster: twice as fast\n• data\\ stays");
+        assert_eq!(notes(description, "1.1"), "• Old");
+        // No heading for it: everything, and "1.1" is not found in "1.1.5".
+        assert_eq!(notes("## Demo 1.1.5\nWords", "1.1"), "Demo 1.1.5\nWords");
+        assert_eq!(notes("", "1.2"), "");
+        assert_eq!(notes("a\u{7}b\u{1b}[31m", "1"), "ab[31m", "no control characters");
+        let long = notes(&"word ".repeat(2000), "1");
+        assert!(long.chars().count() == LONGEST_NOTES && long.ends_with('…'));
+        let answer = serde_json::json!({"tag_name": "v1.2", "assets": [], "body": description}).to_string();
+        assert!(parse_release(&answer, "demo").unwrap().notes.starts_with("Press"));
+        assert_eq!(parse_release(r#"{"tag_name":"v1","body":null}"#, "demo").unwrap().notes, "");
     }
 
     #[test]

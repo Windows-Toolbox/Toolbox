@@ -165,6 +165,11 @@ fn paint_shape(painter: &egui::Painter, square: Rect, shape: Shape, color: Color
 /// A coloured box that says something about what stands below it; `add`: what can be done about it (buttons, a link),
 /// under the text. Red for `Tone::Bad`, yellow for `Warn`, blue for the others.
 pub fn notice(ui: &mut egui::Ui, tone: Tone, text: &str, add: impl FnOnce(&mut egui::Ui)) {
+    notice_with(ui, tone, text, |_| {}, add);
+}
+
+/// `notice` with more between the text and what can be done about it; `details` draws it, across the whole width.
+pub fn notice_with(ui: &mut egui::Ui, tone: Tone, text: &str, details: impl FnOnce(&mut egui::Ui), add: impl FnOnce(&mut egui::Ui)) {
     let ground = match tone {
         Tone::Bad => notice_bad_fill(ui),
         Tone::Warn => notice_warn_fill(ui),
@@ -173,6 +178,7 @@ pub fn notice(ui: &mut egui::Ui, tone: Tone, text: &str, add: impl FnOnce(&mut e
     egui::Frame::new().fill(ground).corner_radius(5.0).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(text);
+        details(ui);
         // Like `horizontal_wrapped`, but without an empty row when there is nothing to add.
         let place = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ui.spacing().interact_size.y));
         let layout = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);

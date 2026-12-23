@@ -60,8 +60,8 @@
     "en": "You have the latest version ({version})."
   },
   "kit.update.ask": {
-    "de": "Version {version} ist da (installiert: {installed}).\n\nJetzt installieren? {name} startet danach neu, deine Einstellungen bleiben.",
-    "en": "Version {version} is available (installed: {installed}).\n\nInstall it now? {name} restarts afterwards; your settings stay."
+    "de": "Version {version} ist da (installiert: {installed}).\n\n{notes}Jetzt installieren? {name} startet danach neu, deine Einstellungen bleiben.",
+    "en": "Version {version} is available (installed: {installed}).\n\n{notes}Install it now? {name} restarts afterwards; your settings stay."
   },
   "kit.update.failed": {
     "de": "Das Update hat nicht geklappt – die installierte Version bleibt.\n\n{why}",
@@ -310,6 +310,22 @@
   "kit.frame.retry": {
     "de": "Noch einmal versuchen",
     "en": "Try again"
+  },
+  "kit.frame.newer": {
+    "de": "Version {version} ist da.",
+    "en": "Version {version} is available."
+  },
+  "kit.frame.whats_new": {
+    "de": "Was ist neu?",
+    "en": "What is new?"
+  },
+  "kit.frame.news": {
+    "de": "Neu in Version {version}",
+    "en": "New in version {version}"
+  },
+  "kit.frame.news.seen": {
+    "de": "Gelesen",
+    "en": "Got it"
   },
   "kit.look.language": {
     "de": "Sprache",

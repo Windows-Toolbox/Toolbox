@@ -282,7 +282,7 @@ impl PageWindow {
             Event::SettingsFile => Does::Open(self.settings_file.clone()),
             Event::Readme => self.around.readme.clone().map_or(Does::Nothing, Does::Open),
             Event::Autostart(on) => Does::Autostart(on),
-            Event::Restart | Event::Remove | Event::RestartAfterCrash(_) | Event::ForceEnd | Event::Fetch => Does::Nothing,
+            Event::Restart | Event::Remove | Event::RestartAfterCrash(_) | Event::ForceEnd | Event::Fetch | Event::NewsSeen => Does::Nothing,
         }
     }
 
@@ -650,6 +650,7 @@ mod tests {
             (Event::RestartAfterCrash(true), Does::Nothing),
             (Event::ForceEnd, Does::Nothing),
             (Event::Fetch, Does::Nothing),
+            (Event::NewsSeen, Does::Nothing),
         ];
         for (event, does) in cases {
             assert_eq!(s.window.does(event), does, "{event:?}");

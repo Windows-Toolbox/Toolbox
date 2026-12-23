@@ -12,6 +12,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::icon::{bitmap_info, pixels};
 use crate::ipc::{sandbox, wide};
+use crate::notify::Notification;
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_WAKE: u32 = WM_APP + 2;
@@ -23,6 +24,8 @@ pub enum Event {
     /// The user wants the menu; return its entries. The chosen id comes back as `Chosen`.
     Menu,
     Chosen(u32),
+    /// A click on the last notification (`Tray::notify`).
+    Notified,
     /// `Waker::wake` was called from another thread – or Explorer restarted and the icons have to be set again.
     Wake,
     /// Windows ends the session (shutdown, restart, log off) – the process ends right after; what it holds must be
@@ -56,6 +59,17 @@ pub enum Icon<'a> {
     Text(&'a str, u32, Option<u32>),
     /// The program's icon small, one character large beside it in a colour (0x00BBGGRR) – `logo_icon`.
     Logo(&'a str, u32),
+    /// The program's icon with a mark in its corner: something waits for the user.
+    Marked(Mark),
+}
+
+/// The mark in the corner of an icon. Told apart by its shape too, not only by its colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// A blue dot: there is something new.
+    News,
+    /// A red triangle: something is wrong.
+    Problem,
 }
 
 /// Wakes the tray thread from any thread (posts a message; the loop sleeps otherwise).
@@ -86,8 +100,17 @@ fn nid(hwnd: HWND, uid: u32) -> NOTIFYICONDATAW {
     n
 }
 
+/// As much of `s` as fits, with a "…" where it is cut.
 fn copy_tip(dst: &mut [u16], s: &str) {
-    let w: Vec<u16> = s.encode_utf16().take(dst.len() - 1).collect();
+    let mut w: Vec<u16> = s.encode_utf16().collect();
+    if w.len() >= dst.len() {
+        w.truncate(dst.len() - 2);
+        // Not half of a character that needs two.
+        if w.last().is_some_and(|c| (0xD800..0xDC00).contains(c)) {
+            w.pop();
+        }
+        w.push('…' as u16);
+    }
     dst[..w.len()].copy_from_slice(&w);
     dst[w.len()] = 0;
 }
@@ -112,6 +135,7 @@ impl Tray {
             Icon::Program => program_icon(unsafe { GetSystemMetrics(SM_CXSMICON) }),
             Icon::Text(text, color, stripe) => text_icon(text, color, stripe),
             Icon::Logo(text, color) => logo_icon(text, color),
+            Icon::Marked(mark) => marked_icon(mark),
         };
         copy_tip(&mut n.szTip, tip);
         unsafe {
@@ -131,6 +155,22 @@ impl Tray {
             // Windows keeps its own copy.
             DestroyIcon(n.hIcon);
         }
+    }
+
+    /// Shows a Windows notification that comes from icon `uid` (DESIGN.md 6). It needs no entry in the registry, and a
+    /// click on it comes back as `Event::Notified`. Windows itself holds it back while "Do not disturb" is on or a game
+    /// fills the screen (`crate::notify::seen_now`).
+    pub fn notify(&mut self, uid: u32, note: &Notification) {
+        if !sandbox().is_empty() {
+            crate::app::log(&format!("notification: {}: {}", note.title, note.text.replace('\n', " / ")));
+            return; // tests show nothing
+        }
+        let mut n = nid(self.hwnd, uid);
+        n.uFlags = NIF_INFO;
+        copy_tip(&mut n.szInfoTitle, &note.title);
+        copy_tip(&mut n.szInfo, &note.text);
+        n.dwInfoFlags = NIIF_RESPECT_QUIET_TIME | if note.warning { NIIF_WARNING } else { NIIF_INFO };
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &n) };
     }
 
     pub fn remove_icon(&mut self, uid: u32) {
@@ -263,6 +303,54 @@ pub fn logo_icon(text: &str, color: u32) -> HICON {
     icon_from(size, &px)
 }
 
+/// The program's icon with a mark in the bottom right corner.
+fn marked_icon(mark: Mark) -> HICON {
+    let size = icon_size();
+    icon_from(size, &marked(size, &logo_pixels(size), mark))
+}
+
+/// `under` (BGRA, straight alpha) with the mark over it, a gap of a pixel around it so that it stands out on any icon.
+/// Smooth edges: each pixel is looked at in 4×4 places.
+fn marked(size: i32, under: &[u32], mark: Mark) -> Vec<u32> {
+    const FINE: i32 = 4;
+    let side = size as f32 * 0.56;
+    let (left, top) = (size as f32 - side, size as f32 - side);
+    let gap = (size as f32 / 16.0).max(1.0);
+    // Is this place in the mark, made larger by `more` all around?
+    let within = |x: f32, y: f32, more: f32| match mark {
+        Mark::News => {
+            let r = side * 0.42;
+            let (cx, cy) = (left + side / 2.0, top + side / 2.0);
+            (x - cx).hypot(y - cy) <= r + more
+        }
+        Mark::Problem => {
+            let (y, bottom) = (y - top, side);
+            let half = (y + 2.2 * more) / side * side / 2.0;
+            y >= -2.2 * more && y <= bottom + more && (x - (left + side / 2.0)).abs() <= half
+        }
+    };
+    let cover = |px: i32, py: i32, more: f32| {
+        let hits = (0..FINE * FINE).filter(|i| within(px as f32 + ((i % FINE) as f32 + 0.5) / FINE as f32, py as f32 + ((i / FINE) as f32 + 0.5) / FINE as f32, more)).count();
+        hits as u32 * 255 / (FINE * FINE) as u32
+    };
+    let rgb = match mark {
+        Mark::News => 0x4aa3f0,
+        Mark::Problem => 0xf0483e,
+    };
+    let mut out = under.to_vec();
+    for y in 0..size {
+        for x in 0..size {
+            let p = &mut out[(y * size + x) as usize];
+            let (a, near) = (cover(x, y, 0.0), cover(x, y, gap));
+            let ua = (*p >> 24) * (255 - near) / 255;
+            let all = a + ua * (255 - a) / 255;
+            let mix = |shift: u32| if all == 0 { 0 } else { ((rgb >> shift & 0xff) * a + (*p >> shift & 0xff) * ua * (255 - a) / 255) / all };
+            *p = (all << 24) | (mix(16) << 16) | (mix(8) << 8) | mix(0);
+        }
+    }
+    out
+}
+
 /// The size the taskbar shows icons in: 16 px at 100 %, 20 at 125 %, 32 at 200 %.
 fn icon_size() -> i32 {
     unsafe { GetSystemMetrics(SM_CXSMICON).max(16) }
@@ -371,6 +459,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 WM_LBUTTONUP | NIN_KEYSELECT => {
                     // …and the high word the icon's uid.
                     dispatch(Event::LeftClick(((lp >> 16) & 0xffff) as u32));
+                }
+                NIN_BALLOONUSERCLICK => {
+                    dispatch(Event::Notified);
                 }
                 WM_CONTEXTMENU => {
                     let items = dispatch(Event::Menu);
@@ -484,6 +575,32 @@ mod tests {
             }
         }
         px
+    }
+
+    #[test]
+    fn a_mark_stands_in_the_corner() {
+        for size in [16, 20, 24, 32] {
+            let at = |px: &[u32], x: i32, y: i32| px[(y * size + x) as usize];
+            let under = vec![0xff_80_80_80u32; (size * size) as usize];
+            for (mark, rgb) in [(Mark::News, 0x4aa3f0), (Mark::Problem, 0xf0483e)] {
+                let px = marked(size, &under, mark);
+                let middle = size - (size as f32 * 0.25) as i32;
+                assert_eq!(at(&px, middle, middle), 0xff00_0000 | rgb, "{size} px, {mark:?}: its own colour in the middle");
+                assert_eq!(at(&px, 2, 2), 0xff_80_80_80, "{size} px: the rest of the icon stays");
+                assert!(px.iter().any(|p| p >> 24 < 60), "{size} px, {mark:?}: a gap around it");
+            }
+            assert_ne!(marked(size, &under, Mark::News), marked(size, &under, Mark::Problem));
+        }
+    }
+
+    #[test]
+    fn a_text_that_is_too_long_is_cut() {
+        let cut = |text: &str| {
+            let mut room = [7u16; 6];
+            copy_tip(&mut room, text);
+            String::from_utf16(room.split(|c| *c == 0).next().unwrap()).unwrap()
+        };
+        assert_eq!([cut(""), cut("12345"), cut("123456"), cut("123😀5")], ["", "12345", "1234…", "123…"]);
     }
 
     #[test]
