@@ -284,6 +284,11 @@ impl App {
                     facts::open(address.into());
                 }
             }
+            // Only in a release: a build of one's own has none.
+            let licenses = library.folder.join("THIRD-PARTY-NOTICES.txt");
+            if licenses.is_file() {
+                open_button(ui, t!("help.licenses"), &licenses.to_string_lossy());
+            }
         });
         let Some(text) = &self.settings.diagnosis else { return };
         ui.add_space(4.0);

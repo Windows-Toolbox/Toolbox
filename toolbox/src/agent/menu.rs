@@ -3,44 +3,23 @@
 use super::*;
 use crate::{groups, known};
 
-/// Every running program's status line ("Name: line"), and its live displays with their program's id – in the
-/// order of the list, at most 3 per program. The n-th display is the icon `ICON_FIRST_LIVE + n`. A program that
-/// draws its icons itself (`own_icons`, every program of the current kit) has none here – only one of an older kit.
-pub(super) fn lines_and_live(a: &Agent) -> (Vec<String>, Vec<(String, String, kit::proto::Live)>) {
+/// Every running program's status line ("Name: line"), in the order of the list.
+fn lines(a: &Agent) -> Vec<String> {
     let language = i18n::language();
-    let (mut lines, mut live) = (vec![], vec![]);
-    for e in &a.programs {
-        let Some(link) = a.links.get(e.id()) else { continue };
-        if e.run.running != Some(true) {
-            continue;
-        }
-        let name = e.manifest.name.get(&language);
-        let line = if link.tray.line.is_empty() { &e.run.text } else { &link.tray.line };
-        let own = if line.is_empty() { name.to_string() } else { format!("{name}: {line}") };
-        if !line.is_empty() {
-            lines.push(own.clone());
-        }
-        if !link.own_icons {
-            live.extend(link.tray.live.iter().take(3).map(|d| (e.id().to_string(), own.clone(), d.clone())));
-        }
-    }
-    (lines, live)
+    let running = a.programs.iter().filter(|e| e.run.running == Some(true)).filter_map(|e| Some((e, a.links.get(e.id())?)));
+    running
+        .filter_map(|(e, link)| {
+            let line = if link.tray.line.is_empty() { &e.run.text } else { &link.tray.line };
+            (!line.is_empty()).then(|| format!("{}: {line}", e.manifest.name.get(&language)))
+        })
+        .collect()
 }
 
-/// The Toolbox icon with every running program's status line as its tooltip, and the live displays next to it –
-/// each with its own program's line. `live_shown`: how many live displays there were the last time.
-pub(super) fn show_icons(a: &Agent, tray: &mut Tray, live_shown: &mut u32) {
-    let (lines, live) = lines_and_live(a);
-    let tip = std::iter::once(crate::NAME.to_string()).chain(lines).collect::<Vec<_>>().join("\n");
+/// The Toolbox's one icon, with every running program's status line as its tooltip. The programs' own icons – a symbol,
+/// live displays – are drawn by the programs themselves.
+pub(super) fn show_icon(a: &Agent, tray: &mut Tray) {
+    let tip = std::iter::once(crate::NAME.to_string()).chain(lines(a)).collect::<Vec<_>>().join("\n");
     tray.set_icon(ICON_TOOLBOX, a.mark().map_or(Icon::Program, Icon::Marked), &tip);
-    for (i, (_, own, display)) in live.iter().enumerate() {
-        let text: String = display.text.chars().take(3).collect();
-        tray.set_icon(ICON_FIRST_LIVE + i as u32, Icon::Text(&text, tray::health_color(display.state), display.stripe), own);
-    }
-    for i in live.len() as u32..*live_shown {
-        tray.remove_icon(ICON_FIRST_LIVE + i);
-    }
-    *live_shown = live.len() as u32;
 }
 
 /// The tray menu as it is being built: each entry's id is its position in `choices` + 1.

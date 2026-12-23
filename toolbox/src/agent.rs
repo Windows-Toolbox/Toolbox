@@ -51,7 +51,6 @@ use updates::*;
 
 /// Fixed identities of the tray icons – Windows remembers "show this icon" per exe path and uid (DESIGN.md 6).
 const ICON_TOOLBOX: u32 = 1;
-const ICON_FIRST_LIVE: u32 = 2;
 /// The key in `settings.json`, beside the settings themselves, that says whether the welcome is still to be shown. Only a
 /// new file gets it, so whoever has settings already never sees the welcome.
 const WELCOME: &str = "_welcome";
@@ -66,8 +65,6 @@ struct Link {
     pid: Option<u32>,
     /// That process, held – only if Windows names the same one as the maker of the pipe.
     process: Option<Arc<Process>>,
-    /// It draws its tray icons itself (its `hello`, DESIGN.md 6): the Toolbox draws none of its live displays.
-    own_icons: bool,
     /// Its first status has come: whether it runs an older build is looked at then (`look_whose`).
     checked: bool,
     /// It said `bye`.
@@ -82,7 +79,7 @@ struct Link {
 
 impl Link {
     fn new(conn: Arc<Conn>) -> Link {
-        Link { conn, tray: ProgramTray::default(), pid: None, process: None, own_icons: false, checked: false, bye: false, quit_asked: false, stop_asked: false, forced: false }
+        Link { conn, tray: ProgramTray::default(), pid: None, process: None, checked: false, bye: false, quit_asked: false, stop_asked: false, forced: false }
     }
 }
 
@@ -452,7 +449,7 @@ pub fn run(open: bool) {
         Err(e) => return app::log(&format!("the pipe could not be created: {e}")),
     };
     let args: Vec<String> = std::env::args().collect();
-    app::log(&format!("start v{}, pid {} ({})", crate::META.version, std::process::id(), app::how_started(&args)));
+    app::log(&format!("start v{}{}, pid {} ({})", crate::META.version, app::kit_note(), std::process::id(), app::how_started(&args)));
 
     let base = app::program_dir();
     let mut settings = Settings::<library::Settings>::load(app::data_dir().join("settings.json"));
@@ -520,7 +517,6 @@ pub fn run(open: bool) {
 
     let waker = tray::create({
         let shared = shared.clone();
-        let mut live_shown = 0;
         move |tray, event| {
             match event {
                 // Windows ends the session: every program gets this message itself and saves; the Toolbox holds
@@ -540,7 +536,7 @@ pub fn run(open: bool) {
                         }
                         tray.quit();
                     } else {
-                        show_icons(&a, tray, &mut live_shown);
+                        show_icon(&a, tray);
                         if let Some(note) = a.take_notification() {
                             tray.notify(ICON_TOOLBOX, &note);
                         }
@@ -551,15 +547,7 @@ pub fn run(open: bool) {
                     let about = a.notified();
                     open_window(&mut a, Some(about));
                 }
-                // A live display belongs to its program: the click shows that program (its window, or its page).
-                Event::LeftClick(uid) => {
-                    let mut a = lock(&shared);
-                    let owner = uid.checked_sub(ICON_FIRST_LIVE).and_then(|n| lines_and_live(&a).1.into_iter().nth(n as usize)).map(|(id, _, _)| id);
-                    match owner {
-                        Some(id) => show_program(&mut a, &id),
-                        None => open_window(&mut a, None),
-                    }
-                }
+                Event::LeftClick(_) => open_window(&mut lock(&shared), None),
                 Event::Menu => {
                     let mut a = lock(&shared);
                     // The menu shows what is true now, also for what does not report by itself.

@@ -24,7 +24,7 @@ fn in_german(library: Library, zoom: f32) -> Library {
 
 /// The Hardware Monitor with its German words, that can be updated.
 fn monitor() -> Entry {
-    let json = r#"{"id":"hardware_monitor","name":"Hardware Monitor","version":"1.0.3","category":{"de":"Allgemein","en":"General"},"description":{"de":"Temperaturen, Lüfter und Stromverbrauch in der Taskleiste und in einem eigenen Fenster","en":"-"},"exe":"HardwareMonitor.exe","protocol":1,"background":true,"repository":"o/r","update_key":"k"}"#;
+    let json = r#"{"id":"hardware_monitor","name":"Hardware Monitor","version":"1.0.3","category":"Tools","description":{"de":"Temperaturen, Lüfter und Stromverbrauch in der Taskleiste und in einem eigenen Fenster","en":"-"},"exe":"HardwareMonitor.exe","protocol":1,"background":true,"window":true,"repository":"o/r","update_key":"k"}"#;
     let files = crate::library::Files { looked: true, log: true, settings: true, ..Default::default() };
     Entry { files, ..entry("C:\\Nowhere\\HM", json, Run { running: Some(true), text: "CPU 54 °C · GPU 48 °C".into(), ..Default::default() }) }
 }

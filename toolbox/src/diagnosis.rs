@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use kit::manifest::Manifest;
 use kit::proto::Health;
 
 use crate::library::{self, Entry, Library, Updatable};
@@ -167,8 +168,17 @@ fn runs(word: &str, of: fn(char) -> bool, instead: impl Fn(&str) -> Option<&'sta
 
 /// The Toolbox and every program, with their versions: one line each. Short, for the address of "Report a problem".
 pub fn versions(library: &Library, windows: &str) -> String {
-    let programs = library.programs.iter().map(|e| format!("{} {}", e.manifest.name.key(), e.manifest.version));
-    [format!("Windows Toolbox {}", crate::META.version), windows.to_string()].into_iter().chain(programs).map(|l| l.trim().to_string()).collect::<Vec<_>>().join("\n")
+    let programs = library.programs.iter().map(|e| format!("{} {}{}", e.manifest.name.key(), e.manifest.version, kit(&e.manifest)));
+    [format!("Windows Toolbox {}{}", crate::META.version, own_kit()), windows.to_string()].into_iter().chain(programs).map(|l| l.trim().to_string()).collect::<Vec<_>>().join("\n")
+}
+
+/// The commit of the kit it was built with: " (kit 3a12c13)", "" if the manifest does not say it.
+fn kit(manifest: &Manifest) -> String {
+    manifest.kit.as_ref().map_or_else(String::new, |kit| format!(" (kit {kit})"))
+}
+
+fn own_kit() -> String {
+    Manifest::parse(crate::META.manifest).map_or_else(|_| String::new(), |m| kit(&m))
 }
 
 /// Everything but the logs.
@@ -176,7 +186,7 @@ fn facts(library: &Library, windows: &str) -> Vec<String> {
     let s = &library.settings;
     let on = |on: bool| if on { "on" } else { "off" };
     let mut out = vec![
-        format!("Windows Toolbox {}{}", crate::META.version, if crate::NEXT { " (preview)" } else { "" }),
+        format!("Windows Toolbox {}{}{}", crate::META.version, if crate::NEXT { " (preview)" } else { "" }, own_kit()),
         windows.to_string(),
         format!("Folder: {}", library.folder.display()),
         format!("Language {}, theme {}, size {:.0} %", s.language, s.theme, s.zoom * 100.0),
@@ -226,7 +236,7 @@ fn program(e: &Entry, library: &Library) -> String {
     if let Some(crash) = library.crashes.get(e.id()) {
         said.push(format!("last crash {}", crash.at));
     }
-    format!("- {} {}: {}", e.manifest.name.key(), e.manifest.version, said.join(", "))
+    format!("- {} {}{}: {}", e.manifest.name.key(), e.manifest.version, kit(&e.manifest), said.join(", "))
 }
 
 /// The last lines of a log, `None` if there is none.

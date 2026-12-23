@@ -178,9 +178,9 @@ fn page(json: &str) -> Page {
     page
 }
 
-/// The Hardware Monitor as it is released: only the bridge table (`known.rs`) says that it has a window of its own.
+/// The Hardware Monitor: its manifest says that it has a window of its own.
 fn hardware_monitor() -> Entry {
-    let json = r#"{"id":"hardware_monitor","name":"Hardware Monitor","version":"1.0.3","category":{"de":"Allgemein","en":"General"},"exe":"HardwareMonitor.exe","protocol":1,"background":true}"#;
+    let json = r#"{"id":"hardware_monitor","name":"Hardware Monitor","version":"1.0.3","category":"Tools","exe":"HardwareMonitor.exe","protocol":1,"background":true,"window":true}"#;
     entry("C:\\Nowhere\\HM", json, Run { running: Some(true), ..Default::default() })
 }
 

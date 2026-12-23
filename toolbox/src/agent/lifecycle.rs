@@ -48,11 +48,11 @@ pub(super) fn follow(shared: &Shared, id: &str, first: Option<Command>) {
 /// What a followed program says.
 fn heard(shared: &Shared, id: &str, conn: &Conn, state: State) {
     match state {
-        State::Hello { pid, own_icons, .. } => {
+        State::Hello { pid, .. } => {
             // Held only if Windows says the same as the program: its exit code is read, and it may be ended by force.
             let process = if conn.server_pid() == Some(pid) { Process::open(pid).ok().map(Arc::new) } else { None };
             if let Some(link) = lock(shared).links.get_mut(id) {
-                (link.pid, link.process, link.own_icons) = (Some(pid), process, own_icons);
+                (link.pid, link.process) = (Some(pid), process);
             }
         }
         State::Status(s) => {

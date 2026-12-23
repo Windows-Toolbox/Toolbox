@@ -12,7 +12,7 @@ use kit::{i18n, t};
 use serde::{Deserialize, Serialize};
 
 use crate::versions::Version;
-use crate::{known, recent};
+use crate::recent;
 
 /// `data\settings.json` of the Toolbox.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -223,16 +223,12 @@ impl Entry {
 
     /// `show` opens or brings forward a window of its own (only a kit program hears `show`).
     pub fn own_window(&self) -> bool {
-        self.kind == Kind::Kit && (self.manifest.window || known::has_window(self.id()))
+        self.kind == Kind::Kit && self.manifest.window
     }
 
     /// The group it stands in.
     pub fn group(&self) -> Group {
-        let category = &self.manifest.category;
-        match known::category(self.id(), category.key()) {
-            key if key == category.key() => Group::of(category),
-            other => Group::of(&other.into()),
-        }
+        Group::of(&self.manifest.category)
     }
 }
 

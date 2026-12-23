@@ -186,6 +186,19 @@ fn diagnosis_and_report() {
     assert!(silent(&h, &agent));
 }
 
+/// A release brings the licences of the libraries in it: then there is a button for them.
+#[test]
+fn licences_of_a_release() {
+    let folder = std::env::temp_dir().join(format!("toolbox-licences-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("THIRD-PARTY-NOTICES.txt"), "MIT").unwrap();
+    let (mut h, _agent) = open("settings_licences", HIGH, Library { folder: folder.clone(), ..library(collection()) }, None);
+    go(&mut h, "Settings");
+    click(&mut h, Role::Button, "Licences");
+    assert_eq!(facts::OPENED.take(), [folder.join("THIRD-PARTY-NOTICES.txt")]);
+    std::fs::remove_dir_all(&folder).ok();
+}
+
 /// Quitting is no question: the first click does it, as in the tray menu.
 #[test]
 fn quit_all_acts_at_once() {

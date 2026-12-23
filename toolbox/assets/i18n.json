@@ -520,8 +520,8 @@
     "en": "Take logins along ({names})"
   },
   "gear.backup.logins.hint": {
-    "de": "Aus: Auf dem anderen PC meldest du dich neu an. An: Wer die Datei hat, kann deine Anmeldung benutzen – gib sie dann nicht weiter.",
-    "en": "Off: you sign in again on the other PC. On: whoever has the file can use your login – do not pass it on then."
+    "de": "Anmeldungen sind für dein Windows-Konto auf diesem PC verschlüsselt. Mitnehmen hilft nur, wenn du sie hier wieder einspielst; auf einem anderen PC meldest du dich neu an. Gib die Datei trotzdem nicht weiter.",
+    "en": "Logins are encrypted for your Windows account on this PC. Taking them along only helps if you import them here again; on another PC you sign in anew. Do not pass the file on all the same."
   },
   "gear.export": {
     "de": "Exportieren…",
@@ -650,6 +650,10 @@
   "help.diagnosis.look": {
     "de": "Das würde kopiert. Dein Windows-Name, der Name des PCs, Netzwerk-Adressen und Schlüssel sind schon ersetzt. Schau trotzdem kurz drüber, bevor du es jemandem gibst.",
     "en": "This would be copied. Your Windows name, the name of the PC, network addresses and keys are replaced already. Have a short look all the same before you give it to somebody."
+  },
+  "help.licenses": {
+    "de": "Lizenzen",
+    "en": "Licences"
   },
   "help.copy": {
     "de": "Kopieren",

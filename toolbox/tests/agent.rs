@@ -1241,7 +1241,12 @@ fn the_log_tells_the_agent_s_life() {
     window.send(&json!({"type": "quit"})).unwrap();
     until(&window, |told| (told["type"] == "bye").then_some(()));
     assert!(kit::process::wait_exit(second as u32, Duration::from_secs(5)));
-    let life: Vec<String> = toolbox.log().into_iter().filter(|l| l.starts_with("start ") || l.starts_with("end: ")).collect();
+    // Without the kit's commit, which changes with every commit.
+    let without_kit = |line: String| match line.split_once(", kit ") {
+        Some((before, rest)) => format!("{before}, {}", rest.split_once(", ").unwrap().1),
+        None => line,
+    };
+    let life: Vec<String> = toolbox.log().into_iter().filter(|l| l.starts_with("start ") || l.starts_with("end: ")).map(without_kit).collect();
     let start = |pid: u64, how: &str| format!("start v{}, pid {pid} ({how})", env!("CARGO_PKG_VERSION"));
     assert_eq!(life, [start(first as u64, "by hand"), "end: restart".into(), start(second, "new version or restart"), "end: asked to quit".into()]);
 }

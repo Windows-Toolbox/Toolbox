@@ -1,19 +1,12 @@
-//! Remove after T10. What the Toolbox knows about a few programs whose manifests do not say it yet: that one has a window
-//! of its own, and under which group it stands. T10 gives the programs themselves the fields (`window`, the category).
-//! Where a program keeps logins, for the export. And what a program needs, until `programs.json` is signed anew with its `needs`.
+//! What the Toolbox knows about a few programs beyond their manifests: which red status is an alarm, which entry of a tray
+//! menu people want most, where a program keeps logins (for the export). And, until `programs.json` is signed anew with its
+//! `category` and `needs`: the group an offer of "Get programs" stands in and what the program needs.
 //! Whatever a manifest or the list says counts first; this table only fills in.
 
 use crate::library::{Entry, Group};
 
-/// The category of a manifest that says nothing more exact.
-const GENERAL: &str = "General";
-
 struct Known {
     id: &'static str,
-    /// Its `show` opens or brings forward a window of its own.
-    window: bool,
-    /// Its group while its manifest says General.
-    instead_of_general: Option<&'static str>,
     /// Its group on the list of "Get programs": an offer has no manifest and no category.
     offer: Option<&'static str>,
     /// What it needs, while the list of "Get programs" does not say: ids of texts, one badge each.
@@ -38,14 +31,11 @@ impl Logins {
 }
 
 const TABLE: [Known; 5] = [
-    // 1.0.0 to 1.0.3 open their window on `show`.
-    Known { id: "hardware_monitor", window: true, instead_of_general: None, offer: None, needs: &["need.admin"], logins: Logins::NONE, alarm: true, main: None },
-    // The window is the game; `show` brings it to the front.
-    Known { id: "cube_game", window: true, instead_of_general: None, offer: Some(Group::GAMES), needs: &[], logins: Logins::NONE, alarm: false, main: None },
-    Known { id: "discord_plus", window: false, instead_of_general: Some(Group::EXTRAS), offer: Some(Group::EXTRAS), needs: &["need.discord", "need.setup"], logins: Logins { files: &["login.json"], keys: &["client_secret"] }, alarm: false, main: Some("toggle") },
-    Known { id: "multiclaude", window: false, instead_of_general: Some(Group::EXTRAS), offer: Some(Group::EXTRAS), needs: &["need.claude"], logins: Logins::NONE, alarm: false, main: Some("next") },
-    // Only what it needs.
-    Known { id: "steam_shortcuts", window: false, instead_of_general: None, offer: None, needs: &["need.steam"], logins: Logins::NONE, alarm: false, main: None },
+    Known { id: "hardware_monitor", offer: None, needs: &["need.admin"], logins: Logins::NONE, alarm: true, main: None },
+    Known { id: "cube_game", offer: Some(Group::GAMES), needs: &[], logins: Logins::NONE, alarm: false, main: None },
+    Known { id: "discord_plus", offer: Some(Group::EXTRAS), needs: &["need.discord", "need.setup"], logins: Logins { files: &["login.json"], keys: &["client_secret"] }, alarm: false, main: Some("toggle") },
+    Known { id: "multiclaude", offer: Some(Group::EXTRAS), needs: &["need.claude"], logins: Logins::NONE, alarm: false, main: Some("next") },
+    Known { id: "steam_shortcuts", offer: None, needs: &["need.steam"], logins: Logins::NONE, alarm: false, main: None },
 ];
 
 /// Red in this program's status is an alarm: too hot, or the bridge to the sensors has failed.
@@ -60,16 +50,6 @@ pub fn main_action(id: &str) -> Option<&'static str> {
 
 fn known(id: &str) -> Option<&'static Known> {
     TABLE.iter().find(|k| k.id == id)
-}
-
-/// Its manifest does not say it, but it has a window of its own.
-pub fn has_window(id: &str) -> bool {
-    known(id).is_some_and(|k| k.window)
-}
-
-/// The category that counts for this program: its manifest's (`category.key()`), or the table's while that says General.
-pub fn category<'a>(id: &str, category: &'a str) -> &'a str {
-    known(id).and_then(|k| k.instead_of_general).filter(|_| category == GENERAL).unwrap_or(category)
 }
 
 /// The group an offer of "Get programs" stands in: the one of the program if it is on the list, else the table's, else
@@ -101,42 +81,6 @@ mod tests {
         Entry { stored: String::new(), folder: Default::default(), home: Default::default(), kind: manifest.kind(), manifest, run: Default::default(), autostart: None, files: Default::default() }
     }
 
-    fn general(id: &str) -> Entry {
-        entry(&format!(r#"{{"id":"{id}","name":"X","category":{{"de":"Allgemein","en":"General"}},"exe":"X.exe","protocol":1,"background":true}}"#))
-    }
-
-    // What the released programs say about themselves (2026-12-22), without the texts.
-    const HARDWARE_MONITOR: &str = r#"{"id":"hardware_monitor","name":"Hardware Monitor","version":"1.0.3","category":{"de":"Allgemein","en":"General"},"exe":"HardwareMonitor.exe","protocol":1,"background":true}"#;
-    const CUBE_GAME: &str = r#"{"id":"cube_game","name":"Cube Game","version":"1.0.0","category":{"de":"Spiele","en":"Games"},"exe":"CubeGame.exe","protocol":1,"background":false,"button":{"de":"Spielen","en":"Play"}}"#;
-    const DISCORD_PLUS: &str = r#"{"id":"discord_plus","name":"Discord Plus","version":"1.0.0","category":{"de":"Allgemein","en":"General"},"exe":"DiscordPlus.exe","protocol":1,"background":true}"#;
-    const MULTICLAUDE: &str = r#"{"id":"multiclaude","name":{"de":"Multiclaude","en":"Multiclaude"},"version":"1.0.0","category":{"de":"Allgemein","en":"General"},"exe":"Multiclaude.exe","protocol":1,"background":true}"#;
-
-    #[test]
-    fn the_programs_as_they_are_released() {
-        let facts = |json| {
-            let e = entry(json);
-            (e.manifest.window, e.own_window(), e.group().key)
-        };
-        assert_eq!(facts(HARDWARE_MONITOR), (false, true, "Tools".into()));
-        assert_eq!(facts(CUBE_GAME), (false, true, "Games".into()));
-        assert_eq!(facts(DISCORD_PLUS), (false, false, "Extras".into()));
-        assert_eq!(facts(MULTICLAUDE), (false, false, "Extras".into()));
-    }
-
-    #[test]
-    fn what_the_manifest_says_counts_first() {
-        for id in ["discord_plus", "multiclaude"] {
-            assert_eq!(general(id).group().key, "Extras");
-            for (category, group) in [("Tools", "Tools"), ("Games", "Games"), ("Music", "Music"), ("Extras", "Extras")] {
-                let e = entry(&format!(r#"{{"id":"{id}","name":"X","category":"{category}","exe":"X.exe","protocol":1}}"#));
-                assert_eq!(e.group().key, group, "{id} says {category}");
-            }
-        }
-        // Nobody else is moved, and only programs of the table have a window their manifest does not name.
-        assert_eq!(general("screen_zones").group().key, "Tools");
-        assert!(!general("screen_zones").own_window());
-    }
-
     #[test]
     fn what_each_program_needs() {
         for (id, expected) in [
@@ -155,9 +99,6 @@ mod tests {
         for id in TABLE.iter().flat_map(|k| k.needs) {
             assert!(["de", "en"].iter().all(|l| texts[id][l].as_str().is_some_and(|t| !t.is_empty())), "{id}");
         }
-        // Steam Shortcuts is in the table for that alone.
-        let steam = general("steam_shortcuts");
-        assert_eq!((steam.own_window(), steam.group().key, offer_group("steam_shortcuts", &[]).key), (false, "Tools".into(), "Tools".into()));
     }
 
     #[test]

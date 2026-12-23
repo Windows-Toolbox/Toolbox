@@ -309,9 +309,9 @@ fn removing_asks_first() {
     assert!(!says(&h, QUESTION));
 }
 
-/// Cube Game as it is released; like the Hardware Monitor it has its window from the bridge table only.
+/// Cube Game: its window is the game.
 fn cube_game(run: Run) -> Entry {
-    let json = r#"{"id":"cube_game","name":"Cube Game","version":"1.0.0","category":{"de":"Spiele","en":"Games"},"description":"The game window itself is the arena – and it keeps shrinking.","exe":"CubeGame.exe","protocol":1,"background":false,"button":{"de":"Spielen","en":"Play"}}"#;
+    let json = r#"{"id":"cube_game","name":"Cube Game","version":"1.0.0","category":{"de":"Spiele","en":"Games"},"description":"The game window itself is the arena – and it keeps shrinking.","exe":"CubeGame.exe","protocol":1,"background":false,"window":true,"button":{"de":"Spielen","en":"Play"}}"#;
     entry("C:\\Nowhere\\Cube", json, run)
 }
 

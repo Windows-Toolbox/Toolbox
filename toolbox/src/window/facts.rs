@@ -53,6 +53,7 @@ impl<'a> Known<'a> {
             name: m.name.get(&self.language),
             description: m.description.get(&self.language),
             version: &m.version,
+            kit: m.kit.as_deref().unwrap_or_default(),
             exe: self.exe.as_deref(),
             stamp: entry.files.exe,
             kind: match entry.kind {
