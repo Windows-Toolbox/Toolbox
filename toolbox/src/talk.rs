@@ -68,8 +68,12 @@ pub enum Ask {
     OwnAutostart { on: bool },
     /// "Show in the Start menu".
     StartMenu { on: bool },
-    /// "Export all settings" into this zip.
-    Export { file: PathBuf },
+    /// "Export all settings" into this zip; `logins`: with the programs' logins.
+    Export {
+        file: PathBuf,
+        #[serde(default)]
+        logins: bool,
+    },
     /// "Import settings": what would this zip do? (The answer is `Tell::Plan`.)
     ImportCheck { file: PathBuf },
     /// … and now do it.
@@ -87,6 +91,17 @@ pub enum Ask {
     Welcomed,
     /// "Download again": the files of a program whose exe is gone.
     Fetch { id: String },
+    /// "Check now": is there something newer? Nothing is installed. (This and what follows was added 2026-12-23; an older
+    /// agent does not know it.)
+    Check,
+    /// "Look for updates" switched on or off.
+    CheckByItself { on: bool },
+    /// The window came back from the taskbar.
+    Back,
+    /// What is new in this program was read.
+    NewsSeen { id: String },
+    /// "Copy diagnosis…": the answer is `Tell::Diagnosis`.
+    Diagnosis,
     /// Uninstall all: remove every trace, end every program and the Toolbox, open the Toolbox's folder.
     Uninstall,
     #[serde(other)]
@@ -119,6 +134,8 @@ pub enum Tell {
     Imported,
     /// What Clean up or Uninstall all found.
     Traces { everything: bool, traces: Vec<Trace> },
+    /// The text to look at and to copy.
+    Diagnosis { text: String },
     /// The agent ends; so does the window.
     Bye,
     #[serde(other)]
@@ -130,6 +147,7 @@ mod tests {
     use super::*;
     use crate::library::{Entry, Files};
     use crate::recent;
+    use crate::versions::Version;
     use kit::proto::AgentCommand;
 
     /// What programs send (the kit's `AgentCommand`) is what the agent reads.
@@ -155,6 +173,10 @@ mod tests {
             stuck: ["p".to_string()].into(),
             welcome: true,
             awkward_place: true,
+            newer: [("p".to_string(), Version { version: "1.2".into(), notes: "Two\nlines".into() })].into(),
+            news: [("p".to_string(), Version::default())].into(),
+            looked: "2026-12-22 19:31".into(),
+            checking: true,
             ..Default::default()
         };
         let line = serde_json::to_string(&Tell::Library(library.clone())).unwrap();
@@ -194,7 +216,7 @@ mod tests {
         let entry = Entry { stored: "P".into(), folder: "C:\\P".into(), home: "C:\\P".into(), kind: manifest.kind(), manifest, run: Default::default(), autostart: None, files };
         let mut library = Library { programs: vec![entry], folder: "C:\\T".into(), data: "C:\\T\\data".into(), pid: std::process::id(), ..Default::default() };
         let mut line = serde_json::to_value(Tell::Library(library.clone())).unwrap();
-        for field in ["pid", "recent", "crashes", "stuck", "welcome", "awkward_place"] {
+        for field in ["pid", "recent", "crashes", "stuck", "welcome", "awkward_place", "newer", "news", "looked", "checking"] {
             assert!(line.as_object_mut().unwrap().remove(field).is_some(), "{field}");
         }
         assert!(line["programs"][0].as_object_mut().unwrap().remove("files").is_some());

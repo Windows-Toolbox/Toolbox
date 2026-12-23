@@ -17,13 +17,13 @@ impl App {
         self.import.plan = None;
         let start = library.folder.ancestors().nth(2).filter(|p| p.is_dir()).map(|p| p.to_path_buf());
         let title = if save { t!("gear.export.title") } else { t!("gear.import.title") };
-        let (agent, picking, ctx, name) = (self.agent.clone(), self.picking.clone(), ctx.clone(), t!("gear.export.file"));
+        let (agent, picking, ctx, name, logins) = (self.agent.clone(), self.picking.clone(), ctx.clone(), t!("gear.export.file"), self.settings.logins);
         std::thread::spawn(move || {
             let mut dialog = rfd::FileDialog::new().set_title(title).add_filter("Zip", &["zip"]);
             if let Some(start) = start {
                 dialog = dialog.set_directory(start);
             }
-            let ask = if save { dialog.set_file_name(name).save_file().map(|file| Ask::Export { file }) } else { dialog.pick_file().map(|file| Ask::ImportCheck { file }) };
+            let ask = if save { dialog.set_file_name(name).save_file().map(|file| Ask::Export { file, logins }) } else { dialog.pick_file().map(|file| Ask::ImportCheck { file }) };
             if let Some(ask) = ask {
                 let _ = agent.send(&ask);
             }
@@ -58,6 +58,9 @@ impl App {
                 }
                 if !plan.skipped.is_empty() {
                     muted_label(ui, t!("gear.import.skipped", names = names(&plan.skipped)));
+                }
+                if plan.without_logins {
+                    muted_label(ui, t!("gear.import.without_logins"));
                 }
                 let something = plan.toolbox || !plan.programs.is_empty();
                 ui::hint(ui, if something { t!("gear.import.replace") } else { t!("gear.import.nothing") });

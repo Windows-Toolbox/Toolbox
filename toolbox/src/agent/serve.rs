@@ -129,6 +129,7 @@ pub(super) fn serve(shared: Shared, conn: Arc<Conn>) {
                 let mut a = lock(&shared);
                 a.windows.push(WindowLink { conn: conn.clone(), tx });
                 a.window_started = None;
+                window_is_back(&a);
                 a.refresh();
                 a.last_sent.clear();
                 a.changed();
@@ -247,6 +248,16 @@ pub(super) fn handle(shared: &Shared, ask: Ask) {
         }
         Ask::Update { id } => update_program(shared, id),
         Ask::UpdateAll => update_all(shared),
+        Ask::Check => check_now(shared),
+        Ask::CheckByItself { on } => set_checking(shared, on),
+        Ask::Back => window_is_back(&lock(shared)),
+        Ask::NewsSeen { id } => {
+            let mut a = lock(shared);
+            if a.updates.value.news.remove(&id).is_some() {
+                a.save_updates();
+                a.changed();
+            }
+        }
         Ask::Catalog => load_catalog(shared),
         Ask::Get { id } => get_program(shared, id),
         Ask::RestartAfterCrash { id, on } => {
@@ -265,7 +276,8 @@ pub(super) fn handle(shared: &Shared, ask: Ask) {
         }
         Ask::OwnAutostart { on } => set_own(shared, Some(on), None),
         Ask::StartMenu { on } => set_own(shared, None, Some(on)),
-        Ask::Export { file } => export(shared, file),
+        Ask::Export { file, logins } => export(shared, file, logins),
+        Ask::Diagnosis => diagnose(shared),
         Ask::ImportCheck { file } => check_import(shared, file),
         Ask::Import { file } => import(shared, file),
         Ask::Traces { everything } => find_traces(shared, everything),

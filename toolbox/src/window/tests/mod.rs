@@ -39,14 +39,14 @@ fn the_tests_are_in_a_sandbox() {
     assert_eq!(ipc::sandbox(), format!(".unit{}", std::process::id()));
 }
 
-pub(super) fn entry(folder: &str, json: &str, run: Run) -> Entry {
+pub(crate) fn entry(folder: &str, json: &str, run: Run) -> Entry {
     let manifest = Manifest::parse(json).unwrap();
     let kind = manifest.kind();
     Entry { stored: folder.into(), folder: folder.into(), home: folder.into(), manifest, kind, run, autostart: None, files: Default::default() }
 }
 
 /// A library with these programs. Every path in it is made up, so the pictures are the same in every run.
-pub(super) fn library(programs: Vec<Entry>) -> Library {
+pub(crate) fn library(programs: Vec<Entry>) -> Library {
     Library {
         settings: Settings { language: "en".into(), theme: "dark".into(), zoom: 1.0, ..Default::default() },
         programs,
@@ -215,6 +215,10 @@ fn show_goes_to_a_program_and_keeps_the_place_without_one() {
     show(&mut h, Some("later"));
     assert_eq!(h.state().place, Place::Overview);
     assert!(toast(&mut h, NOT_LISTED));
+    // The Toolbox itself: the Overview.
+    show(&mut h, Some("broken"));
+    show(&mut h, Some(library::OWN_ID));
+    assert_eq!(h.state().place, Place::Overview);
     // It is not remembered: when the program comes, the page under the user stays.
     change(&mut h, |l| l.programs.push(demo("later")));
     assert_eq!(h.state().place, Place::Overview);
@@ -299,6 +303,33 @@ fn the_bar_leads_everywhere() {
     assert_eq!(agent.read::<Ask>(), Some(Ask::Catalog), "the list is loaded with the click, and nothing was sent before");
     // The status is under the name; a screen reader hears it with the row.
     assert_eq!(h.get_by_role_and_label(Role::Tab, "Broken").accesskit_node().description().as_deref(), Some("Crashed"));
+}
+
+/// A dot where something new waits, and what it means – at the settings for the Toolbox itself.
+#[test]
+fn the_bar_marks_what_is_newer() {
+    let (mut h, _agent) = open("bar_newer", SIZE, library(collection()), None);
+    let newer = |version: &str| crate::versions::Version { version: version.into(), notes: String::new() };
+    change(&mut h, |l| l.newer = [("game".to_string(), newer("1.3")), (library::OWN_ID.to_string(), newer("9.0"))].into());
+    let description = |name: &str| h.get_by_role_and_label(Role::Tab, name).accesskit_node().description().unwrap_or_default();
+    assert_eq!([description("Game"), description("Settings"), description("Broken")], ["Running · Update to 1.3 available", "Update to 9.0 available", "Crashed"]);
+}
+
+/// The agent hears when the window comes back from the taskbar, and only then.
+#[test]
+fn coming_back_is_told() {
+    let (mut h, agent) = open("back", SIZE, library(collection()), None);
+    let minimised = |h: &mut Window, on: bool| {
+        h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().minimized = Some(on);
+        let ctx = h.ctx.clone();
+        h.run_steps(1);
+        h.state_mut().hear(&ctx);
+    };
+    for on in [false, true, true, false, false] {
+        minimised(&mut h, on);
+    }
+    h.state().ask(Ask::UpdateAll);
+    assert_eq!((agent.read::<Ask>(), agent.read::<Ask>()), (Some(Ask::Back), Some(Ask::UpdateAll)), "once");
 }
 
 /// An update that is under way stands there instead of the status.
@@ -587,7 +618,7 @@ fn fill(h: &mut Window) {
         Place::Overview => h.state_mut().home.conflicts = vec![conflict(), Conflict { new: "D:\\Other\\Game".into(), ..conflict() }],
         Place::Get => lock(&h.state().shared).catalog = Some(Ok(vec![offer("game", "Game"), offer("new_one", "New one"), offer("cube_game", "Cube Game"), offer("hardware_monitor", "Hardware Monitor"), offer("discord_plus", "Discord Plus")])),
         Place::Settings => {
-            h.state_mut().import.plan = Some(Ok(Plan { file: "C:\\Nowhere\\Backup.zip".into(), toolbox: true, programs: vec!["Game".into()], skipped: vec!["Gone".into()] }));
+            h.state_mut().import.plan = Some(Ok(Plan { file: "C:\\Nowhere\\Backup.zip".into(), toolbox: true, programs: vec!["Game".into()], skipped: vec!["Gone".into()], without_logins: false }));
             h.state_mut().settings.traces = Some((true, vec![Trace::Shortcut { path: "C:\\Nowhere\\S.lnk".into(), target: None }]));
             if h.query_by_label(&t!("gear.add")).is_none() {
                 h.get_by_label(&t!("settings.developer")).scroll_to_me();

@@ -209,6 +209,8 @@ fn settings() -> Settings {
         zoom: 1.25,
         programs: vec!["..\\..\\Hardware Monitor".into(), "D:\\Spiele\\Last Bastion".into()],
         restart_after_crash: vec!["hardware_monitor".into()],
+        // What came later is off.
+        ..Default::default()
     }
 }
 
@@ -267,7 +269,11 @@ fn the_old_versions_read_the_list_in_this_repo() {
 #[test]
 fn the_golden_settings() {
     let line = golden("settings.json");
-    assert_eq!(serde_json::to_string(&settings()).unwrap(), line, "the format broke – repair the code, never the golden file");
+    let today = serde_json::to_string(&settings()).unwrap();
+    // What came later stands behind what 1.0.1 wrote.
+    assert!(today.starts_with(&line[..line.len() - 1]), "the format broke – repair the code, never the golden file: {today}");
+    assert_eq!(serde_json::to_string(&serde_json::from_str::<v1_0_0::Settings>(&today).unwrap()).unwrap(), line, "v1.0.0 reads today's");
+    assert_eq!(serde_json::to_string(&serde_json::from_str::<v1_0_1::Settings>(&today).unwrap()).unwrap(), line, "v1.0.1 reads today's");
     assert_eq!(serde_json::from_str::<Settings>(&line).unwrap(), settings());
     // The way the agent loads them: field by field, a value that does not fit becomes its default.
     let loaded = kit::settings::Settings::<Settings>::load(golden_file("settings.json"));

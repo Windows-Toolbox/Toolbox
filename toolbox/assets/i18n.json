@@ -354,6 +354,54 @@
     "de": "Kein Programm auf der Liste lässt sich aktualisieren.",
     "en": "No program on the list can be updated."
   },
+  "updates.one": {
+    "de": "1 Update verfügbar",
+    "en": "1 update available"
+  },
+  "updates.many": {
+    "de": "{count} Updates verfügbar",
+    "en": "{count} updates available"
+  },
+  "updates.badge": {
+    "de": "Update auf {version} verfügbar",
+    "en": "Update to {version} available"
+  },
+  "updates.which": {
+    "de": "{text}: {names}",
+    "en": "{text}: {names}"
+  },
+  "updates.switch": {
+    "de": "Nach Updates schauen",
+    "en": "Look for updates"
+  },
+  "updates.switch.hint": {
+    "de": "Schaut, wenn die Toolbox startet, wenn du ihr Fenster wieder aufmachst und sonst einmal am Tag. Dafür fragt sie GitHub nach der neuesten Version jedes Programms. Sie zeigt nur einen blauen Punkt; installiert wird erst nach deinem Klick.",
+    "en": "Looks when the Toolbox starts, when you open its window again, and otherwise once a day. For that it asks GitHub for the latest version of each program. It only shows a blue dot; nothing is installed before you click."
+  },
+  "updates.check": {
+    "de": "Jetzt prüfen",
+    "en": "Check now"
+  },
+  "updates.check.hint": {
+    "de": "Fragt GitHub nur, ob es etwas Neueres gibt. Installiert nichts.",
+    "en": "Only asks GitHub whether there is something newer. Installs nothing."
+  },
+  "updates.checking": {
+    "de": "Schaue nach Updates …",
+    "en": "Looking for updates …"
+  },
+  "updates.looked": {
+    "de": "Zuletzt geschaut: {at}",
+    "en": "Last look: {at}"
+  },
+  "toast.check.none": {
+    "de": "Alles ist aktuell.",
+    "en": "Everything is up to date."
+  },
+  "toast.check.failed": {
+    "de": "GitHub hat nicht geantwortet – {why}",
+    "en": "GitHub did not answer – {why}"
+  },
   "get.open": {
     "de": "Programme holen …",
     "en": "Get programs …"
@@ -444,8 +492,16 @@
     "en": "Back up settings"
   },
   "gear.backup.text": {
-    "de": "Eine Zip-Datei mit den Einstellungen der Toolbox und allem, was die Programme auf der Liste in ihrem data-Ordner haben (Einstellungen, Anmeldungen, Sicherungen, Spielstände) – für einen anderen PC oder eine andere Kopie. Ohne Logs. Enthält Anmeldungen: nicht weitergeben.",
-    "en": "One zip file with the settings of the Toolbox and everything the programs on the list keep in their data folder (settings, logins, backups, saves) – for another PC or another copy. No logs. It holds logins: do not pass it on."
+    "de": "Eine Zip-Datei mit den Einstellungen der Toolbox und allem, was die Programme auf der Liste in ihrem data-Ordner haben (Einstellungen, Sicherungen, Spielstände) – für einen anderen PC oder eine andere Kopie. Ohne Logs.",
+    "en": "One zip file with the settings of the Toolbox and everything the programs on the list keep in their data folder (settings, backups, saves) – for another PC or another copy. No logs."
+  },
+  "gear.backup.logins": {
+    "de": "Anmeldungen mitnehmen ({names})",
+    "en": "Take logins along ({names})"
+  },
+  "gear.backup.logins.hint": {
+    "de": "Aus: Auf dem anderen PC meldest du dich neu an. An: Wer die Datei hat, kann deine Anmeldung benutzen – gib sie dann nicht weiter.",
+    "en": "Off: you sign in again on the other PC. On: whoever has the file can use your login – do not pass it on then."
   },
   "gear.export": {
     "de": "Exportieren…",
@@ -487,6 +543,10 @@
     "de": "Die jetzigen Einstellungen und Dateien gleichen Namens werden dabei ersetzt. Laufende Programme starten dafür kurz neu.",
     "en": "The current settings and files of the same name are replaced. Running programs restart for it."
   },
+  "gear.import.without_logins": {
+    "de": "Ohne Anmeldungen: Die jetzigen bleiben.",
+    "en": "Without logins: the current ones stay."
+  },
   "gear.import.nothing": {
     "de": "In der Datei ist nichts, was hier passt.",
     "en": "Nothing in the file fits here."
@@ -503,6 +563,10 @@
     "de": "Einstellungen gespeichert: {file} (die Toolbox + {count} Programme)",
     "en": "Settings saved: {file} (the Toolbox + {count} programs)"
   },
+  "toast.exported.without": {
+    "de": "Ohne Anmeldungen.",
+    "en": "Without logins."
+  },
   "toast.export_failed": {
     "de": "Exportieren ging nicht – {why}",
     "en": "Exporting did not work – {why}"
@@ -514,6 +578,50 @@
   "toast.import_failed": {
     "de": "Importieren ging nicht – {why}",
     "en": "Importing did not work – {why}"
+  },
+  "help.title": {
+    "de": "Hilfe und Datenschutz",
+    "en": "Help and privacy"
+  },
+  "help.privacy": {
+    "de": "Die Toolbox sendet nichts über dich, auch keine Absturzberichte. Ins Netz geht sie nur für die Programmliste und für Updates: nach deinem Klick oder mit „Nach Updates schauen“. GitHub sieht dabei wie jede Webseite deine Internet-Adresse. Einzelne Programme können selbst ins Netz gehen, zum Beispiel Discord Plus zu Discord.",
+    "en": "The Toolbox sends nothing about you, no crash reports either. It only goes online for the list of programs and for updates: after your click, or with “Look for updates”. GitHub then sees your internet address, like any website. Single programs may go online themselves, for example Discord Plus to Discord."
+  },
+  "help.diagnosis": {
+    "de": "Diagnose kopieren…",
+    "en": "Copy diagnosis…"
+  },
+  "help.diagnosis.hint": {
+    "de": "Sammelt, was bei der Fehlersuche hilft: Versionen, Zustände und die letzten Zeilen der Protokolle. Du siehst den Text, bevor du ihn kopierst.",
+    "en": "Collects what helps to find a fault: versions, states and the last lines of the logs. You see the text before you copy it."
+  },
+  "help.diagnosis.look": {
+    "de": "Das würde kopiert. Dein Windows-Name, der Name des PCs, Netzwerk-Adressen und Schlüssel sind schon ersetzt. Schau trotzdem kurz drüber, bevor du es jemandem gibst.",
+    "en": "This would be copied. Your Windows name, the name of the PC, network addresses and keys are replaced already. Have a short look all the same before you give it to somebody."
+  },
+  "help.copy": {
+    "de": "Kopieren",
+    "en": "Copy"
+  },
+  "help.close": {
+    "de": "Schließen",
+    "en": "Close"
+  },
+  "toast.copied": {
+    "de": "Kopiert.",
+    "en": "Copied."
+  },
+  "help.report": {
+    "de": "Problem melden",
+    "en": "Report a problem"
+  },
+  "help.report.hint": {
+    "de": "Öffnet GitHub im Browser; die Versionen sind schon eingetragen. Abgeschickt wird erst dort, von dir. Du brauchst dafür ein GitHub-Konto.",
+    "en": "Opens GitHub in the browser, with the versions filled in. It is only sent there, by you. You need a GitHub account for it."
+  },
+  "help.report.body": {
+    "de": "**Was ist passiert?**\n\n\n**Was hast du davor gemacht?**\n\n\n**Versionen**\n{versions}\n",
+    "en": "**What happened?**\n\n\n**What did you do before?**\n\n\n**Versions**\n{versions}\n"
   },
   "gear.remove": {
     "de": "Aufräumen und deinstallieren",

@@ -374,6 +374,56 @@ fn pictures() {
     }
 }
 
+// ---------- newer versions ----------
+
+fn version(version: &str, notes: &str) -> crate::versions::Version {
+    crate::versions::Version { version: version.into(), notes: notes.into() }
+}
+
+/// Two programs and the Toolbox itself can be updated, and the Toolbox just was.
+fn newer() -> Library {
+    let newer = [("game".to_string(), version("1.3", "")), ("rayman".to_string(), version("2.0", "")), (library::OWN_ID.to_string(), version("9.0", ""))].into();
+    let news = [(library::OWN_ID.to_string(), version("8.9", "• The tray menu says problems first.\n• An export leaves logins behind."))].into();
+    Library { newer, news, ..library(collection()) }
+}
+
+#[test]
+fn what_is_newer_stands_in_one_line() {
+    let (mut h, agent) = open("home_newer", SIZE, newer(), None);
+    assert!(says(&h, "3 updates available: Game 1.3, Rayman 2.0, Windows Toolbox 9.0"));
+    // The cards have a dot that says which version; "Broken" has none.
+    assert_eq!(h.query_all_by_label_contains("Update to 1.3 available").count(), 1);
+    assert_eq!(h.query_all_by_label_contains("Update to").count(), 2);
+    click(&mut h, Role::Button, "Update all");
+    assert_eq!(agent.read::<Ask>(), Some(Ask::UpdateAll));
+    change(&mut h, |l| drop(l.updating.insert("game".into(), Updating::Checking)));
+    assert!(h.get_by_role_and_label(Role::Button, "Update all").accesskit_node().is_disabled());
+    change(&mut h, |l| {
+        l.updating.clear();
+        l.newer.retain(|id, _| id == "game");
+    });
+    assert!(says(&h, "1 update available: Game 1.3"));
+    click(&mut h, Role::Button, "Update");
+    assert_eq!(agent.read::<Ask>(), Some(Ask::Update { id: "game".into() }));
+
+    assert!(says(&h, "New in version 8.9") && says(&h, "An export leaves logins behind."));
+    click(&mut h, Role::Button, "Got it");
+    assert_eq!(agent.read::<Ask>(), Some(Ask::NewsSeen { id: library::OWN_ID.into() }));
+    change(&mut h, |l| (l.newer, l.news) = Default::default());
+    assert!(!says(&h, "available") && !says(&h, "New in version"));
+}
+
+#[test]
+fn pictures_of_what_is_newer() {
+    let mut results = egui_kittest::SnapshotResults::new();
+    for theme in ["dark", "light"] {
+        for (name, size) in [("newer", SIZE), ("newer_small", SMALLEST)] {
+            let (mut h, _agent) = open(&format!("{name}-{theme}"), size, themed(theme, newer()), None);
+            results.add(h.try_snapshot(format!("overview_{name}_{theme}")));
+        }
+    }
+}
+
 // ---------- "Recently" ----------
 
 const RECENTLY: &str = "RECENTLY";

@@ -12,6 +12,7 @@ use kit::ui::{Rank, Tone};
 use super::*;
 use crate::library::Missing;
 use crate::recent::Message;
+use crate::versions::updates_text;
 
 /// How long a program has to warn without a break before the Overview speaks of it. The Hardware Monitor's state follows
 /// the temperature: a short peak would make the whole page jump.
@@ -201,6 +202,7 @@ impl App {
         }
         ui.add_space(6.0);
         let lines = self.attention(ui, library);
+        self.versions(ui, library);
         // The parts below have ids of their own: the focus stays where it is when something comes or goes above it.
         let page = ui.scope_id();
         if library.programs.is_empty() {
@@ -287,6 +289,43 @@ impl App {
         lines
     }
 
+    /// What can be updated, in one line for all, and what is new in the Toolbox after its own update. A program's news
+    /// stands on its page.
+    fn versions(&mut self, ui: &mut egui::Ui, library: &Library) {
+        let page = ui.scope_id();
+        let language = i18n::language();
+        if !library.newer.is_empty() {
+            let named = |(id, v): (&String, &crate::versions::Version)| {
+                let name = library.programs.iter().find(|e| e.id() == id).map_or(TITLE, |e| e.manifest.name.get(&language));
+                format!("{name} {}", v.version)
+            };
+            let names: Vec<String> = library.newer.iter().map(named).collect();
+            let text = t!("updates.which", text = updates_text(names.len()), names = names.join(", "));
+            ui.scope_builder(UiBuilder::new().scope_id(page.with("newer")), |ui| {
+                ui::notice(ui, Tone::Accent, &text, |ui| {
+                    let (label, ask) = match library.newer.keys().next() {
+                        Some(id) if names.len() == 1 => (t!("kit.frame.update"), Ask::Update { id: id.clone() }),
+                        _ => (t!("update.all"), Ask::UpdateAll),
+                    };
+                    let button = ui.add_enabled(library.updating.is_empty(), egui::Button::new(label));
+                    if button.on_disabled_hover_text(t!("get.wait")).clicked() {
+                        self.ask(ask);
+                    }
+                });
+            });
+        }
+        if let Some(news) = library.news.get(library::OWN_ID) {
+            ui.scope_builder(UiBuilder::new().scope_id(page.with("news")), |ui| {
+                let text = t!("kit.frame.news", version = news.version);
+                ui::notice_with(ui, Tone::Good, &text, |ui| drop(ui::hint(ui, news.notes.as_str())), |ui| {
+                    if ui.button(t!("kit.frame.news.seen")).clicked() {
+                        self.ask(Ask::NewsSeen { id: library::OWN_ID.into() });
+                    }
+                });
+            });
+        }
+    }
+
     /// The programs of one group, side by side as far as there is room.
     fn cards(&mut self, ui: &mut egui::Ui, programs: &[&Entry], library: &Library) {
         let width = ui.available_width();
@@ -326,7 +365,17 @@ impl App {
         let top = line(inside.min.y, head);
         let mut ui = part("head", top);
         ui::program_icon_tile(&mut ui, facts.id, facts.name, facts.exe, facts.stamp, ICON);
-        ui.add(Label::new(RichText::new(facts.name).strong()).truncate());
+        let badge = side::badge(library, entry.id());
+        // The dot has its room at the right edge.
+        let name = vec2(ui.available_width() - if badge.is_some() { 18.0 } else { 0.0 }, head);
+        ui.allocate_ui_with_layout(name, Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(RichText::new(facts.name).strong()).truncate()));
+        if let Some(text) = badge {
+            let square = Rect::from_center_size(pos2(top.max.x - 4.0, top.center().y), vec2(16.0, 16.0));
+            ui.painter().circle_filled(square.center(), 4.0, ui::accent(&ui));
+            let dot = ui.interact(square, id.with("badge"), Sense::hover());
+            dot.widget_info(|| egui::WidgetInfo::labeled(Role::Label, true, &text));
+            dot.on_hover_text(text);
+        }
 
         let middle = line(top.max.y + LINES, status);
         let mut ui = part("status", middle);

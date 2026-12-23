@@ -2,17 +2,30 @@
 
 use super::*;
 
+/// "Copy diagnosis": reads the logs, so on a thread of its own and without the lock.
+pub(super) fn diagnose(shared: &Shared) {
+    let shared = shared.clone();
+    app::thread("diagnosis", move || {
+        let library = lock(&shared).library();
+        let text = diagnosis::text(&library, &system::windows_version(), &diagnosis::Redact::here());
+        lock(&shared).tell(&Tell::Diagnosis { text });
+    });
+}
+
 /// "Export all settings" (DESIGN.md 8): the Toolbox's `settings.json` and every program's `data\` (no logs), in one
 /// zip. The files are read and written with the lock free: the zip may go to a drive that takes its time.
-pub(super) fn export(shared: &Shared, file: PathBuf) {
+pub(super) fn export(shared: &Shared, file: PathBuf, logins: bool) {
     let (settings, programs) = {
         let mut a = lock(shared);
         a.save();
         (a.settings.path.clone(), a.programs.clone())
     };
-    let result = backup::export(&settings, &programs, crate::META.version).and_then(|(bytes, count)| backup::write_file(&file, &bytes).map(|()| count));
+    let result = backup::export(&settings, &programs, crate::META.version, logins).and_then(|(bytes, count, left)| backup::write_file(&file, &bytes).map(|()| (count, left)));
     match result {
-        Ok(count) => lock(shared).toast(t!("toast.exported", count = count, file = file.display()), false),
+        Ok((count, left)) => {
+            let said = t!("toast.exported", count = count, file = file.display());
+            lock(shared).toast(if left { format!("{said} {}", t!("toast.exported.without")) } else { said }, false);
+        }
         Err(why) => lock(shared).toast(t!("toast.export_failed", why = why), true),
     }
 }
@@ -42,7 +55,7 @@ pub(super) fn import_plan(a: &Agent, file: &std::path::Path) -> Result<(Plan, ba
         Some(s) => library::load(s, &a.base, &a.programs).0,
         None => a.programs.clone(),
     };
-    let mut plan = Plan { file: file.to_path_buf(), toolbox: settings.is_some(), programs: vec![], skipped: vec![] };
+    let mut plan = Plan { file: file.to_path_buf(), toolbox: settings.is_some(), programs: vec![], skipped: vec![], without_logins: contents.without_logins };
     for (id, (name, _)) in &contents.programs {
         match listed.iter().find(|e| e.id() == id) {
             Some(e) => plan.programs.push(e.manifest.name.clone()),

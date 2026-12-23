@@ -3,7 +3,7 @@
 use super::*;
 
 fn plan() -> Plan {
-    Plan { file: "C:\\Nowhere\\Backup.zip".into(), toolbox: true, programs: vec!["Game".into()], skipped: vec!["Gone".into()] }
+    Plan { file: "C:\\Nowhere\\Backup.zip".into(), toolbox: true, programs: vec!["Game".into()], skipped: vec!["Gone".into()], without_logins: true }
 }
 
 fn traces() -> Vec<Trace> {
@@ -39,6 +39,9 @@ fn every_button_reaches_the_agent() {
     let clicks = [
         (Role::Switch, "Start the Toolbox with Windows", Ask::OwnAutostart { on: true }),
         (Role::Switch, "Show in the Start menu", Ask::StartMenu { on: true }),
+        (Role::Switch, "Look for updates", Ask::CheckByItself { on: true }),
+        (Role::Button, "Check now", Ask::Check),
+        (Role::Button, "Copy diagnosis…", Ask::Diagnosis),
         (Role::Button, "Restart the Toolbox", Ask::RestartToolbox),
         (Role::Button, "Quit the Toolbox", Ask::Quit { all: false }),
         (Role::Button, "Quit the Toolbox and all programs", Ask::Quit { all: true }),
@@ -69,6 +72,8 @@ fn the_sections_and_their_order() {
         "Start and updates",
         "Start the Toolbox with Windows",
         "Show in the Start menu",
+        "Look for updates",
+        "Check now",
         "Update the Toolbox",
         "Icon in the taskbar",
         "Open Windows settings",
@@ -77,6 +82,9 @@ fn the_sections_and_their_order() {
         "Import…",
         "Open folder",
         "Quit the Toolbox and all programs",
+        "Help and privacy",
+        "Copy diagnosis…",
+        "Report a problem",
         "Clean up and uninstall",
         "Clean up…",
         "Uninstall all…",
@@ -89,9 +97,6 @@ fn the_sections_and_their_order() {
     }
     let version = h.get_by_label_contains("You can simply close this window").rect();
     assert!(version.min.y > place(&h, "For developers").y);
-    // The warning is read before the button is pressed.
-    let warning = h.get_by_label_contains("It holds logins: do not pass it on.").rect();
-    assert!(warning.max.y <= h.get_by_label("Export…").rect().min.y);
 
     for name in ["Add program…", "Broken: Remove from the list"] {
         assert!(!button(&h, name), "{name}: folded");
@@ -99,6 +104,76 @@ fn the_sections_and_their_order() {
     h.get_by_label("For developers").click();
     h.run_steps(30);
     assert!(button(&h, "Add program…") && button(&h, "Broken: Remove from the list"));
+}
+
+/// Off until the user wants it; how it stands and when the last look was is said.
+#[test]
+fn looking_for_updates() {
+    let (mut h, agent) = open("settings_updates", HIGH, library(collection()), None);
+    go(&mut h, "Settings");
+    let on = |h: &Window| h.get_by_role_and_label(Role::Switch, "Look for updates").accesskit_node().toggled() == Some(egui::accesskit::Toggled::True);
+    let can_check = |h: &Window| !h.get_by_role_and_label(Role::Button, "Check now").accesskit_node().is_disabled();
+    assert!(!on(&h) && can_check(&h) && !says(&h, "Last look"));
+    change(&mut h, |l| (l.settings.update_check, l.looked) = (true, "2026-12-22 19:31".into()));
+    assert!(on(&h) && says(&h, "Last look: 2026-12-22 19:31"));
+    click(&mut h, Role::Switch, "Look for updates");
+    assert_eq!(agent.read::<Ask>(), Some(Ask::CheckByItself { on: false }));
+    change(&mut h, |l| l.checking = true);
+    assert!(!can_check(&h) && says(&h, "Looking for updates …"));
+    change(&mut h, |l| (l.checking, l.updating) = (false, [("game".to_string(), Updating::Checking)].into()));
+    assert!(!can_check(&h), "one thing at a time");
+    assert!(silent(&h, &agent));
+}
+
+/// Taking logins along is asked only where there are some, and it is off.
+#[test]
+fn logins_go_along_only_when_wanted() {
+    let label = "Take logins along (Discord Plus)";
+    let (mut h, _agent) = open("settings_logins", HIGH, library(collection()), None);
+    go(&mut h, "Settings");
+    assert!(!says(&h, "Take logins along"));
+    let discord = entry("C:\\Nowhere\\DP", r#"{"id":"discord_plus","name":"Discord Plus","exe":"D.exe","protocol":1}"#, Run::default());
+    change(&mut h, |l| l.programs.push(discord));
+    assert!(!h.state().settings.logins);
+    click(&mut h, Role::Switch, label);
+    assert!(h.state().settings.logins);
+    // An agent of the build before would take them along without a word.
+    h.state_mut().older_agent = Some(true);
+    h.run_steps(4);
+    assert!(h.get_by_role_and_label(Role::Button, "Export…").accesskit_node().is_disabled());
+}
+
+/// The diagnosis is shown first and copied by a button of its own; the address of a report holds versions, nothing else.
+#[test]
+fn diagnosis_and_report() {
+    let (mut h, agent) = open("settings_help", HIGH, library(collection()), None);
+    go(&mut h, "Settings");
+    assert!(says(&h, "The Toolbox sends nothing about you"));
+    click(&mut h, Role::Button, "Copy diagnosis…");
+    assert_eq!(agent.read::<Ask>(), Some(Ask::Diagnosis));
+    assert!(!button(&h, "Copy"));
+    lock(&h.state().shared).diagnosis = Some("Windows Toolbox 1\nLog".into());
+    h.run_steps(4);
+    assert!(says(&h, "Windows Toolbox 1\nLog"));
+    h.get_by_role_and_label(Role::Button, "Copy").click();
+    let mut copied = None;
+    for _ in 0..4 {
+        h.step();
+        copied = copied.or(h.output().platform_output.commands.iter().find_map(|c| if let egui::OutputCommand::CopyText(text) = c { Some(text.clone()) } else { None }));
+    }
+    assert_eq!(copied.as_deref(), Some("Windows Toolbox 1\nLog"));
+    assert!(says(&h, "Copied."));
+    click(&mut h, Role::Button, "Close");
+    assert!(!says(&h, "Windows Toolbox 1\nLog"));
+
+    facts::OPENED.with_borrow_mut(|o| o.clear());
+    click(&mut h, Role::Button, "Report a problem");
+    let opened = facts::OPENED.with_borrow(|o| o.clone());
+    let [address] = &opened[..] else { panic!("{opened:?}") };
+    let address = address.to_string_lossy();
+    assert!(address.starts_with("https://github.com/Windows-Toolbox/Toolbox/issues/new?body=") && address.contains("Game%201.2") && address.contains("Windows%2010.0."), "{address}");
+    assert!(!address.contains("Nowhere"), "no folders");
+    assert!(silent(&h, &agent));
 }
 
 /// Quitting is no question: the first click does it, as in the tray menu.

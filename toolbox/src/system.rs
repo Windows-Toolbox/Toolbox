@@ -230,6 +230,16 @@ pub fn repair_own(exe: &Path) {
 
 // ---------- where the Toolbox lies ----------
 
+/// `Windows 10.0.26300` – the build tells Windows 10 and 11 apart (11 starts at 22000).
+pub fn windows_version() -> String {
+    use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
+    let mut v: OSVERSIONINFOW = unsafe { std::mem::zeroed() };
+    v.dwOSVersionInfoSize = size_of::<OSVERSIONINFOW>() as u32;
+    // Unlike `GetVersionEx` it says what is true, whatever the exe's manifest claims to know.
+    unsafe { windows_sys::Wdk::System::SystemServices::RtlGetVersion(&mut v) };
+    format!("Windows {}.{}.{}", v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber)
+}
+
 /// Does the Toolbox lie where things are often cleaned up or copied to the cloud: Downloads, Documents, the desktop,
 /// OneDrive? Asks Windows; a folder that was moved to another drive is found there.
 pub fn awkward_place(folder: &Path) -> bool {

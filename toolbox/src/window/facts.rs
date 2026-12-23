@@ -96,6 +96,8 @@ impl<'a> Known<'a> {
             can_fetch: fetch && library.updating.is_empty(),
             fetch_waits: fetch && !library.updating.is_empty(),
             built_here: updatable == Updatable::Built,
+            newer: library.newer.get(self.entry.id()).map(news),
+            news: library.news.get(self.entry.id()).map(news),
             stuck: library.stuck.contains(self.entry.id()),
             last_crash: library.crashes.get(self.entry.id()).map(|crash| crash.at.as_str()).filter(|at| !at.is_empty()),
             autostart: self.entry.has_autostart().then(|| autostart(self.entry)),
@@ -104,6 +106,10 @@ impl<'a> Known<'a> {
             ..self.facts()
         }
     }
+}
+
+fn news(version: &crate::versions::Version) -> frame::News<'_> {
+    frame::News { version: &version.version, notes: &version.notes }
 }
 
 /// Whom Windows starts, as far as somebody has looked (`Files::other_copy`): the drawing thread asks no disk.
@@ -160,6 +166,7 @@ pub(super) fn act(entry: &Entry, event: Event) -> Option<Act> {
         Event::Retry => Act::Retry,
         Event::ForceEnd => Act::Ask(Ask::ForceEnd { id }),
         Event::Fetch => Act::Ask(Ask::Fetch { id }),
+        Event::NewsSeen => Act::Ask(Ask::NewsSeen { id }),
     })
 }
 

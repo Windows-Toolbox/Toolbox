@@ -22,11 +22,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
 use crate::backup::{self, Plan};
 use crate::catalog::{self, Offer};
+use crate::diagnosis;
 use crate::library::{self, Entry, Files, Library, Missing, Run, Target, Updatable, Updating};
 use crate::recent;
 use crate::system::{self, Own, Trace};
 use crate::talk::{Ask, Tell};
+use crate::versions::{self, updates_text};
 
+mod check;
 mod get;
 mod lifecycle;
 mod menu;
@@ -35,6 +38,7 @@ mod traces;
 mod transfer;
 mod updates;
 
+use check::*;
 use get::*;
 use lifecycle::*;
 use menu::*;
@@ -125,6 +129,12 @@ struct Agent {
     settings: Settings<library::Settings>,
     /// What was said lately, and the last crashes (`data\recent.json`).
     recent: Settings<recent::File>,
+    /// What is known about newer versions (`data\updates.json`).
+    updates: Settings<versions::File>,
+    /// Somebody asks GitHub about them right now (`check`) …
+    checking: bool,
+    /// … and who does it by itself, while the switch is on.
+    checker: Checker,
     /// The Toolbox's folder; stored program folders are relative to it.
     base: PathBuf,
     programs: Vec<Entry>,
@@ -214,6 +224,10 @@ impl Agent {
             stuck: self.stuck.keys().cloned().collect(),
             welcome: self.welcome(),
             awkward_place: self.awkward_place,
+            newer: self.newer(),
+            news: self.news(),
+            looked: self.updates.value.at.clone(),
+            checking: self.checking,
         }
     }
 
@@ -448,6 +462,9 @@ pub fn run(open: bool) {
         next: crate::NEXT,
         settings,
         recent,
+        updates: Settings::load(app::data_dir().join("updates.json")),
+        checking: false,
+        checker: Checker::default(),
         base,
         programs,
         missing,
@@ -515,6 +532,7 @@ pub fn run(open: bool) {
                         show_icons(&a, tray, &mut live_shown);
                     }
                 }
+                Event::Notified => open_window(&mut lock(&shared), Some(library::OWN_ID.into())),
                 // A live display belongs to its program: the click shows that program (its window, or its page).
                 Event::LeftClick(uid) => {
                     let mut a = lock(&shared);
@@ -563,6 +581,7 @@ pub fn run(open: bool) {
     }
 
     follow_running(&shared);
+    keep_checking(&shared);
     if open {
         open_window(&mut lock(&shared), None);
     }
@@ -593,13 +612,13 @@ mod tests {
     use kit::manifest::Manifest;
     use kit::proto::MenuEntry;
 
-    fn entry(json: &str, running: Option<bool>) -> Entry {
+    pub(super) fn entry(json: &str, running: Option<bool>) -> Entry {
         let manifest = Manifest::parse(json).unwrap();
         let kind = manifest.kind();
         Entry { stored: manifest.id.clone(), folder: PathBuf::new(), home: PathBuf::new(), manifest, kind, run: Run { running, ..Default::default() }, autostart: None, files: Files::default() }
     }
 
-    fn agent(programs: Vec<Entry>) -> Agent {
+    pub(super) fn agent(programs: Vec<Entry>) -> Agent {
         i18n::load(include_str!("../assets/i18n.json"));
         i18n::set_language("en");
         // A file of its own for each: the tests run at the same time.
@@ -608,6 +627,9 @@ mod tests {
         Agent {
             next: false,
             settings: Settings::load(std::env::temp_dir().join("toolbox-agent-test-none.json")),
+            updates: Settings::load(std::env::temp_dir().join(recent.replace("recent", "updates"))),
+            checking: false,
+            checker: Checker::default(),
             recent: Settings::load(std::env::temp_dir().join(recent)),
             base: PathBuf::new(),
             programs,
@@ -693,11 +715,12 @@ mod tests {
     }
 
     /// The file a test of `report` or `remember` has written.
-    fn forget(shared: &Shared) {
+    pub(super) fn forget(shared: &Shared) {
         std::fs::remove_file(&lock(shared).recent.path).unwrap();
+        let _ = std::fs::remove_file(&lock(shared).updates.path);
     }
 
-    fn temp(name: &str) -> PathBuf {
+    pub(super) fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("toolbox-agent-unit-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

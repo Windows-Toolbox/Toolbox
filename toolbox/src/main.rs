@@ -6,11 +6,13 @@
 mod agent;
 mod backup;
 mod catalog;
+mod diagnosis;
 mod known;
 mod library;
 mod recent;
 mod system;
 mod talk;
+mod versions;
 mod window;
 
 pub const META: kit::Meta = kit::meta!();

@@ -69,6 +69,8 @@ struct Shared {
     plan: Option<Result<Plan, String>>,
     /// What Clean up / Uninstall all found.
     traces: Option<(bool, Vec<Trace>)>,
+    /// "Copy diagnosis…": the text.
+    diagnosis: Option<String>,
     /// Settings were imported: language, theme and zoom come from the library again.
     imported: bool,
     /// The agent is gone or said `bye`.
@@ -106,6 +108,8 @@ struct App {
     import: import::State,
     developer: developer::State,
     first_frame: bool,
+    /// The window lay in the taskbar when it was last looked at.
+    minimised: bool,
 }
 
 /// Is the agent with this process id of an older build than the window, whose exe is `exe`? After `build.ps1` or an
@@ -175,6 +179,7 @@ impl App {
             import: Default::default(),
             developer: Default::default(),
             first_frame: true,
+            minimised: false,
         }
     }
 
@@ -229,6 +234,10 @@ impl App {
     /// What must not wait for the window to be drawn: eframe does not draw a minimised one, it only calls `logic`. The
     /// agent has ended – or it asks the window to come back. And since when a program warns (`home::State::note`).
     fn hear(&mut self, ctx: &egui::Context) {
+        let minimised = ctx.input(|i| i.viewport().minimized) == Some(true);
+        if std::mem::replace(&mut self.minimised, minimised) && !minimised {
+            self.ask(Ask::Back);
+        }
         let mut s = lock(&self.shared);
         if let Some(library) = &s.library {
             self.home.note(library, Instant::now());
@@ -260,6 +269,9 @@ impl App {
         if let Some(traces) = s.traces.take() {
             self.settings.traces = Some(traces);
         }
+        if let Some(text) = s.diagnosis.take() {
+            self.settings.diagnosis = Some(text);
+        }
         if std::mem::take(&mut s.imported) {
             self.look = None;
         }
@@ -288,6 +300,9 @@ impl App {
             // Judged now, not kept: a program that comes later would take the page away from under the user.
             self.place = if listed(&id) {
                 Place::Program(id)
+            } else if id == library::OWN_ID {
+                // The tray menu and a notification mean the Overview: what is new or wrong stands there.
+                Place::Overview
             } else {
                 self.toast.show(t!("toast.not_listed"), false);
                 Place::Overview
@@ -441,6 +456,7 @@ pub fn run(wanted: Option<String>) {
                             Tell::Catalog { offers } => s.catalog = Some(offers),
                             Tell::Plan(plan) => s.plan = Some(plan),
                             Tell::Traces { everything, traces } => s.traces = Some((everything, traces)),
+                            Tell::Diagnosis { text } => s.diagnosis = Some(text),
                             Tell::Imported => s.imported = true,
                             Tell::Show { id } => s.show = Some(id),
                             Tell::Bye => break,
@@ -467,4 +483,4 @@ pub fn run(wanted: Option<String>) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

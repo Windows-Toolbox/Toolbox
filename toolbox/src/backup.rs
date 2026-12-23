@@ -10,6 +10,7 @@ use kit::update::zip;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::known::{self, Logins};
 use crate::library::Entry;
 
 /// The zip's table of contents – what is in it, with the names to show before importing.
@@ -44,6 +45,9 @@ struct Index {
     /// The Toolbox's version that wrote it.
     version: String,
     programs: Vec<Named>,
+    /// Logins were left behind. (Added 2026-12-23; until then they always went along.)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    without_logins: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -86,22 +90,49 @@ fn files_in(dir: &Path) -> Result<Files, String> {
     Ok(out)
 }
 
-/// Packs the Toolbox's settings and every program's `data\` that holds something. The number of programs in it.
-pub fn export(toolbox: &Path, programs: &[Entry], version: &str) -> Result<(Vec<u8>, usize), String> {
+/// Takes a program's logins out. `true`: there was something to take out.
+fn without_logins(files: &mut Files, logins: Logins) -> bool {
+    let before = files.len();
+    // A settings file that could not be read was put aside (`kit::file::put_aside`): it holds what the file held.
+    files.retain(|(rel, _)| !logins.files.contains(&rel.as_str()) && !rel.contains(".broken-"));
+    let mut found = files.len() < before;
+    files.retain_mut(|(rel, bytes)| {
+        if rel != "settings.json" {
+            return true;
+        }
+        // One that cannot be read may hold them all the same.
+        let Ok(Value::Object(mut settings)) = serde_json::from_slice(bytes) else { return false };
+        let had = settings.len();
+        settings.retain(|key, _| !logins.keys.contains(&key.as_str()));
+        if settings.len() < had {
+            found = true;
+            *bytes = serde_json::to_vec_pretty(&settings).unwrap_or_default();
+        }
+        true
+    });
+    found
+}
+
+/// Packs the Toolbox's settings and every program's `data\` that holds something; its logins only with `logins`. The number
+/// of programs in it, and whether logins were left behind.
+pub fn export(toolbox: &Path, programs: &[Entry], version: &str, logins: bool) -> Result<(Vec<u8>, usize, bool), String> {
     let read = |file: &Path| std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()));
     let mut files = vec![(TOOLBOX.to_string(), read(toolbox)?)];
-    let mut index = Index { version: version.to_string(), programs: vec![] };
+    let mut index = Index { version: version.to_string(), programs: vec![], without_logins: false };
     for entry in programs {
-        let found = files_in(&data_dir(entry))?;
+        let mut found = files_in(&data_dir(entry))?;
+        if let Some(kept) = known::logins(entry.id()).filter(|_| !logins) {
+            index.without_logins |= without_logins(&mut found, kept);
+        }
         if found.is_empty() {
             continue;
         }
         files.extend(found.into_iter().map(|(rel, bytes)| (program_file(entry.id(), &rel), bytes)));
         index.programs.push(Named { id: entry.id().to_string(), name: entry.manifest.name.clone() });
     }
-    let count = index.programs.len();
+    let (count, left) = (index.programs.len(), index.without_logins);
     files.insert(0, (INDEX.to_string(), serde_json::to_vec_pretty(&index).map_err(|e| e.to_string())?));
-    Ok((zip::write(&files), count))
+    Ok((zip::write(&files), count, left))
 }
 
 /// What a zip of exported settings holds.
@@ -111,6 +142,8 @@ pub struct Contents {
     pub toolbox: Option<Value>,
     /// Each program's files, by id, with its name.
     pub programs: BTreeMap<String, (Text, Files)>,
+    /// Logins were left behind when it was written.
+    pub without_logins: bool,
 }
 
 /// Reads a zip of exported settings. Every `settings.json` must be a JSON object; anything outside the index's
@@ -122,7 +155,7 @@ pub fn read(bytes: &[u8]) -> Result<Contents, String> {
         Ok(v) if v.is_object() => Ok(v),
         _ => Err(format!("{name} in the zip is not a settings file")),
     };
-    let mut contents = Contents { toolbox: files.get(TOOLBOX).map(|b| object(TOOLBOX, b)).transpose()?, ..Default::default() };
+    let mut contents = Contents { toolbox: files.get(TOOLBOX).map(|b| object(TOOLBOX, b)).transpose()?, without_logins: index.without_logins, ..Default::default() };
     for Named { id, name } in index.programs {
         // An id names a folder inside the zip; only the characters an id may have.
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
@@ -157,6 +190,9 @@ pub struct Plan {
     pub programs: Vec<Text>,
     /// Programs in the file that are not on the list here: left out.
     pub skipped: Vec<Text>,
+    /// The file holds no logins: those that are here stay.
+    #[serde(default)]
+    pub without_logins: bool,
 }
 
 /// Writes one file completely or not at all (`kit::file::write`). The error names it.
@@ -164,12 +200,26 @@ pub fn write_file(file: &Path, bytes: &[u8]) -> Result<(), String> {
     kit::file::write(file, bytes).map_err(|e| format!("{}: {e}", file.display()))
 }
 
-/// Puts a program's exported files back into its `data\`. Files that are there and not in the zip stay.
+/// The settings from the zip, with the logins of the ones that are here where the zip has none.
+fn with_logins_of(now: &Path, new: &[u8], logins: Logins) -> Option<Vec<u8>> {
+    let object = |bytes: &[u8]| match serde_json::from_slice(bytes) {
+        Ok(Value::Object(settings)) => Some(settings),
+        _ => None,
+    };
+    let (mut new, now) = (object(new)?, object(&std::fs::read(now).ok()?)?);
+    let missing: Vec<_> = now.into_iter().filter(|(key, _)| logins.keys.contains(&key.as_str()) && !new.contains_key(key)).collect();
+    new.extend(missing);
+    serde_json::to_vec_pretty(&new).ok()
+}
+
+/// Puts a program's exported files back into its `data\`. Files that are there and not in the zip stay, and so does a login
+/// that the zip does not hold.
 pub fn put_back(entry: &Entry, files: &Files) -> Result<(), String> {
     let dir = data_dir(entry);
     for (rel, bytes) in files {
         let file = rel.split('/').fold(dir.clone(), |path, part| path.join(part));
-        write_file(&file, bytes)?;
+        let merged = known::logins(entry.id()).filter(|_| rel == "settings.json").and_then(|logins| with_logins_of(&file, bytes, logins));
+        write_file(&file, merged.as_ref().unwrap_or(bytes))?;
     }
     Ok(())
 }
@@ -182,6 +232,46 @@ mod tests {
     fn entry(home: &Path, json: &str) -> Entry {
         let manifest = Manifest::parse(json).unwrap();
         Entry { stored: String::new(), folder: home.into(), home: home.into(), kind: manifest.kind(), manifest, run: Default::default(), autostart: None, files: Default::default() }
+    }
+
+    /// Logins stay behind unless the user wants them along, and an import without them keeps the ones that are there.
+    #[test]
+    fn logins_stay_here() {
+        let dir = std::env::temp_dir().join(format!("toolbox-backup-logins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let toolbox = dir.join("Toolbox/data/settings.json");
+        write_file(&toolbox, b"{}").unwrap();
+        let discord = |name: &str| entry(&dir.join(name), r#"{"id":"discord_plus","name":"Discord Plus","exe":"D.exe","protocol":1}"#);
+        let write = |e: &Entry, name: &str, text: &str| write_file(&data_dir(e).join(name), text.as_bytes()).unwrap();
+        let here = discord("Here");
+        write(&here, "settings.json", r#"{"client_id":"1","client_secret":"SECRET","names":true}"#);
+        write(&here, "login.json", r#"{"token":"SECRET"}"#);
+        write(&here, "settings.broken-20261223.json", r#"{"client_secret":"SECRET","#);
+        let pack = |logins| export(&toolbox, &[here.clone()], "1", logins).unwrap();
+        let names = |bytes: &[u8]| read(bytes).unwrap().programs["discord_plus"].1.iter().map(|(rel, _)| rel.clone()).collect::<Vec<_>>();
+
+        let (bytes, count, left) = pack(false);
+        let contents = read(&bytes).unwrap();
+        assert_eq!((count, left, contents.without_logins, names(&bytes)), (1, true, true, vec!["settings.json".to_string()]));
+        assert!(!format!("{:?}", zip::read(&bytes, 1 << 20).unwrap().iter().map(|(n, b)| format!("{n} {}", String::from_utf8_lossy(b))).collect::<Vec<_>>()).contains("SECRET"));
+        let (all, _, left) = pack(true);
+        assert_eq!((left, read(&all).unwrap().without_logins, names(&all).len()), (false, false, 3));
+
+        let there = discord("There");
+        write(&there, "settings.json", r#"{"client_id":"2","client_secret":"MINE","names":false}"#);
+        write(&there, "login.json", "MY LOGIN");
+        put_back(&there, &contents.programs["discord_plus"].1).unwrap();
+        let settings = |e: &Entry| serde_json::from_slice::<Value>(&std::fs::read(settings_file(e)).unwrap()).unwrap();
+        assert_eq!(settings(&there), serde_json::json!({"client_id": "1", "client_secret": "MINE", "names": true}));
+        assert_eq!(std::fs::read(data_dir(&there).join("login.json")).unwrap(), b"MY LOGIN");
+        // With them, those of the file count.
+        put_back(&there, &read(&all).unwrap().programs["discord_plus"].1).unwrap();
+        assert_eq!(settings(&there)["client_secret"], "SECRET");
+
+        // One that cannot be read could hold a secret: it stays here.
+        write(&here, "settings.json", r#"{"client_secret":"SECRET","#);
+        assert!(read(&pack(false).0).unwrap().programs.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -204,8 +294,9 @@ mod tests {
         // Never started: nothing in data\, nothing to take along.
         let fresh = entry(&dir.join("Fresh"), r#"{"id":"fresh","name":"Fresh","exe":"F.exe","protocol":1}"#);
 
-        let (bytes, count) = export(&toolbox, &[zones.clone(), plain, fresh], "2.1.1").unwrap();
-        assert_eq!(count, 2);
+        let (bytes, count, left) = export(&toolbox, &[zones.clone(), plain, fresh], "2.1.1", false).unwrap();
+        // `login.json` goes along: the Toolbox knows of no login of this program.
+        assert_eq!((count, left), (2, false));
         let contents = read(&bytes).unwrap();
         assert_eq!(contents.toolbox.unwrap()["language"], "de");
         assert_eq!(contents.programs.keys().collect::<Vec<_>>(), ["plain", "zones"]);

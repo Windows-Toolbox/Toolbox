@@ -108,7 +108,14 @@ pub(super) fn update_one(shared: &Shared, target: &Target, mode: Mode) -> Outcom
         step(Some(Updating::Downloading(release.version.clone())));
         let zip = update::download(&release, key)?;
         step(Some(Updating::Installing(release.version.clone())));
-        Ok(Outcome::Updated(swap(shared, target, mode, &zip)?))
+        let version = swap(shared, target, mode, &zip)?;
+        let mut a = lock(shared);
+        match mode {
+            Mode::Update => a.updates.value.updated(&target.id, crate::versions::Version { version: version.clone(), notes: release.notes }),
+            Mode::Again => drop(a.updates.value.newer.remove(&target.id)),
+        }
+        a.save_updates();
+        Ok(Outcome::Updated(version))
     })();
     step(None);
     result.unwrap_or_else(Outcome::Failed)

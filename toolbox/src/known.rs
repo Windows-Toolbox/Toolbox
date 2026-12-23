@@ -1,6 +1,6 @@
 //! Remove after T10. What the Toolbox knows about a few programs whose manifests do not say it yet: that one has a window
 //! of its own, and under which group it stands. T10 gives the programs themselves the fields (`window`, the category).
-//! And what a program needs, until `programs.json` is signed anew with its `needs`.
+//! Where a program keeps logins, for the export. And what a program needs, until `programs.json` is signed anew with its `needs`.
 //! Whatever a manifest or the list says counts first; this table only fills in.
 
 use crate::library::{Entry, Group};
@@ -18,17 +18,30 @@ struct Known {
     offer: Option<&'static str>,
     /// What it needs, while the list of "Get programs" does not say: ids of texts, one badge each.
     needs: &'static [&'static str],
+    /// Where its logins lie in its `data\`: the export leaves them behind unless the user wants them.
+    logins: Logins,
+}
+
+/// Files in a program's `data\`, and keys at the top level of its `settings.json`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Logins {
+    pub files: &'static [&'static str],
+    pub keys: &'static [&'static str],
+}
+
+impl Logins {
+    const NONE: Logins = Logins { files: &[], keys: &[] };
 }
 
 const TABLE: [Known; 5] = [
     // 1.0.0 to 1.0.3 open their window on `show`.
-    Known { id: "hardware_monitor", window: true, instead_of_general: None, offer: None, needs: &["need.admin"] },
+    Known { id: "hardware_monitor", window: true, instead_of_general: None, offer: None, needs: &["need.admin"], logins: Logins::NONE },
     // The window is the game; `show` brings it to the front.
-    Known { id: "cube_game", window: true, instead_of_general: None, offer: Some(Group::GAMES), needs: &[] },
-    Known { id: "discord_plus", window: false, instead_of_general: Some(Group::EXTRAS), offer: Some(Group::EXTRAS), needs: &["need.discord", "need.setup"] },
-    Known { id: "multiclaude", window: false, instead_of_general: Some(Group::EXTRAS), offer: Some(Group::EXTRAS), needs: &["need.claude"] },
+    Known { id: "cube_game", window: true, instead_of_general: None, offer: Some(Group::GAMES), needs: &[], logins: Logins::NONE },
+    Known { id: "discord_plus", window: false, instead_of_general: Some(Group::EXTRAS), offer: Some(Group::EXTRAS), needs: &["need.discord", "need.setup"], logins: Logins { files: &["login.json"], keys: &["client_secret"] } },
+    Known { id: "multiclaude", window: false, instead_of_general: Some(Group::EXTRAS), offer: Some(Group::EXTRAS), needs: &["need.claude"], logins: Logins::NONE },
     // Only what it needs.
-    Known { id: "steam_shortcuts", window: false, instead_of_general: None, offer: None, needs: &["need.steam"] },
+    Known { id: "steam_shortcuts", window: false, instead_of_general: None, offer: None, needs: &["need.steam"], logins: Logins::NONE },
 ];
 
 fn known(id: &str) -> Option<&'static Known> {
@@ -57,6 +70,11 @@ pub fn offer_group(id: &str, programs: &[Entry]) -> Group {
 /// What this program needs, as ids of texts – for an offer of a list that does not say it (`Offer::badges`).
 pub fn needs(id: &str) -> &'static [&'static str] {
     known(id).map_or(&[], |k| k.needs)
+}
+
+/// `None`: it keeps none, as far as the Toolbox knows.
+pub fn logins(id: &str) -> Option<Logins> {
+    known(id).map(|k| k.logins).filter(|l| *l != Logins::NONE)
 }
 
 #[cfg(test)]

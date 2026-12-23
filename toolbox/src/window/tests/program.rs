@@ -885,6 +885,35 @@ fn pictures_of_the_states() {
     }
 }
 
+/// A newer version is there, or one has just come: said on its page, with what is new in it.
+#[test]
+fn a_newer_version_on_the_page() {
+    let version = |version: &str, notes: &str| crate::versions::Version { version: version.into(), notes: notes.into() };
+    let with = |notes: &str| {
+        let mut library = library(vec![with_source(running("52 °C"), all_files())]);
+        library.newer = [("frame_demo".to_string(), version("1.3", notes))].into();
+        library.news = [("frame_demo".to_string(), version("1.2", "• Now with sound"))].into();
+        library
+    };
+    let (mut h, agent) = open_page("page_newer", SIZE, with("• Twice as fast"), tabbed());
+    assert!(says(&h, "Version 1.3 is available.") && says(&h, "New in version 1.2") && says(&h, "• Now with sound") && !says(&h, "• Twice as fast"));
+    h.get_by_label("What is new?").click();
+    h.run_steps(30);
+    assert!(says(&h, "• Twice as fast"));
+    click(&mut h, Role::Button, "Update");
+    assert_eq!(agent.read::<Ask>(), Some(Ask::Update { id: "frame_demo".into() }));
+    click(&mut h, Role::Button, "Got it");
+    assert_eq!(agent.read::<Ask>(), Some(Ask::NewsSeen { id: "frame_demo".into() }));
+
+    let mut results = egui_kittest::SnapshotResults::new();
+    for theme in ["dark", "light"] {
+        let (mut h, _agent) = open_page(&format!("page_newer-{theme}"), SIZE, themed(theme, with("• Twice as fast\n• The values can be copied")), tabbed());
+        h.get_by_label("What is new?").click();
+        h.run_steps(30);
+        results.add(h.try_snapshot(format!("program_newer_{theme}")));
+    }
+}
+
 /// What went wrong: a program that does not end, one without its exe that can be loaded again, both at once, and the last
 /// crash – as large as usual, and in the smallest window with the text twice as large.
 #[test]

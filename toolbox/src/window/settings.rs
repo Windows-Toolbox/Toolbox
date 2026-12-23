@@ -4,11 +4,16 @@ use egui::{Align, Color32, Layout, Role, TextStyle};
 use kit::ui::Rank;
 
 use super::*;
+use crate::known;
 
 #[derive(Default)]
 pub(super) struct State {
     /// Clean up (`false`) or Uninstall all (`true`) waiting to be confirmed, with what it would remove.
     pub traces: Option<(bool, Vec<Trace>)>,
+    /// "Take logins along" for the next export. Off again whenever the window is opened.
+    pub logins: bool,
+    /// The diagnosis, while it is looked at.
+    pub diagnosis: Option<String>,
 }
 
 /// How wide a text on a button is, without the button's edges.
@@ -58,9 +63,18 @@ fn choice(ui: &mut egui::Ui, name: &str, names: f32, values: &[(&str, String)], 
     });
 }
 
+/// "Report a problem": GitHub's form for a new issue, with the versions filled in. The browser opens it, and only there it is
+/// sent – by the user.
+fn report_address(library: &Library) -> Option<String> {
+    let repository = kit::manifest::Manifest::parse(crate::META.manifest).ok()?.repository?;
+    let body = t!("help.report.body", versions = crate::diagnosis::versions(library, &crate::system::windows_version()));
+    Some(format!("https://github.com/{repository}/issues/new?body={}", kit::http::encode(&body)))
+}
+
 impl App {
     pub(super) fn settings_page(&mut self, ui: &mut egui::Ui, library: &Library) {
         let ctx = ui.ctx().clone();
+        let language = i18n::language();
         ui::heading(ui, t!("gear.title"));
         ui.add_space(6.0);
 
@@ -68,8 +82,8 @@ impl App {
 
         ui::section(ui, &t!("settings.start"), "start", |ui| {
             self.own_switches(ui, library);
-            ui.add_space(2.0);
-            self.own_update(ui, library);
+            ui.add_space(6.0);
+            self.updates_part(ui, library);
             ui.add_space(6.0);
             ui.label(t!("gear.tray"));
             ui::hint(ui, t!("gear.tray.text"));
@@ -80,9 +94,16 @@ impl App {
         ui::section(ui, &t!("gear.backup"), "backup", |ui| {
             ui::hint(ui, t!("gear.backup.text"));
             ui.add_space(2.0);
+            // Only if there is one to take along. An older agent would not ask and take them all: first the restart.
+            let with: Vec<&str> = library.programs.iter().filter(|e| known::logins(e.id()).is_some()).map(|e| e.manifest.name.get(&language)).collect();
+            if !with.is_empty() {
+                ui::toggle(ui, &mut self.settings.logins, &t!("gear.backup.logins", names = with.join(", ")));
+                ui::hint(ui, t!("gear.backup.logins.hint"));
+                ui.add_space(2.0);
+            }
             let free = !self.picking.load(Ordering::SeqCst);
             ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(free, egui::Button::new(t!("gear.export"))).clicked() {
+                if ui.add_enabled(free && self.older_agent != Some(true), egui::Button::new(t!("gear.export"))).clicked() {
                     self.pick_file(&ctx, library, true);
                 }
                 if ui.add_enabled(free, egui::Button::new(t!("gear.import"))).clicked() {
@@ -111,6 +132,8 @@ impl App {
                 }
             });
         });
+
+        ui::section(ui, &t!("help.title"), "help", |ui| self.help_section(ui, library));
 
         ui::section(ui, &t!("gear.remove"), "remove", |ui| {
             ui::hint(ui, t!("gear.remove.text"));
@@ -190,6 +213,67 @@ impl App {
             (Updatable::Built, None) => muted_label(ui, t!("update.built")),
             (Updatable::No, None) => {}
         });
+    }
+
+    /// "Look for updates", "Check now", and updating the Toolbox itself.
+    fn updates_part(&mut self, ui: &mut egui::Ui, library: &Library) {
+        let mut on = library.settings.update_check;
+        if ui::toggle(ui, &mut on, &t!("updates.switch")).changed() {
+            self.ask(Ask::CheckByItself { on });
+        }
+        ui::hint(ui, t!("updates.switch.hint"));
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
+            let free = !library.checking && library.updating.is_empty();
+            if ui.add_enabled(free, egui::Button::new(t!("updates.check"))).on_hover_text(t!("updates.check.hint")).clicked() {
+                self.ask(Ask::Check);
+            }
+            if library.checking {
+                ui.spinner();
+                muted_label(ui, t!("updates.checking"));
+            } else if !library.looked.is_empty() {
+                muted_label(ui, t!("updates.looked", at = library.looked));
+            }
+        });
+        self.own_update(ui, library);
+    }
+
+    /// What the Toolbox sends (nothing), and the two ways to get help.
+    fn help_section(&mut self, ui: &mut egui::Ui, library: &Library) {
+        ui::hint(ui, t!("help.privacy"));
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(t!("help.diagnosis")).on_hover_text(t!("help.diagnosis.hint")).clicked() {
+                self.ask(Ask::Diagnosis);
+            }
+            if let Some(address) = report_address(library) {
+                let button = ui.button(t!("help.report"));
+                ui::link_target(&button, address.split('?').next().unwrap_or_default());
+                if button.on_hover_text(t!("help.report.hint")).clicked() {
+                    facts::open(address.into());
+                }
+            }
+        });
+        let Some(text) = &self.settings.diagnosis else { return };
+        ui.add_space(4.0);
+        ui.label(t!("help.diagnosis.look"));
+        ui.add_space(2.0);
+        egui::Frame::new().fill(ui::card_fill(ui)).corner_radius(5.0).inner_margin(8.0).show(ui, |ui| {
+            egui::ScrollArea::both().id_salt("diagnosis").max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
+                ui.add(egui::Label::new(RichText::new(text).small().monospace()).extend());
+            });
+        });
+        let mut close = false;
+        ui.horizontal_wrapped(|ui| {
+            if ui::button(ui, &t!("help.copy"), Rank::Primary).clicked() {
+                ui.ctx().copy_text(text.clone());
+                self.toast.show(t!("toast.copied"), false);
+            }
+            close = ui.button(t!("help.close")).clicked();
+        });
+        if close {
+            self.settings.diagnosis = None;
+        }
     }
 
     /// The Toolbox's own "Start with Windows" and "Show in the Start menu" – each also says when Windows switched it

@@ -11,6 +11,7 @@ use kit::proto::Health;
 use kit::{i18n, t};
 use serde::{Deserialize, Serialize};
 
+use crate::versions::Version;
 use crate::{known, recent};
 
 /// `data\settings.json` of the Toolbox.
@@ -27,11 +28,19 @@ pub struct Settings {
     pub programs: Vec<String>,
     /// The programs that are started again after a crash (section 8) – by id; none by default.
     pub restart_after_crash: Vec<String>,
+    /// "Look for updates": by itself, not only after a click (section 9).
+    pub update_check: bool,
+    /// Windows notifications (section 6), each switched on by itself: for the answer to a click in the tray menu, …
+    pub notify_answers: bool,
+    /// … when something needs the user at once, …
+    pub notify_alarms: bool,
+    /// … and when one of these programs crashed or was started again, by id.
+    pub notify_programs: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { language: i18n::system_language().to_string(), theme: "dark".into(), zoom: 1.0, programs: vec![], restart_after_crash: vec![] }
+        Self { language: i18n::system_language().to_string(), theme: "dark".into(), zoom: 1.0, programs: vec![], restart_after_crash: vec![], update_check: false, notify_answers: false, notify_alarms: false, notify_programs: vec![] }
     }
 }
 
@@ -291,6 +300,18 @@ pub struct Library {
     /// OneDrive.
     #[serde(default)]
     pub awkward_place: bool,
+    /// The newer versions the last look has found, by program id – the Toolbox's own under `OWN_ID`.
+    #[serde(default)]
+    pub newer: BTreeMap<String, Version>,
+    /// What was new in the version that came with an update, until the user has seen it.
+    #[serde(default)]
+    pub news: BTreeMap<String, Version>,
+    /// When the last look for updates was, as it is shown; "" = never.
+    #[serde(default)]
+    pub looked: String,
+    /// One is under way.
+    #[serde(default)]
+    pub checking: bool,
 }
 
 /// The Toolbox's own id: its manifest lies in its `dist\`, but it does not list itself.

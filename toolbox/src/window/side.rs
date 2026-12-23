@@ -29,7 +29,12 @@ struct Row<'a> {
     /// Under the name.
     status: Option<Status>,
     chosen: bool,
+    /// Something new waits there: a dot at the right, and what it means.
+    news: Option<String>,
 }
+
+/// The dot of `Row::news`, 8 points wide, and the room before it.
+const DOT: f32 = 4.0;
 
 impl Row<'_> {
     /// How high a row is.
@@ -47,8 +52,9 @@ impl Row<'_> {
         ui.ctx().accesskit_node_builder(response.id, |node| {
             // One of several: Windows asks for "selected", not for "on".
             node.set_selected(self.chosen);
-            if !line.is_empty() {
-                node.set_description(line.as_str());
+            let said: Vec<&str> = [line.as_str()].into_iter().chain(self.news.as_deref()).filter(|s| !s.is_empty()).collect();
+            if !said.is_empty() {
+                node.set_description(said.join(" · "));
             }
         });
         if !ui.is_rect_visible(rect) {
@@ -63,7 +69,11 @@ impl Row<'_> {
         };
         ui.painter().rect_filled(rect, 5.0, ground);
 
-        let inside = rect.shrink2(PAD);
+        let mut inside = rect.shrink2(PAD);
+        if self.news.is_some() {
+            ui.painter().circle_filled(pos2(inside.max.x - DOT, inside.center().y), DOT, ui::accent(ui));
+            inside.max.x -= 2.0 * DOT + GAP;
+        }
         picture(ui, Rect::from_min_size(pos2(inside.min.x, inside.center().y - ICON / 2.0), vec2(ICON, ICON)));
 
         let words = Rect::from_min_max(pos2((inside.min.x + ICON + GAP).min(inside.max.x), inside.min.y), inside.max);
@@ -92,11 +102,18 @@ impl Row<'_> {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         let clicked = response.clicked();
-        if cut {
-            response.on_hover_text(if line.is_empty() { self.name.to_string() } else { format!("{}\n{line}", self.name) });
+        let full = if line.is_empty() { self.name.to_string() } else { format!("{}\n{line}", self.name) };
+        let hint: Vec<String> = cut.then_some(full).into_iter().chain(self.news).collect();
+        if !hint.is_empty() {
+            response.on_hover_text(hint.join("\n"));
         }
         clicked
     }
+}
+
+/// What the dot says where a newer version of `id` is known.
+pub(super) fn badge(library: &Library, id: &str) -> Option<String> {
+    library.newer.get(id).map(|v| t!("updates.badge", version = v.version))
 }
 
 /// A symbol as a row's picture. Painted: the row's name says it already.
@@ -121,7 +138,7 @@ impl App {
         egui::Panel::left("side").resizable(false).exact_size(width(ui.available_width())).frame(ground).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             let overview = t!("place.overview");
-            if (Row { name: &overview, status: None, chosen: self.place == Place::Overview }).show(ui, symbol("⌂")) {
+            if (Row { name: &overview, status: None, chosen: self.place == Place::Overview, news: None }).show(ui, symbol("⌂")) {
                 self.place = Place::Overview;
             }
 
@@ -137,11 +154,11 @@ impl App {
             let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), LINE), Sense::hover());
             ui.painter().hline(line.x_range(), line.center().y, ui.visuals().widgets.noninteractive.bg_stroke);
             let get = t!("place.get");
-            if (Row { name: &get, status: None, chosen: self.place == Place::Get }).show(ui, symbol("+")) {
+            if (Row { name: &get, status: None, chosen: self.place == Place::Get, news: None }).show(ui, symbol("+")) {
                 self.open_catalog();
             }
             let settings = t!("place.settings");
-            if (Row { name: &settings, status: None, chosen: self.place == Place::Settings }).show(ui, symbol("⚙")) {
+            if (Row { name: &settings, status: None, chosen: self.place == Place::Settings, news: badge(library, library::OWN_ID) }).show(ui, symbol("⚙")) {
                 self.place = Place::Settings;
             }
         });
@@ -178,7 +195,7 @@ impl App {
                 // An id of its own, whatever stands above it: the focus stays on the program when another one comes or goes
                 // there. (`push_id` would count the ones before.)
                 let own = UiBuilder::new().scope_id(bar.with(("program", entry.id())));
-                let row = ui.scope_builder(own, |ui| Row { name: facts.name, status: Some(status), chosen }.show(ui, picture));
+                let row = ui.scope_builder(own, |ui| Row { name: facts.name, status: Some(status), chosen, news: badge(library, entry.id()) }.show(ui, picture));
                 if chosen && bring {
                     ui.scroll_to_rect_animation(row.response.rect, None, egui::style::ScrollAnimation::none());
                     ui.ctx().request_repaint();
