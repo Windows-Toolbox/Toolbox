@@ -127,7 +127,7 @@ Toolbox/                        this repo (GitHub: Windows-Toolbox/Toolbox)
 ├─ demo/                        Kit Demo: the smallest kit program – the kit's tests talk to it (section 13)
 ├─ sign/                        the signing tool behind every release.ps1 (15.6)
 ├─ template/                    copy `kit-program\` from here to start a new program
-└─ dist/                        (ignored) Toolbox.exe + data\ with its settings.json, window.json, recent.json and log.txt
+└─ dist/                        (ignored) Toolbox.exe + data\ with its settings.json, window.json, recent.json, updates.json and log.txt
 ```
 
 The programs lie wherever you like. Practical is one folder for all of them – on this PC
@@ -664,18 +664,46 @@ Windows remembers an icon's place per exe and uid (below), they kept dropping ou
 is still written once – in `kit::tray` – and the Toolbox's menu still lists every program with its line and
 entries (`tray` in 4.3).
 
-Left click on the Toolbox icon opens the window. Its menu, one level of submenus and no deeper:
+Left click on the Toolbox icon opens the window. Its menu (rebuilt 2026-12-23): what is wrong and what is new comes first, then
+what runs, in the groups of the window (section 8; their headings only if there is more than one); what does not run is one line
+further down – or stands there directly if nothing runs:
 
 ```
+▲ Discord Plus crashed – start again         (does it)
+■ 1 update available …                       (opens the Overview)
+──────────────────────────────────────
 Open Toolbox
 ──────────────────────────────────────
-● Hardware Monitor   CPU 52 °C · GPU 47 °C   ▸  Open · Settings · Refresh rate ▸ · Restart · Stop
-● Discord Plus       In a call               ▸  Settings · Connect · Restart · Stop
-○ Cube Game                                  ▸  Play
-○ Last Bastion                               ▸  Play
+TOOLS
+● Hardware Monitor   CPU 52 °C · GPU 47 °C   ▸  Settings · Refresh rate · Restart · Stop
+EXTRAS
+● Multiclaude                                ▸  Settings · Restart · Stop
+      Switch to account 2
+○ More (3)                                   ▸  ○ Cube Game ▸ Play · Settings   …
 ──────────────────────────────────────
-Quit ▸  Only Toolbox · Toolbox and all programs
+Quit ▸  Only the Toolbox · Toolbox and all programs · Restart the Toolbox
 ```
+
+A program that does not end and an alarm that lasts (below) stand at the top too, and lead to its page. The entry people want most of
+a program – `known::main_action`: Multiclaude's switch, Discord Plus' call status – stands under its line, one click away.
+
+**The mark on the icon**: a red triangle for a crash, a program that does not end or a lasting alarm, until the window has been in sight
+once; a blue dot while an update is known. One in the taskbar (minimised) is not in sight: the window tells the agent (`Ask::Away`).
+
+**Notifications** (`kit::notify`, `agent\notices.rs`, 2026-12-23), **all off by default**, each with a switch of its own in the settings:
+
+| Switch | Says | When |
+|---|---|---|
+| Answers to clicks | what came of a click in the tray menu | no window in sight |
+| Alarms | red for 5 s from a program whose red is an alarm (`known::alarms`: the Hardware Monitor); a program crashed so often that it is not started again | red: always, once in 10 minutes for each program; giving up: no window in sight |
+| Crashes and restarts, per program | it crashed, it was started again | no window in sight |
+
+They are the plain ones of the tray icon (`NIF_INFO`): nothing in the registry, a click opens the program's page or the Overview, and what
+comes at the same time is one notification. While a game fills the screen Windows shows none (`SHQueryUserNotificationState`). A
+hardware alarm then comes as a message box above the game that does not take the keyboard (`notify::insist`, user's decision
+2026-12-22); nothing else ever does. Whatever the switches say, all of it is in the log and under Recently. The watch for red is one thread for 5 s
+when red begins, no timer. That a pump stands still the Hardware Monitor does not say in its status; until T10 it says it with a
+message box of its own.
 
 The status line and the entries behind `▸` come from the program; Open/Restart/Stop/Play the Toolbox adds itself.
 The same status lines are the icon's tooltip, so hovering shows the temperatures without a click.
@@ -844,7 +872,7 @@ through macroquad instead, which redraws every frame – right for a game, wrong
 `Toolbox.exe`, two roles as in section 5.
 
 **Agent (background)** – started by the first double-click, or with Windows if that is switched on (Run key):
-the one tray icon with every program's menu and status (section 6), pipe `windows-toolbox.toolbox`
+the Toolbox's tray icon with every program's menu and status (section 6), pipe `windows-toolbox.toolbox`
 (`show [id]`, `quit`, 15.1). It sleeps until a click or a message from a program
 arrives. Kit programs push their status. A plain exe cannot report by itself; its process is looked at when it is needed:
 when the tray menu opens, and once a second while a window is open. With the window closed there is no timer at all.
@@ -905,7 +933,7 @@ the Toolbox's settings (`restart_after_crash`, a list of ids), next to "Start wi
 
 **Messages are not lost** (2026-12-22). The line at the bottom shows a message for seconds and only while the window is open. So
 the agent keeps what somebody may have missed in `data\recent.json`, and the Overview shows it as **Recently**: the answer to a
-click when no window was there to take it, and always what happened by itself – a crash, a restart after one, giving up, a start or stop
+click when no window was in sight to take it, and always what happened by itself – a crash, a restart after one, giving up, a start or stop
 that failed, End by force, an update of the Toolbox. At most 10, each for 14 days and cut at 300 characters, the newest first; the same
 text again moves up instead of standing there twice. Old ones go when the agent starts and when one is added, never by a timer.
 "Clear" empties the list. The last crash of each program lies in the same file and stays until its 14 days are over or the program leaves the list. The
@@ -941,10 +969,17 @@ that is not on the list leads to the Overview with a message. `show` without an 
   "Get", the step under way, or "on the list". One at a time: while something is got or updated the other
   buttons are grey and say why. **Update all** stands on top if something can be updated.
 - **Settings**, in sections: look and language (sent to every running kit program with `hello`) · start and updates (start
-  with Windows, Start menu, the Toolbox's own update, making the tray icon visible, section 6) · back up (**export / import all
-  settings**, 15.8) · Toolbox (folder, log, restart, quit, quit all) · clean up and uninstall (section 9) · for developers,
+  with Windows, Start menu, **Look for updates** and "Check now" (section 9), the Toolbox's own update, making the tray icon visible,
+  section 6) · notifications (section 6) · back up (**export / import all
+  settings**, 15.8) · Toolbox (folder, restart, quit, quit all) · help and privacy (below) · clean up and uninstall (section 9) · for developers,
   folded at every start of the window (**Add program…**, the folders on the list, which copies are built here). What an import, a
   clean-up or an uninstall will do is listed first, and the button below the list confirms it; there is no dialog on top.
+
+**Help and privacy** (2026-12-23). A paragraph says what goes online: nothing about the user and no crash reports, only the list of
+programs and updates. **Copy diagnosis…** (`toolbox\src\diagnosis.rs`) collects versions, states and the last 25 lines of each log, always in
+English; it is shown first and copied by a button of its own. User name, PC name, IP, MAC and mail addresses, long keys and what
+follows a word like "token" are replaced before (`Redact`; rather too much than too little). What a program says in its status goes in
+only when it warns. **Report a problem** opens GitHub's form for a new issue in the browser with the versions filled in; the user sends it there.
 
 **Groups.** Tools, Games, Extras, then any other category under its own name, in the order of the list. General, Tools and no
 category are Tools. The English text of a category decides, so the grouping is the same in every language.
@@ -952,7 +987,8 @@ category are Tools. The English text of a category decides, so the grouping is t
 **The bridge table** (`toolbox\src\known.rs`, 2026-12-22) fills in what the manifests of our 1.0.x programs do not say yet: the
 Hardware Monitor and Cube Game have a window of their own (→ Open), Discord Plus and Multiclaude stand under Extras while
 their manifest says General, and an offer of "Get programs", which has no manifest, gets its group and what it needs – as long as the signed list does not say so
-itself (`needs`, 15.5). What a manifest or the list says comes first. **It goes after T10**, the step of the rebuild in which the programs get `window` and their category themselves.
+itself (`needs`, 15.5). Since 2026-12-23 it also says where a program keeps logins (15.8), whose red is an alarm and which
+entry of a tray menu stands in the Toolbox's own (section 6). What a manifest or the list says comes first. **It goes after T10**, the step of the rebuild in which the programs get `window` and their category themselves.
 
 **An older agent.** `build.ps1` and an update put the running exe aside: the old agent runs on, and the next window it opens
 is of the new build. The window sees that with the first library (`Library::pid`: 0 or missing = from before this field,
@@ -1107,6 +1143,16 @@ program's page, "Update all" under "Get programs"); a kit program calls the same
 a Toolbox (**Check for updates** in its own tray menu, 2026-11-27, and in the ⋯ menu of its own window, 2026-12-22: it asks before installing, then starts the new
 exe with `--after <pid>` – the new one waits until the old one has ended and given up the pipe – and ends; a
 developer copy is told to run `build.ps1`). Every program is updated on its own, each with its own version.
+
+**Look for updates** (2026-12-23, `toolbox\src\agent\check.rs`) is a switch, off by default. With it the agent asks GitHub for the latest
+version of every program that can be updated and of the Toolbox: when it starts, when its window is opened or comes back
+from the taskbar, and when the last look is a day old – never twice within 15 minutes, and later again after an error. A thread that sleeps does it; there is
+none while the switch is off. **It only shows**: a blue dot at the program, on the Overview and on the tray icon, and what is new. It loads and
+installs nothing before a click. "Check now" does the same once, without the switch. What is known lies in `data\updates.json`.
+
+**What is new** comes from the text of the GitHub release (`update::notes`: the part under the heading with the version, as plain
+text). It stands on the page beside "Update", in the question of a program that updates itself, and once after the update as "New in
+version …" until "Got it".
 
 **Download again** (2026-12-22) is for a program whose exe is gone, most likely because a virus scanner took it. The button stands
 beside "… is missing" on its page (4.4). It is the same way as an update, with the same check of the signature, only that the version already
@@ -1834,9 +1880,10 @@ Every module below exists in `kit\src\` in this form.
 | `page` | `Page { blocks }` · `Block` (15.2) · `ActionButton`, `ButtonLook` – the buttons of the block `buttons`, `Button` – that of an entry's row · `Builder::{section, section_closed, tab, text, status, switch, slider, choice, choice_marked, choice_pictures, entry, secret, buttons, tiles, screen, list, finish}` · `ListBuilder::{group, sort, empty, add, item, item_renamed}` · `ButtonRow::{button, primary, danger, link, ask}` – `danger` and `ask` with a question · `apply_set(&settings, key, value) -> Result<T, String>` · `lookup(&value, key)` – a key may be a path (`games.0.zone`, 15.2) · `check_keys::<Settings>(page)` for the test, `check_keys_with(&settings, page)` for a page whose keys point into a list |
 | `proto` | `Command`, `State`, `Status`, `Health`, `Tray`, `MenuEntry`, `Live`, `ToolboxHello`, `Want`, `AgentCommand`, `PROTOCOL`, `KIT_UPDATE` (`kit.update`, 15.1) – the messages of 15.1 as serde types |
 | `ipc` | `pipe_name(id)` · `Server::bind(id)` (`AlreadyExists` = runs already) · `Server::accept()` · `connect(id)` · `connect_wait(id, timeout)` · `exists(id)` · `Conn::{send, send_line, read, read_line, server_pid, close}` – `server_pid`: which process serves the pipe, as Windows knows it · `TOOLBOX` · `sandbox()` |
-| `ui` | **Look**: `theme(ctx, theme, zoom)` · `theme_with(ctx, theme, zoom, Density)` · `THEMES` · `ACCENT`, `GOOD`, `WARN`, `BAD`, for a light ground `ACCENT_ON_LIGHT`, `GOOD_ON_LIGHT`, `WARN_ON_LIGHT`, `BAD_ON_LIGHT` · `accent(ui)`, `good`, `warn`, `bad`, `muted`, `health_color(ui, Health)` · the grounds `card_fill(ui)`, `side_fill`, `chosen_fill`, `notice_bad_fill`, `notice_info_fill`, `notice_warn_fill`, `primary_fill`, `primary_hover_fill`, `danger_fill`, `danger_hover_fill`, `danger_border`, `switch_off_fill`, `switch_on_fill` · **Widgets** (section 7): `toggle(ui, &mut on, label)` · `button(ui, label, Rank)` · `status_line(ui, Shape, Tone, text)` · `notice(ui, Tone, text, add)` · `more_menu(ui, add)` · `ask(ctx, &Question) -> Option<bool>` – call it in every frame until it answers · `tab_bar(ui, labels, chosen)` · `segmented(ui, salt, choices, chosen)` · `section(ui, title, salt, add)` / `section_folded(…, open, add)` · `bar_button(ui, text, chosen)` (unused, section 7) · `heading(ui, text)`, `hint(ui, text)`, `caption(ui, text)` / `caption_galley` · `program_icon_tile(ui, id, name, exe, stamp, side)` – reads the icon on a thread of its own; `load_icons_directly(ctx)` for tests · **Keyboard**: `focus_frame(ctx)` · `page_scroll(ui, add)` · **Frame** (4.4; under its own name `ui::frame::…`): `describe(&Facts, Host) -> Frame` – what is to be shown, as data · `show(ui, &Facts, Host) -> Vec<Event>` – draws it and says what the user wants; `Remove` comes after yes · `Facts` (`Default`: a stopped kit program), `Paths`, `Host`, `Kind`, `Run`, `Autostart`, `PageState`, `Event`; `Frame { status, note, main, menu, notices, switches }` with `Status::line()` · **Page**: `PageView::show(ui, &Page) -> Vec<Command>` – inside `push_id(<the program's id>)` · `PageView::leave() -> Vec<Command>` – before another page is shown or the window closes: what was typed and not sent yet · **Messages**: `Toast::{show, ui}` · `link_target(&response, target)` / `hovered_target(ctx)` – the bottom bar · **Window**: `viewport(title)` – how every window starts out · `viewport_remembered(title, size, file) -> (ViewportBuilder, WindowPlace)` – where it was closed, else in the corner · `WindowPlace::settle(ctx)` once it exists, `::note(ctx)` in every `App::logic`, `::write()` in `App::on_exit` · `viewport_in_corner(title, size)` / `bottom_right(size)` – at the bottom right of the screen the mouse is on · `system_scale()` · `work_area(x, y)` · `use_program_icon()` · `no_window(title, error)` – the message when OpenGL is missing |
+| `ui` | **Look**: `theme(ctx, theme, zoom)` · `theme_with(ctx, theme, zoom, Density)` · `THEMES` · `ACCENT`, `GOOD`, `WARN`, `BAD`, for a light ground `ACCENT_ON_LIGHT`, `GOOD_ON_LIGHT`, `WARN_ON_LIGHT`, `BAD_ON_LIGHT` · `accent(ui)`, `good`, `warn`, `bad`, `muted`, `health_color(ui, Health)` · the grounds `card_fill(ui)`, `side_fill`, `chosen_fill`, `notice_bad_fill`, `notice_info_fill`, `notice_warn_fill`, `primary_fill`, `primary_hover_fill`, `danger_fill`, `danger_hover_fill`, `danger_border`, `switch_off_fill`, `switch_on_fill` · **Widgets** (section 7): `toggle(ui, &mut on, label)` · `button(ui, label, Rank)` · `status_line(ui, Shape, Tone, text)` · `notice(ui, Tone, text, add)` / `notice_with(ui, Tone, text, details, add)` · `more_menu(ui, add)` · `ask(ctx, &Question) -> Option<bool>` – call it in every frame until it answers · `tab_bar(ui, labels, chosen)` · `segmented(ui, salt, choices, chosen)` · `section(ui, title, salt, add)` / `section_folded(…, open, add)` · `bar_button(ui, text, chosen)` (unused, section 7) · `heading(ui, text)`, `hint(ui, text)`, `caption(ui, text)` / `caption_galley` · `program_icon_tile(ui, id, name, exe, stamp, side)` – reads the icon on a thread of its own; `load_icons_directly(ctx)` for tests · **Keyboard**: `focus_frame(ctx)` · `page_scroll(ui, add)` · **Frame** (4.4; under its own name `ui::frame::…`): `describe(&Facts, Host) -> Frame` – what is to be shown, as data · `show(ui, &Facts, Host) -> Vec<Event>` – draws it and says what the user wants; `Remove` comes after yes · `Facts` (`Default`: a stopped kit program), `Paths`, `Host`, `Kind`, `Run`, `Autostart`, `PageState`, `Event`; `Frame { status, note, main, menu, notices, switches }` with `Status::line()` · **Page**: `PageView::show(ui, &Page) -> Vec<Command>` – inside `push_id(<the program's id>)` · `PageView::leave() -> Vec<Command>` – before another page is shown or the window closes: what was typed and not sent yet · **Messages**: `Toast::{show, ui}` · `link_target(&response, target)` / `hovered_target(ctx)` – the bottom bar · **Window**: `viewport(title)` – how every window starts out · `viewport_remembered(title, size, file) -> (ViewportBuilder, WindowPlace)` – where it was closed, else in the corner · `WindowPlace::settle(ctx)` once it exists, `::note(ctx)` in every `App::logic`, `::write()` in `App::on_exit` · `viewport_in_corner(title, size)` / `bottom_right(size)` – at the bottom right of the screen the mouse is on · `system_scale()` · `work_area(x, y)` · `use_program_icon()` · `no_window(title, error)` – the message when OpenGL is missing |
 | `icon` | `exe_icon(path, px) -> Option<Vec<u8>>` – the icon in an exe as `px`×`px` RGBA, `None` if it has none; the exe is only mapped as data, a damaged file does no harm. Reads the file, so not for the thread that draws |
-| `tray` | `create(handler) -> Waker` · `run_loop()` · `Tray::{set_icon(uid, Icon, tip), remove_icon, quit}` – setting what an icon shows already costs nothing · `Tray::left(uid)` – where an icon stands in the taskbar (`None` in the overflow) · `Icon::{Program, Text(text, color, stripe), Logo(text, color)}` · `program_icon(size)` · `text_icon(text, color, stripe)` · `logo_icon(text, color)` – the program's icon small with one character beside it · `health_color(Health)` – the colour of a live display (not that of `ui`) · `Event::{LeftClick(uid), Menu, Chosen, Wake, EndSession}` (Windows ends the session – save now), `Item` · `forget(uid)` – removes an icon at once from any thread, for a process about to end (otherwise it stays until the mouse passes over it) |
+| `tray` | `create(handler) -> Waker` · `run_loop()` · `Tray::{set_icon(uid, Icon, tip), remove_icon, notify(uid, &Notification), quit}` – setting what an icon shows already costs nothing · `Tray::left(uid)` – where an icon stands in the taskbar (`None` in the overflow) · `Icon::{Program, Text(text, color, stripe), Logo(text, color), Marked(Mark)}` · `Mark::{News, Problem}` – a blue dot, a red triangle in the corner · `program_icon(size)` · `text_icon(text, color, stripe)` · `logo_icon(text, color)` – the program's icon small with one character beside it · `health_color(Health)` – the colour of a live display (not that of `ui`) · `Event::{LeftClick(uid), Menu, Chosen, Wake, Notified, EndSession}` (`Notified`: a click on a notification; Windows ends the session – save now), `Item` · `forget(uid)` – removes an icon at once from any thread, for a process about to end (otherwise it stays until the mouse passes over it) |
+| `notify` | `Notification { title, text, warning }` – for `Tray::notify` · `seen_now()` – would Windows show one now, or does a game fill the screen · `insist(title, text) -> bool` – a message box above everything that does not take the keyboard, one at a time; waits until it is closed (section 6) |
 | `process` | `Process::{open(pid), pid, wait(timeout), exit_code, exe, end}` – a process that is held, so its id cannot pass to another one · `start(exe, args) -> Process` / `spawn(exe, args) -> pid` – without a console window · `windows_ends()` – Windows is shutting down or logging off · `open(target)` – a file, a folder, an address · `copy_text(text)` – the clipboard, for a page's "Copy" button · `wait_exit(pid, timeout)` · `running(exe) -> pids` · `runs_from(pid, exe) -> Option<bool>` – does it run from this file, or from one that was renamed aside (section 5); a junction on the way does not count · `quote(arg)` · `run_task(name)` – a scheduled task, through `schtasks /run` (M4) · `efficiency_mode(on)` – Windows 11's efficiency mode and idle priority for this process (M4) |
 | `i18n` | `t!("id")`, `t!("id", name = value)` · `texts!()` – loads the program's `assets\i18n.json` · `LANGUAGES` · `set_language(lang)` · `language()` · `system_language()` · `check_ids(crate_dir)` for the test |
 | `manifest` | `Manifest::parse(json)` · `Manifest::read(folder)` (`dist\program.json`, else `program.json`) · `Manifest::find(folder)` – the folder or one level below it · `Manifest::kind() -> Kit/Exe` · `Manifest::is_script()` – an old file with `run` (15.3) · `Text::{get(lang), key(), is_empty()}` |
@@ -1844,7 +1891,7 @@ Every module below exists in `kit\src\` in this form.
 | `autostart` | `read(id) -> Entry { state, target }` · `state(id) -> Off/On/DisabledByWindows` – also reads Windows' "switched off" note · `set(id, Some(exe) / None)` – `Some` switches a disabled entry back on · `repair(id, exe)` – re-points an entry whose exe no longer exists (moved folder), leaves one whose exe exists alone · `all()` – the ids of every `WindowsToolbox.<id>` entry (Clean up) · `ARGUMENT` (`--autostart`: started by Windows, no window) · direct registry calls in HKCU, no PowerShell |
 | `http` | `get(url, headers, limit)` · `post_form(url, fields, limit)` · `Response::{status, body, ok(), text()}` · `encode(s)` – through WinHTTP (part of Windows: no crate, the PC's proxy and certificates); `https://` only, fixed user agent `windows-toolbox`, nothing about the user or the PC sent along |
 | `window` | (feature `window`) `run(&Meta, &Look)` – the program's settings page in a window of its own, in the frame of 4.4 (`Host::Alone`), a second process started with `app::PAGE_WINDOW`; it remembers its place in `data\window.json` (section 7) |
-| `update` | `latest(repository, id) -> Option<Release { version, zip: Option, signature: Option }>` – a release without our two files still tells its version · `download(release, key)` – checks the signature before anything else · `install(zip, folder, id, newer_than) -> Manifest` – the manifest inside the signed zip must name `id` and a newer version; names outside the folder or in `data\` refused; unpacked aside first, files in use put aside, a failed swap undone · `reinstall(zip, folder, id, installed)` – the same for "Download again": the installed version is allowed once more, an older one is not · `clean_up(folder)` – what an update put aside · `developer_copy(home)` – own builds are not updated · `verify`, `compare_versions`, `base64_encode/decode`, `zip::{write, read}` (stored + deflate, `miniz_oxide`) · `KEY` |
+| `update` | `latest(repository, id) -> Option<Release { version, zip: Option, signature: Option, notes }>` – a release without our two files still tells its version · `notes(description, version)`, `shortened(text, most)` · `download(release, key)` – checks the signature before anything else · `install(zip, folder, id, newer_than) -> Manifest` – the manifest inside the signed zip must name `id` and a newer version; names outside the folder or in `data\` refused; unpacked aside first, files in use put aside, a failed swap undone · `reinstall(zip, folder, id, installed)` – the same for "Download again": the installed version is allowed once more, an older one is not · `clean_up(folder)` – what an update put aside · `developer_copy(home)` – own builds are not updated · `verify`, `compare_versions`, `base64_encode/decode`, `zip::{write, read}` (stored + deflate, `miniz_oxide`) · `KEY` |
 | `setup` | `Step::{Winget { id, name, service }, Download { name, version, url, sha256, into }, Copy { file, into }, Task { run }}` · `Step::name()` · `done(id, &step) -> Done::{Yes, No, Outdated}` · `pending(id, &steps)` · `present(id)` – task or protected folder there · `run(id, &steps, description)` – downloads, then one admin prompt · `remove(id, &steps, with_winget)` · `remove_all(&ids)` – Clean up / Uninstall all · `installed() -> ids` · `protected_root()`, `protected_dir(id)`, `task_name(id)` · `service_exists(name)` · `HELPER` (`--kit-setup`) · `ROOT_VARIABLE` for tests (section 9) |
 
 **Crates used in M0** (looked up 2026-11-15): `eframe` / `egui` 0.37.0 (features in section 7),
@@ -1862,20 +1909,26 @@ but its COM parts. `sha2` 0.11.1 (2026-11-24) for `setup`: the SHA-256 of what i
 One zip, written by Settings → Export (`toolbox\src\backup.rs`), read by Settings → Import:
 
 ```
-windows-toolbox-settings.json      {"version": "<Toolbox version>", "programs": [{"id": "screen_zones", "name": {…}}]}
+windows-toolbox-settings.json      {"version": "<Toolbox version>", "programs": [{"id": "screen_zones", "name": {…}}],
+                                    "without_logins": true}   only if logins were left behind (added 2026-12-23)
 toolbox/settings.json              the Toolbox's data\settings.json as it was saved
 programs/<id>/<path>               every file in each listed program's data\ (next to its exe), subfolders kept – without logs
                                    (log.txt, log.old.txt, *.log) and *.tmp; only programs whose data\ holds a file
 ```
 
-Import: from the Toolbox's file it takes language, colours, size and `restart_after_crash`; its list of folders is
+Import: from the Toolbox's file it takes language, colours, size and the switches (`restart_after_crash`, `update_check`, `notify_…`); its list of folders is
 added to the list here as far as the folders exist (relative ones resolved from this Toolbox's folder). A program's
 file is put back only if that program is on the list (after that addition) – by id, so it does not matter where its
 folder lies. A program's files are written into its `data\` (each aside first, then renamed); files there that are not
 in the zip stay. Ids outside `[a-z0-9_]+`, a `settings.json` that is no JSON object and zips without the index are
 refused; a path with `..`, `\`, `:` or an empty part is skipped. A zip of 2.1.0 (only `settings.json` per program) has
 the same layout and is read as before. What an older zip holds of a script is left out, as of every program that is not on the
-list (4.2). `data\recent.json` and `data\window.json` of the Toolbox are not in the zip. The zip holds logins (Discord Plus) – the settings say not to pass it on. Until
+list (4.2). `data\recent.json`, `data\updates.json` and `data\window.json` of the Toolbox are not in the zip.
+
+**Logins stay behind** (2026-12-23) unless "Take logins along" is ticked for this export; the tick is not remembered. `known::logins` says
+which they are: Discord Plus' `login.json` and the key `client_secret` in its settings. Files put aside as unreadable (`*.broken-*`) and a
+`settings.json` that cannot be read stay behind with them, they may hold the same. An import never takes away a login that is here and
+not in the zip. Until
 2.1.0 only `settings.json` went along; looking at a reinstall on 2026-11-22 showed what that would lose: Steam
 Shortcuts' backups, the Hardware Monitor's fan curves and energy history, Discord Plus' login, Cube Game's profile.
 

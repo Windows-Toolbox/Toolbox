@@ -91,15 +91,24 @@ of the program's own (a program with a window of its own, like the Hardware Moni
 has the same frame as in the Toolbox, and a last row for language, colours and size. Programs learn this with their next
 version.
 
-**The tray icon**: a left click opens the window; the right-click menu lists every program
-with its status and its own entries (Start, Stop, Restart, Settings, whatever the program adds), and at the end
-**Quit ▸ Only the Toolbox · Toolbox and all programs · Restart the Toolbox**. A running program also
+**The tray icon**: a left click opens the window; the right-click menu says first what is wrong ("▲ … crashed – start again") and
+whether there are updates, then lists the running programs in their groups, each
+with its status and its own entries (Start, Stop, Restart, Settings, whatever the program adds), the others under **More**, and at the end
+**Quit ▸ Only the Toolbox · Toolbox and all programs · Restart the Toolbox**. The icon gets a red triangle when something went wrong while the window was closed, and a blue dot when an update is known. A running program also
 shows icons of its own, with and without the Toolbox – its live displays (the temperatures) or its symbol. Windows 11 hides new icons in the
 overflow (`^`) – the settings explain how to show it and have a button for the Windows settings page.
 
 **Get programs**: the signed list in this repo, `programs.json`, loaded from GitHub when you open the page. It says what a program
 needs before you get it (Steam, Discord, admin rights once …). "Get" installs a program into `programs\<id>\` next to
 `Toolbox.exe`; **Update all** brings every program up to date, one after the other.
+
+**Updates**: nothing asks for updates by itself unless you switch on **Look for updates** (Settings → Start and updates). Then the Toolbox
+looks when it starts, when you open its window again and once a day, and shows a blue dot and what is new; it installs nothing before you click.
+**Check now** does it once.
+
+**Notifications** (Settings → Notifications) are all off until switched on: the answer to a click in the tray menu, alarms (the Hardware
+Monitor reports red for several seconds – this one also comes up in a game –, or a program crashed too often), and the crashes and
+restarts of each program.
 
 **Settings**: colours (dark, light, like Windows – a new installation starts like Windows), language (German, English), size
 (also Ctrl + mouse wheel); for the Toolbox itself **Start the Toolbox with Windows** (only the tray icon), **Show in the Start
@@ -109,8 +118,12 @@ same. You can simply close the window – the Toolbox and the programs keep runn
 the same size. Also there:
 
 - **Back up settings**: *Export…* writes one zip with the settings of the Toolbox and everything every program on the
-  list keeps in its `data\` (settings, logins, backups, saves – no logs); *Import…* shows first what it will take
+  list keeps in its `data\` (settings, backups, saves – no logs). Logins (Discord Plus) stay behind unless you tick **Take logins along** – then do
+  not pass the file on. *Import…* shows first what it will take
   over, then puts it back (a running program restarts for it).
+- **Help and privacy**: what goes online and what does not (the Toolbox sends nothing about you); *Copy diagnosis…* shows versions,
+  states and the last lines of the logs with names and addresses replaced, to copy when you ask somebody for help; *Report a problem*
+  opens the form on GitHub.
 - **Clean up and uninstall**: everything the Toolbox and its programs put into Windows is named `WindowsToolbox`.
   *Clean up…* lists what belongs to no program any more (a program whose folder was deleted) and removes it after a
   click; *Uninstall all…* lists everything, removes it, ends every program and the Toolbox, then says
@@ -124,9 +137,9 @@ Toolbox leaves it alone.
 and then that one's window opens.
 
 **Your data**: `dist\data\settings.json` (look, language, the list of program folders), `dist\data\window.json` (where
-the window stood), `dist\data\recent.json` (the last messages and crashes) and `dist\data\log.txt`. The folders are remembered relative to the Toolbox where possible, so
+the window stood), `dist\data\recent.json` (the last messages and crashes), `dist\data\updates.json` (what is known about newer versions) and `dist\data\log.txt`. The folders are remembered relative to the Toolbox where possible, so
 moving everything together keeps the list valid. Every program keeps its own settings in its own `dist\data\`;
-Settings → Back up settings takes all of them along in one zip.
+Settings → Back up settings takes all of them along in one zip, except for logins.
 
 ### Checklist
 
@@ -151,9 +164,13 @@ Everything the Toolbox can do today, to go through by hand after a rebuild:
 - [ ] ⋯: Open folder, README, Remove from the list (asks first) and add it again (Settings → For developers)
 - [ ] Colours, language and size – also with Ctrl + mouse wheel; running programs follow
 - [ ] Get programs shows the list in its groups and what a program needs; Update (in ⋯) says "built here" or finds a release
-- [ ] Export, then Import shows its plan before anything changes
+- [ ] Export, then Import shows its plan before anything changes; without the tick the zip holds no Discord login
+- [ ] Check now says what it found; with an old copy: the blue dot, what is new, Update, then "New in version …" once
+- [ ] Copy diagnosis shows the text first and holds no name of yours; Report a problem opens the form on GitHub
+- [ ] Notifications: all off at first; with one switched on it comes only while the window is closed or in the taskbar
 - [ ] Clean up lists first; Uninstall all lists first (cancel it)
-- [ ] The tray icon: tooltip with status lines, menu with every program, Quit and Restart the Toolbox
+- [ ] The tray icon: tooltip with status lines, menu with problems first and every program, the red triangle after a crash until the
+  window was open, Quit and Restart the Toolbox
 - [ ] Closing the window ends nothing
 - [ ] A Toolbox.exe from another folder says that one is running already, then opens that one's window
 
