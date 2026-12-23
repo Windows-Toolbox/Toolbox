@@ -721,7 +721,11 @@ mod tests {
         assert!(Path::new(schtasks.get_program()).is_absolute() && Path::new(schtasks.get_program()).exists());
         if let Some(winget) = winget_exe() {
             assert!(winget.starts_with(program_files().join("WindowsApps")), "{}", winget.display());
+            assert!(hidden(&winget).arg("--version").stdout(Stdio::null()).status().unwrap().success(), "it cannot be started from there");
         }
+        // Whoever can call it by its name has it, so it has to be found.
+        let alias = std::env::var_os("LOCALAPPDATA").map(|local| Path::new(&local).join(r"Microsoft\WindowsApps\winget.exe"));
+        assert!(winget_exe().is_some() || !alias.is_some_and(|a| std::fs::symlink_metadata(a).is_ok()), "winget is there and was not found");
     }
 
     /// Unpack, copy and remove as the helper does them – in a folder of the test's own instead of Program Files.
