@@ -21,4 +21,4 @@ Switch **Start with Windows** off, quit the program, delete its folder. It puts 
 
 ## More
 
-[SECURITY.md](SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [DEVELOPING.md](DEVELOPING.md) · [LICENSE](LICENSE) (MIT)
+[SECURITY.md](https://github.com/Windows-Toolbox/Example/blob/main/SECURITY.md) · [CHANGELOG.md](https://github.com/Windows-Toolbox/Example/blob/main/CHANGELOG.md) · [DEVELOPING.md](https://github.com/Windows-Toolbox/Example/blob/main/DEVELOPING.md) · [LICENSE](https://github.com/Windows-Toolbox/Example/blob/main/LICENSE) (MIT)

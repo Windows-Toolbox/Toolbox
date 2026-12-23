@@ -57,7 +57,8 @@ if ($manifest.kit -ne $kit) { Stop-Or-Say "it was built with kit $($manifest.kit
 # ---------- what lies beside the exe ----------
 foreach ($file in 'README.md', 'LICENSE') { Copy-Item $file $stage -Force }
 $crate = if (Test-Path 'toolbox\Cargo.toml') { 'toolbox' } else { '.' }
-$sign = @('run', '--release', '--quiet', '--manifest-path', (Join-Path $toolbox 'Cargo.toml'), '-p', 'sign', '--')
+# In a build folder of its own: build.ps1 builds with other flags, and the two would undo each other's work every time.
+$sign = @('run', '--release', '--quiet', '--target-dir', (Join-Path $toolbox 'target\sign'), '--manifest-path', (Join-Path $toolbox 'Cargo.toml'), '-p', 'sign', '--')
 & cargo @sign notices (Resolve-Path $crate).Path (Join-Path $stage 'THIRD-PARTY-NOTICES.txt')
 if ($LASTEXITCODE -ne 0) { throw 'the licences could not be collected' }
 $utf8 = [Text.UTF8Encoding]::new($false)
@@ -65,6 +66,11 @@ $readme = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Liesmich.txt'), $utf8
 $readme = $readme.Replace('{name}', $title).Replace('{exe}', $manifest.exe).Replace('{repository}', $manifest.repository).Replace('{version}', $version)
 # With a byte order mark, so that every editor shows the umlauts.
 [IO.File]::WriteAllText((Join-Path $stage 'Liesmich.txt'), $readme, [Text.UTF8Encoding]::new($true))
+
+# A fresh Windows may not have VCRUNTIME140.dll: it has to be linked into every exe (.cargo\config.toml, DESIGN.md 9).
+foreach ($file in Get-ChildItem $stage -Recurse -File -Filter '*.exe') {
+    if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($file.FullName)) -match 'VCRUNTIME140') { throw "$($file.Name) needs the Visual C++ runtime - is .cargo\config.toml missing?" }
+}
 
 # Nothing of this PC: no data, no path of the user folder in a text (build.ps1 -ForRelease looks into the exe).
 if (Test-Path (Join-Path $stage 'data')) { throw 'the build put a data folder into the release' }

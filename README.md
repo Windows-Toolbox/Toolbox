@@ -125,7 +125,7 @@ remove that in the Windows settings under *Apps*.
 
 ## More
 
-- [SECURITY.md](SECURITY.md) – what the Toolbox does to your PC, and how to report a problem privately
-- [CHANGELOG.md](CHANGELOG.md) – what is new
-- [DEVELOPING.md](DEVELOPING.md) – build it, write a program for it
-- [LICENSE](LICENSE) – MIT; the licences of the libraries used are in `THIRD-PARTY-NOTICES.txt` in the zip
+- [SECURITY.md](https://github.com/Windows-Toolbox/Toolbox/blob/main/SECURITY.md) – what the Toolbox does to your PC, and how to report a problem privately
+- [CHANGELOG.md](https://github.com/Windows-Toolbox/Toolbox/blob/main/CHANGELOG.md) – what is new
+- [DEVELOPING.md](https://github.com/Windows-Toolbox/Toolbox/blob/main/DEVELOPING.md) – build it, write a program for it
+- [LICENSE](https://github.com/Windows-Toolbox/Toolbox/blob/main/LICENSE) – MIT; the licences of the libraries used are in `THIRD-PARTY-NOTICES.txt` in the zip

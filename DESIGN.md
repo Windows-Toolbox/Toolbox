@@ -1107,7 +1107,8 @@ Each repo has the same small `build.ps1`: `cargo build --release` → copies the
 
 Two settings are the same in every repo and come with `template\`:
 
-- **The Visual C++ runtime is linked in** (`crt-static`, in the repo's own `.cargo\config.toml`). Otherwise an
+- **The Visual C++ runtime is linked in** (`crt-static`, in the repo's own `.cargo\config.toml`; four programs lacked the file
+  until 2026-12-23, and `release.ps1` now stops if an exe needs the runtime). Otherwise an
   exe needs `VCRUNTIME140.dll`, which a fresh Windows may not have – and then it does not start at all. M0 checked
   the import tables: with it, the exes import only Windows' own DLLs.
 
