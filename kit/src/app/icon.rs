@@ -205,7 +205,8 @@ pub(super) fn page_window() -> bool {
     }
 }
 
-/// Brings the visible window of process `pid` to the front (restored if it was minimised).
+/// Brings the visible window of process `pid` to the front (restored if it was minimised). winit has a second one, a tiny tool
+/// window without a title that counts as visible and comes first once the real one is minimised: skipped.
 pub(super) fn to_front(pid: u32) {
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -213,7 +214,7 @@ pub(super) fn to_front(pid: u32) {
         let mut of = 0u32;
         unsafe {
             GetWindowThreadProcessId(hwnd, &mut of);
-            if of == wanted as u32 && IsWindowVisible(hwnd) != 0 && GetWindow(hwnd, GW_OWNER).is_null() {
+            if of == wanted as u32 && IsWindowVisible(hwnd) != 0 && GetWindow(hwnd, GW_OWNER).is_null() && GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW == 0 {
                 if IsIconic(hwnd) != 0 {
                     ShowWindow(hwnd, SW_RESTORE);
                 }
