@@ -255,6 +255,14 @@
     "de": "Höchstens dreimal in zehn Minuten – danach gibt die Toolbox auf und sagt es.",
     "en": "At most three times in ten minutes – then the Toolbox gives up and says so."
   },
+  "kit.frame.icon": {
+    "de": "Symbol in der Taskleiste",
+    "en": "Icon in the taskbar"
+  },
+  "kit.frame.icon.hint": {
+    "de": "Solange das Programm läuft. Aus: Es zeigt dort nichts mehr, auch keine Zahlen, und läuft trotzdem weiter. Hierher kommst du dann über die Toolbox oder mit einem Doppelklick auf seine exe.",
+    "en": "While the program runs. Off: it shows nothing there any more, no numbers either, and still keeps running. You then get here through the Toolbox or with a double-click on its exe."
+  },
   "kit.frame.missing": {
     "de": "{file} fehlt.",
     "en": "{file} is missing."

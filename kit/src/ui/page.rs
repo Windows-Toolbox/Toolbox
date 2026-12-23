@@ -441,6 +441,7 @@ mod tests {
                     Block::Text { text: "t".into() },
                 ],
             }],
+            ..Page::default()
         };
         let mut page = page;
         let half = Picture { frame: [5120, 1440], rect: [0, 0, 2560, 1440] };

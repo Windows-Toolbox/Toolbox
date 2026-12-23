@@ -441,6 +441,24 @@ fn started_is_announced_and_stop_keeps_the_page() {
     demo.wait_exit(Duration::from_secs(3));
 }
 
+/// The switch for the icon outlasts the program: in the file next to its settings, and on the page after the next start.
+#[test]
+fn a_hidden_icon_stays_hidden() {
+    let _turn = turn();
+    let icon = |s: &State| if let State::Page(page) = s { page.icon } else { None };
+    let mut demo = Demo::start("icon", true);
+    let c = demo.connect("en", &[Want::Page]);
+    assert!(until(&c, icon));
+    c.send(&Command::Action { name: "kit.icon.off".into(), confirmed: false }).unwrap();
+    until(&c, |s| (icon(s) == Some(false)).then_some(()));
+    c.send(&Command::Quit).unwrap();
+    demo.wait_exit(Duration::from_secs(5));
+    let demo = Demo::start_in(demo.data.clone(), true);
+    let c = demo.connect("en", &[Want::Page]);
+    assert!(!until(&c, icon));
+    c.send(&Command::Quit).unwrap();
+}
+
 const LATE: &str = "the program did not end in time";
 
 /// One line when the workers first run, one when the program ends – and a second start adds none.

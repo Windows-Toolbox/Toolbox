@@ -280,6 +280,24 @@ fn every_click_in_the_frame_does_what_it_says() {
     assert_eq!(opened(), [PathBuf::from("C:\\Nowhere\\Demo\\data\\log.txt")]);
 }
 
+/// The switch for the icon goes to the program, not to the agent, and is there only if the program's page knows it.
+#[test]
+fn the_icon_is_switched_by_the_program() {
+    const ICON: &str = "Icon in the taskbar";
+    for (name, json, sent) in [("on", r#"{"blocks":[],"icon":true}"#, "kit.icon.off"), ("off", r#"{"blocks":[],"icon":false}"#, "kit.icon.on")] {
+        let id = format!("window_icon_{name}_{}", std::process::id());
+        let (mut h, agent) = open_page(&format!("icon_{name}"), SIZE, library(vec![demo(&id)]), page(json));
+        let (window, program) = page_conn(&id);
+        lock(&h.state().shared).page.conn = Some(window);
+        click(&mut h, Role::Switch, ICON);
+        assert_eq!(program.read::<Command>(), Some(Command::Action { name: sent.into(), confirmed: false }));
+        click(&mut h, Role::Button, "Stop");
+        assert_eq!(agent.read::<Ask>(), Some(Ask::Stop { id }), "the agent has heard nothing before");
+    }
+    let (h, _agent) = open_page("icon_old", SIZE, library(vec![demo("icon_old")]), page(r#"{"blocks":[]}"#));
+    assert!(h.query_by_role_and_label(Role::Switch, ICON).is_none(), "a program of an older kit");
+}
+
 /// The agent hears of "Remove" only after yes: not after Cancel, not after Esc, and not when another place was shown.
 #[test]
 fn removing_asks_first() {
@@ -820,7 +838,7 @@ fn pictures() {
         let run = Run { running: Some(true), text: "52 °C".into(), ..Default::default() };
         let monitor = entry("C:\\Nowhere\\Monitor", r#"{"id":"monitor","name":"Monitor","version":"2.0","description":"Temperatures","exe":"M.exe","protocol":1,"background":true}"#, run);
         let monitor = Entry { autostart: Some(kit::autostart::Entry { state: Autostart::DisabledByWindows, target: Some("C:\\Nowhere\\Monitor\\M.exe".into()) }), ..monitor };
-        let page = Page { blocks: vec![Block::Section { open: true, tab: String::new(), title: "Section".into(), blocks: vec![Block::Switch { label: "Switch".into(), key: "on".into(), value: true }] }] };
+        let page = Page { blocks: vec![Block::Section { open: true, tab: String::new(), title: "Section".into(), blocks: vec![Block::Switch { label: "Switch".into(), key: "on".into(), value: true }] }], ..Page::default() };
         let (mut h, _agent) = open_page(&format!("page-{theme}"), SIZE, themed(theme, library(vec![monitor])), page);
         results.add(h.try_snapshot(format!("kit_{theme}")));
 

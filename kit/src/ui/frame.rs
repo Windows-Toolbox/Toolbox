@@ -12,7 +12,7 @@ use egui::{Align, Color32, Id, Layout, RichText, TextStyle, UiBuilder, Vec2, vec
 
 use super::page::health_mark;
 use super::{Question, Rank, Shape, Tone, ask, bad, button, heading, hint, link_target, more_menu, muted, notice_with, program_icon_tile, section_folded, status_line, toggle};
-use crate::proto::Health;
+use crate::proto::{Command, Health, KIT_ICON_OFF, KIT_ICON_ON};
 use crate::t;
 
 /// Whose window the frame is in.
@@ -127,6 +127,8 @@ pub struct Facts<'a> {
     /// `None` = not known: no switch.
     pub autostart: Option<Autostart>,
     pub restart_after_crash: bool,
+    /// It shows its icon in the taskbar while it runs (`page::Page::icon`); `None` = not known: no switch.
+    pub icon: Option<bool>,
     pub page: PageState,
     /// Why it did not come (`PageState::Failed`), if Windows gave a reason.
     pub page_error: Option<&'a str>,
@@ -177,6 +179,7 @@ pub enum Event {
     Remove,
     Autostart(bool),
     RestartAfterCrash(bool),
+    Icon(bool),
     /// Ask for the page again.
     Retry,
     /// End it without asking it: what it has not saved is lost. The notice says so, there is no further question.
@@ -416,26 +419,32 @@ fn notices(f: &Facts, host: Host) -> Vec<Notice> {
     notices
 }
 
-/// Both switches belong to programs that keep running without a window.
+/// The first two switches belong to programs that keep running without a window.
 fn has_switches(f: &Facts) -> bool {
     f.kind == Kind::Kit && f.background
 }
 
 fn switches(f: &Facts, host: Host) -> Vec<Switch> {
     let mut switches = vec![];
-    if !has_switches(f) {
-        return switches;
-    }
-    if let Some(autostart) = &f.autostart {
+    if let Some(autostart) = f.autostart.as_ref().filter(|_| has_switches(f)) {
         // On means: Windows starts this copy.
         let on = *autostart == Autostart::On;
         switches.push(Switch { label: t!("kit.frame.autostart"), hint: String::new(), on, event: Event::Autostart(!on) });
     }
-    if host == Host::Toolbox {
+    if host == Host::Toolbox && has_switches(f) {
         let on = f.restart_after_crash;
         switches.push(Switch { label: t!("kit.frame.restart_crash"), hint: t!("kit.frame.restart_crash.hint"), on, event: Event::RestartAfterCrash(!on) });
     }
+    // Last: it comes with the page, and nothing before it moves then.
+    if let Some(on) = f.icon {
+        switches.push(Switch { label: t!("kit.frame.icon"), hint: t!("kit.frame.icon.hint"), on, event: Event::Icon(!on) });
+    }
     switches
+}
+
+/// What `Event::Icon` says to the program.
+pub fn icon_command(on: bool) -> Command {
+    Command::Action { name: if on { KIT_ICON_ON } else { KIT_ICON_OFF }.into(), confirmed: false }
 }
 
 /// The side of the icon, and the room to the left and right of the text beside it.
@@ -1056,6 +1065,14 @@ mod tests {
             }
         }
         assert_eq!(switches(&Facts { autostart: None, ..demo() }, Host::Alone), []);
+        // The icon: every program that says it can do without, also a game – and always last.
+        let icon = |on| Switch { label: t!("kit.frame.icon"), hint: t!("kit.frame.icon.hint"), on, event: Event::Icon(!on) };
+        for on in [true, false] {
+            let f = Facts { icon: Some(on), ..demo() };
+            assert_eq!(switches(&f, Host::Alone), [autostart(false), icon(on)]);
+            assert_eq!(switches(&f, Host::Toolbox), [autostart(false), crash(false), icon(on)]);
+            assert_eq!(HOSTS.map(|h| switches(&Facts { background: false, ..f.clone() }, h)), [[icon(on)], [icon(on)]]);
+        }
     }
 
     /// The frame in memory, and what it wanted since the last look.

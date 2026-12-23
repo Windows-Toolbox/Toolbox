@@ -1,6 +1,6 @@
 //! What the Toolbox knows about a few programs beyond their manifests: which red status is an alarm, which entry of a tray
 //! menu people want most, where a program keeps logins (for the export). And, until `programs.json` is signed anew with its
-//! `category` and `needs`: the group an offer of "Get programs" stands in and what the program needs.
+//! `needs`: what an offer of "Get programs" needs. The group it stands in is only here, the list has none.
 //! Whatever a manifest or the list says counts first; this table only fills in.
 
 use crate::library::{Entry, Group};

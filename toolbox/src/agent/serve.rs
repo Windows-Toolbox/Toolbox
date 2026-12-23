@@ -288,6 +288,12 @@ pub(super) fn handle(shared: &Shared, ask: Ask) {
             a.changed();
         }
         Ask::OwnAutostart { on } => set_own(shared, Some(on), None),
+        Ask::OwnIcon { on } => {
+            let mut a = lock(shared);
+            a.settings.value.tray_icon = on;
+            a.save();
+            a.changed();
+        }
         Ask::StartMenu { on } => set_own(shared, None, Some(on)),
         Ask::Export { file, logins } => export(shared, file, logins),
         Ask::Diagnosis => diagnose(shared),

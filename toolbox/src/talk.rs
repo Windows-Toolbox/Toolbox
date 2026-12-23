@@ -113,6 +113,8 @@ pub enum Ask {
     Notify { what: Notify, on: bool },
     /// What is new in this program was read.
     NewsSeen { id: String },
+    /// The Toolbox's own icon in the taskbar, switched on or off.
+    OwnIcon { on: bool },
     /// "Copy diagnosis…": the answer is `Tell::Diagnosis`.
     Diagnosis,
     /// Uninstall all: remove every trace, end every program and the Toolbox, open the Toolbox's folder.

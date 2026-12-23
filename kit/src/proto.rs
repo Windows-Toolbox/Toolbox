@@ -14,6 +14,11 @@ pub use crate::PROTOCOL;
 /// not know it and passes it on to the program.
 pub const KIT_UPDATE: &str = "kit.update";
 
+/// The actions of the frame's switch "Icon in the taskbar" (DESIGN.md 6). The kit carries them out and remembers the choice;
+/// the program never hears of them. Only for a program whose page says that it knows them (`Page::icon`). Added 2026-12-23.
+pub const KIT_ICON_ON: &str = "kit.icon.on";
+pub const KIT_ICON_OFF: &str = "kit.icon.off";
+
 /// Sent to a program (from the agent or the window).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -143,7 +148,7 @@ pub struct MenuEntry {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(default)]
 pub struct Live {
-    /// At most 3 characters.
+    /// At most 3 characters. Empty: this display is not shown, and the ones after it keep their icons (since 2026-12-23).
     pub text: String,
     pub state: Health,
     /// A coloured stripe under the number (0xRRGGBB) – tells two displays apart, e.g. CPU (blue) and GPU (green).

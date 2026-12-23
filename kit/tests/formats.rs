@@ -140,6 +140,7 @@ fn every_block() -> Page {
             Block::List(List { key: "empty".into(), ..List::default() }),
             Block::Text { text: "last".into() },
         ],
+        ..Page::default()
     }
 }
 
@@ -185,6 +186,7 @@ fn only_1_0_0() -> Page {
                 empty: "No game yet".into(),
             }),
         ],
+        ..Page::default()
     }
 }
 
@@ -233,7 +235,7 @@ fn pages() -> Vec<(&'static str, Page)> {
         ("page_built", built()),
         ("page_empty", Page::default()),
         // What a program of a newer kit sent, written again by this one.
-        ("page_unknown", Page { blocks: vec![Block::Text { text: "a".into() }, Block::Unknown, Block::Status { text: "b".into(), state: Health::Unknown }] }),
+        ("page_unknown", Page { blocks: vec![Block::Text { text: "a".into() }, Block::Unknown, Block::Status { text: "b".into(), state: Health::Unknown }], ..Page::default() }),
     ]
 }
 
@@ -614,11 +616,18 @@ fn the_new_fields_as_they_are_written() {
             open: false,
             tab: "fans".into(),
         }],
+        ..Page::default()
     };
     assert_eq!(
         serde_json::to_string(&page).unwrap(),
         r#"{"blocks":[{"type":"section","title":"Fans","blocks":[{"type":"buttons","buttons":[{"label":"Delete","action":"delete","look":"danger","confirm":"Delete?"}]}],"open":false,"tab":"fans"}]}"#
     );
+    for (icon, text) in [(true, r#"{"blocks":[],"icon":true}"#), (false, r#"{"blocks":[],"icon":false}"#)] {
+        let page = Page { icon: Some(icon), ..Page::default() };
+        assert_eq!(serde_json::to_string(&page).unwrap(), text);
+        assert_eq!(serde_json::from_str::<Page>(text).unwrap(), page);
+        assert!(old_reads_page(text).1.is_ok(), "v1.0.1 leaves it out");
+    }
 }
 
 #[test]

@@ -86,8 +86,12 @@ impl App {
             ui.add_space(6.0);
             self.updates_part(ui, library);
             ui.add_space(6.0);
-            ui.label(t!("gear.tray"));
+            let mut icon = library.settings.tray_icon;
+            if ui::toggle(ui, &mut icon, &t!("gear.tray")).changed() {
+                self.ask(Ask::OwnIcon { on: icon });
+            }
             ui::hint(ui, t!("gear.tray.text"));
+            ui::hint(ui, t!("gear.tray.off"));
             ui.add_space(2.0);
             open_button(ui, t!("gear.tray.open"), "ms-settings:taskbar");
         });

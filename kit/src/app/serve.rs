@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::page::Block;
-use crate::proto::KIT_UPDATE;
+use crate::proto::{KIT_ICON_OFF, KIT_ICON_ON, KIT_UPDATE};
 
 /// How long the second press of a button that asks may take (15.2, `confirm`).
 const PRESS_AGAIN: Duration = Duration::from_secs(8);
@@ -90,6 +90,12 @@ pub(super) fn serve<P: Program>(rt: Runtime<P>, conn: Arc<Conn>) {
                     push(&mut g, true, None);
                 }
             },
+            // The housekeeping shows or removes the icons a moment later.
+            Command::Action { name, .. } if name == KIT_ICON_ON || name == KIT_ICON_OFF => {
+                g.settings.set_extra(ICON_KEY, serde_json::Value::Bool(name == KIT_ICON_ON));
+                g.save_due = Some(Instant::now() + SAVE_DELAY);
+                push(&mut g, false, None);
+            }
             Command::Action { name, confirmed } => {
                 // Judged by the page as it is now, and only for a connection that shows one: a tray menu asks nothing.
                 let shows_page = |g: &Inner<P>| g.clients.iter().any(|c| Arc::ptr_eq(&c.conn, &conn) && c.want.contains(&Want::Page));
@@ -345,6 +351,27 @@ mod tests {
         refused(&p, &c);
         press(&c, "delete", false);
         done(&p, &c, "delete");
+    }
+
+    /// The frame's switch for the icon: the kit remembers it and the page says it; the program never hears of it.
+    #[test]
+    fn the_icon_is_switched_by_the_kit() {
+        let p = Running::new("icon");
+        let c = p.connect(vec![Want::Page]);
+        let icon = |c: &Conn| loop {
+            if let State::Page(page) = c.read().expect("the pipe closed") {
+                return page.icon;
+            }
+        };
+        assert_eq!(icon(&c), Some(true), "on until switched off");
+        for (name, on) in [(KIT_ICON_OFF, false), (KIT_ICON_ON, true), (KIT_ICON_OFF, false)] {
+            press(&c, name, false);
+            assert_eq!(icon(&c), Some(on));
+            assert_eq!(icon_wanted(&p.rt.lock()), on);
+            assert!(p.rt.lock().save_due.is_some(), "it is saved");
+        }
+        press(&c, "log", false);
+        done(&p, &c, "log");
     }
 
     /// The agent passes on what was chosen in a tray menu: nobody there could press twice.

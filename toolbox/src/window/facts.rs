@@ -168,6 +168,8 @@ pub(super) fn act(entry: &Entry, event: Event) -> Option<Act> {
         Event::ForceEnd => Act::Ask(Ask::ForceEnd { id }),
         Event::Fetch => Act::Ask(Ask::Fetch { id }),
         Event::NewsSeen => Act::Ask(Ask::NewsSeen { id }),
+        // Goes to the program (`App::program_page`).
+        Event::Icon(_) => return None,
     })
 }
 

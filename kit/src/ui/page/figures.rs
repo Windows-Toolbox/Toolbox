@@ -233,7 +233,7 @@ mod tests {
             picture: Some(Picture { frame: [5120, 1440], rect: [x, 0, 2560, 1440] }),
             text: format!("2560×1440 at {x}"),
         };
-        Page { blocks: vec![Block::Choice { label: "Zone".into(), key: "zone".into(), value: value.into(), options: vec![option("Left", 0), option("Right", 2560)] }] }
+        Page { blocks: vec![Block::Choice { label: "Zone".into(), key: "zone".into(), value: value.into(), options: vec![option("Left", 0), option("Right", 2560)] }], ..Page::default() }
     }
 
     /// Each picture says its name, what it is and whether it is the chosen one; Enter and Space choose it.

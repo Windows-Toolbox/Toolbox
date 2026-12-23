@@ -14,6 +14,10 @@ use crate::proto::Health;
 pub struct Page {
     #[serde(deserialize_with = "one_by_one")]
     pub blocks: Vec<Block>,
+    /// Does the program show its icon in the taskbar while it runs? For the switch in the frame; the kit fills it in, never the
+    /// program. Missing = a program of an older kit, which cannot do without: no switch. Added 2026-12-23.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<bool>,
 }
 
 /// Reads a list of blocks block by block: one that cannot be read becomes `Unknown`, its neighbours stay (15.2).
@@ -448,7 +452,7 @@ impl<'a> Builder<'a> {
     }
 
     pub fn finish(self) -> Page {
-        Page { blocks: self.blocks }
+        Page { blocks: self.blocks, icon: None }
     }
 }
 

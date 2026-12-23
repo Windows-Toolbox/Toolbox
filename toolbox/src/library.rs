@@ -36,11 +36,13 @@ pub struct Settings {
     pub notify_alarms: bool,
     /// … and when one of these programs crashed or was started again, by id.
     pub notify_programs: Vec<String>,
+    /// The Toolbox's own icon in the taskbar (section 6). The programs have a switch each, on their page.
+    pub tray_icon: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { language: i18n::system_language().to_string(), theme: "dark".into(), zoom: 1.0, programs: vec![], restart_after_crash: vec![], update_check: false, notify_answers: false, notify_alarms: false, notify_programs: vec![] }
+        Self { language: i18n::system_language().to_string(), theme: "dark".into(), zoom: 1.0, programs: vec![], restart_after_crash: vec![], update_check: false, notify_answers: false, notify_alarms: false, notify_programs: vec![], tray_icon: true }
     }
 }
 

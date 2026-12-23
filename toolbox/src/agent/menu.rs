@@ -16,8 +16,12 @@ fn lines(a: &Agent) -> Vec<String> {
 }
 
 /// The Toolbox's one icon, with every running program's status line as its tooltip. The programs' own icons – a symbol,
-/// live displays – are drawn by the programs themselves.
+/// live displays – are drawn by the programs themselves. Without it (`Settings::tray_icon`) there is one only for a moment, for
+/// a notification: Windows takes none without an icon.
 pub(super) fn show_icon(a: &Agent, tray: &mut Tray) {
+    if !a.icon_shown(Instant::now()) {
+        return tray.remove_icon(ICON_TOOLBOX);
+    }
     let tip = std::iter::once(crate::NAME.to_string()).chain(lines(a)).collect::<Vec<_>>().join("\n");
     tray.set_icon(ICON_TOOLBOX, a.mark().map_or(Icon::Program, Icon::Marked), &tip);
 }

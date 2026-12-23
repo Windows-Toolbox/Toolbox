@@ -225,8 +225,12 @@
     "en": "the Toolbox can no longer start the script “{name}”; its folder stays as it is"
   },
   "gear.tray": {
-    "de": "Symbol in der Taskleiste",
-    "en": "Icon in the taskbar"
+    "de": "Symbol der Toolbox in der Taskleiste",
+    "en": "The Toolbox's icon in the taskbar"
+  },
+  "gear.tray.off": {
+    "de": "Aus: Die Toolbox läuft ohne Symbol weiter, dieses Fenster öffnet dann ein Doppelklick auf Toolbox.exe. Nur für eine Benachrichtigung, die du eingeschaltet hast, erscheint es kurz. Jedes Programm hat für sein Symbol einen eigenen Schalter auf seiner Seite.",
+    "en": "Off: the Toolbox keeps running without an icon, and a double-click on Toolbox.exe opens this window. It only appears for a moment for a notification you have switched on. Every program has a switch for its own icon on its page."
   },
   "gear.tray.text": {
     "de": "Die Toolbox hat unten rechts in der Taskleiste ein Symbol: Linksklick öffnet dieses Fenster, Rechtsklick zeigt alle Programme. Windows 11 versteckt neue Symbole zuerst hinter dem Pfeil ^. Ziehe das Symbol von dort in die Taskleiste – oder schalte es in den Windows-Einstellungen unter „Weitere Taskleistensymbole“ ein. Nach dem Verschieben des Toolbox-Ordners musst du das einmal wiederholen.",

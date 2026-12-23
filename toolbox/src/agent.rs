@@ -536,8 +536,12 @@ pub fn run(open: bool) {
                         }
                         tray.quit();
                     } else {
+                        let note = a.take_notification();
+                        if note.is_some() {
+                            a.lend_icon(Instant::now());
+                        }
                         show_icon(&a, tray);
-                        if let Some(note) = a.take_notification() {
+                        if let Some(note) = note {
                             tray.notify(ICON_TOOLBOX, &note);
                         }
                     }

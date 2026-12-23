@@ -12,6 +12,9 @@ const RED_FOR: Duration = Duration::from_secs(5);
 /// One alarm of a program in this time; a value that swings around its limit must not ring every minute.
 const ALARM_AGAIN: Duration = Duration::from_secs(600);
 
+/// How long an icon that is switched off stays for a notification: Windows shows one for about 5 s, and a click needs it.
+const ICON_LENT: Duration = Duration::from_secs(20);
+
 /// What is wrong with a program, as the tray tells it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Trouble {
@@ -43,6 +46,8 @@ pub(super) struct Notices {
     alarmed: BTreeMap<String, Instant>,
     /// Troubles that were there while a window was in sight: known, so no mark.
     known: BTreeSet<(String, Trouble)>,
+    /// The Toolbox's icon is switched off, but there until then, for a notification (`lend_icon`).
+    icon_until: Option<Instant>,
 }
 
 impl Agent {
@@ -103,6 +108,25 @@ impl Agent {
         self.notices.waiting.push((id.map(str::to_string), Notification { title: crate::NAME.into(), text: text.into(), warning }));
         if let Some(waker) = self.waker {
             waker.wake();
+        }
+    }
+
+    /// Is the Toolbox's icon in the taskbar?
+    pub(super) fn icon_shown(&self, now: Instant) -> bool {
+        self.settings.value.tray_icon || self.notices.icon_until.is_some_and(|until| now < until)
+    }
+
+    /// A notification comes: if the icon is switched off, it is there for as long as the notification can be clicked.
+    pub(super) fn lend_icon(&mut self, now: Instant) {
+        if self.settings.value.tray_icon {
+            return;
+        }
+        self.notices.icon_until = Some(now + ICON_LENT);
+        if let Some(waker) = self.waker {
+            app::thread("icon", move || {
+                std::thread::sleep(ICON_LENT + Duration::from_millis(100));
+                waker.wake();
+            });
         }
     }
 
@@ -222,6 +246,20 @@ mod tests {
         assert_eq!(shown(|s| s.notify_answers = true), [true, false, false, false, false]);
         assert_eq!(shown(|s| s.notify_alarms = true), [false, false, false, true, true]);
         assert_eq!(shown(|s| s.notify_programs = vec!["zones".into()]), [false, true, false, true, false]);
+    }
+
+    /// Switched off, the icon comes back for a notification and goes again; switched on, nothing changes.
+    #[test]
+    fn a_hidden_icon_comes_for_a_notification() {
+        let mut a = two();
+        let now = Instant::now();
+        assert!(a.icon_shown(now), "on until switched off");
+        a.lend_icon(now);
+        assert_eq!(a.notices.icon_until, None);
+        a.settings.value.tray_icon = false;
+        assert!(!a.icon_shown(now));
+        a.lend_icon(now);
+        assert!(a.icon_shown(now) && a.icon_shown(now + ICON_LENT / 2) && !a.icon_shown(now + ICON_LENT));
     }
 
     #[test]

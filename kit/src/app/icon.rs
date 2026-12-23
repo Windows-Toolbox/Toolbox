@@ -27,16 +27,22 @@ pub(super) const TOOLBOX_START: Duration = Duration::from_secs(10);
 
 /// The left-to-right order of the shown live displays (indices into `tray().live`) – `None` while one of them is
 /// not in the taskbar (in the overflow) or two stand on the same place: then nothing can be said.
-pub(super) fn live_order(icon: &tray::Tray, shown: usize) -> Option<Vec<usize>> {
-    let lefts: Vec<i32> = (0..shown).map(|i| icon.left(OWN_FIRST_LIVE + i as u32)).collect::<Option<_>>()?;
-    let mut order: Vec<usize> = (0..shown).collect();
-    order.sort_by_key(|&i| lefts[i]);
-    order.windows(2).all(|w| lefts[w[0]] != lefts[w[1]]).then_some(order)
+pub(super) fn live_order(icon: &tray::Tray, shown: &[usize]) -> Option<Vec<usize>> {
+    let mut places: Vec<(i32, usize)> = shown.iter().map(|&i| Some((icon.left(OWN_FIRST_LIVE + i as u32)?, i))).collect::<Option<_>>()?;
+    places.sort();
+    places.windows(2).all(|w| w[0].0 != w[1].0).then(|| places.into_iter().map(|(_, i)| i).collect())
+}
+
+/// Which live displays get an icon (indices into `live`): each with a text, at most `MAX_LIVE`. One without a text is left
+/// out, and the ones after it keep their icons – Windows remembers by uid where the user put each.
+fn shown_displays(live: &[crate::proto::Live]) -> Vec<usize> {
+    live.iter().take(MAX_LIVE).enumerate().filter(|(_, d)| !d.text.trim().is_empty()).map(|(i, _)| i).collect()
 }
 
 /// The thread of the program's tray icons (section 6): its live displays, or its symbol if it names none – each
 /// with the program's line and menu, plus Settings and Quit. They exist while the workers run, with and without
-/// a Toolbox, so that Windows keeps them where the user put them. It sleeps in the Windows message loop.
+/// a Toolbox, so that Windows keeps them where the user put them – none of them if he has switched them off
+/// (`icon_wanted`). It sleeps in the Windows message loop.
 pub(super) fn own_icon<P: Program>(rt: Runtime<P>) {
     let manifest = crate::manifest::Manifest::parse(P::META.manifest).ok();
     let name = manifest.as_ref().map(|m| m.name.clone()).unwrap_or_default();
@@ -47,8 +53,6 @@ pub(super) fn own_icon<P: Program>(rt: Runtime<P>) {
         let rt = rt.clone();
         // The actions of the program's entries in the menu as it was last shown.
         let mut actions: Vec<String> = vec![];
-        // How many live displays are shown.
-        let mut live_shown = 0;
         // Their order in the taskbar as last told to the program.
         let mut told: Option<Vec<usize>> = None;
         move |icon, event| {
@@ -59,29 +63,29 @@ pub(super) fn own_icon<P: Program>(rt: Runtime<P>) {
                     let (tray, own) = (g.program.tray(), g.own_icon);
                     drop(g);
                     let tip = if tray.line.is_empty() { name } else { format!("{name}: {}", tray.line) };
-                    let live: Vec<_> = if own { tray.live.into_iter().take(MAX_LIVE).collect() } else { vec![] };
+                    let shown = if own { shown_displays(&tray.live) } else { vec![] };
                     // The program says which symbols it shows: its live displays (the Hardware Monitor: its two
                     // numbers). Only if it names none, the program's own symbol – it must stay reachable.
-                    if own && live.is_empty() {
+                    if own && shown.is_empty() {
                         icon.set_icon(OWN_ICON, tray::Icon::Program, &tip);
                     } else {
                         icon.remove_icon(OWN_ICON);
                     }
                     // The numbers, as the Toolbox shows them; each carries the whole menu.
-                    for (i, display) in live.iter().enumerate() {
+                    for &i in &shown {
+                        let display = &tray.live[i];
                         let text: String = display.text.chars().take(3).collect();
                         let color = tray::health_color(display.state);
                         let shows = if display.logo { tray::Icon::Logo(&text, color) } else { tray::Icon::Text(&text, color, display.stripe) };
                         icon.set_icon(OWN_FIRST_LIVE + i as u32, shows, &tip);
                     }
-                    for i in live.len()..live_shown {
+                    for i in (0..MAX_LIVE).filter(|i| !shown.contains(i)) {
                         icon.remove_icon(OWN_FIRST_LIVE + i as u32);
                     }
-                    live_shown = live.len();
                     // The user may have dragged them around: the program learns the order (and keeps it). Read at
                     // every update of the icons – no polling of its own; Windows tells nobody about a drag.
-                    if live_shown > 1
-                        && let Some(order) = live_order(icon, live_shown)
+                    if shown.len() > 1
+                        && let Some(order) = live_order(icon, &shown)
                         && told.as_ref() != Some(&order)
                     {
                         let mut g = rt.lock();
@@ -338,6 +342,15 @@ mod tests {
     use crate::autostart::{Entry, State, read, set};
 
     const META: Meta = Meta { id: "kit_icon_test", version: "1.0.0", dist: "", manifest: r#"{"id":"kit_icon_test","name":"Icon Test","exe":"IconTest.exe","protocol":1,"background":true}"# };
+
+    #[test]
+    fn a_display_without_a_text_keeps_the_places_of_the_others() {
+        let live = |texts: &[&str]| texts.iter().map(|t| crate::proto::Live { text: t.to_string(), ..Default::default() }).collect::<Vec<_>>();
+        assert_eq!(shown_displays(&live(&["52", "47"])), [0, 1]);
+        assert_eq!(shown_displays(&live(&["", "47"])), [1], "the second one stays the second icon");
+        assert_eq!(shown_displays(&live(&["1", "2", "3", "4"])), [0, 1, 2]);
+        assert!(shown_displays(&live(&["", " "])).is_empty() && shown_displays(&[]).is_empty(), "then the program's symbol");
+    }
 
     /// The entry of the own menu through all it can meet – and the switch in the own window, which says on or off
     /// rather than "the other one".

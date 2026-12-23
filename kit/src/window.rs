@@ -266,6 +266,7 @@ impl PageWindow {
             can_update: updatable && self.same_build,
             built_here: updatable && self.built_here,
             autostart: self.around.autostart.clone(),
+            icon: self.page.as_ref().and_then(|p| p.icon),
             page: if self.page.is_some() { PageState::Here } else { PageState::Loading },
             ..Facts::default()
         }
@@ -283,6 +284,7 @@ impl PageWindow {
             Event::SettingsFile => Does::Open(self.settings_file.clone()),
             Event::Readme => self.around.readme.clone().map_or(Does::Nothing, Does::Open),
             Event::Autostart(on) => Does::Autostart(on),
+            Event::Icon(on) => Does::Tell(frame::icon_command(on)),
             Event::Restart | Event::Remove | Event::RestartAfterCrash(_) | Event::ForceEnd | Event::Fetch | Event::NewsSeen => Does::Nothing,
         }
     }
@@ -512,7 +514,7 @@ mod tests {
         fn greet(&self) {
             self.say_hello(std::process::id());
             self.say_status(true);
-            self.say(State::Page(Page { blocks: vec![Block::Entry { label: "Name".into(), key: "name".into(), value: String::new(), secret: false }] }));
+            self.say(State::Page(Page { blocks: vec![Block::Entry { label: "Name".into(), key: "name".into(), value: String::new(), secret: false }], ..Page::default() }));
         }
 
         /// A frame as eframe runs it.
@@ -576,7 +578,7 @@ mod tests {
         for text in ["Window Test", "Shows itself.", &t!("kit.frame.stop"), &format!("{} · all fine · v1.2.3", t!("kit.frame.running"))] {
             assert!(s.painted().contains(text), "{text}: {}", s.painted());
         }
-        s.say(State::Page(Page { blocks: vec![Block::Switch { label: "On".into(), key: "on".into(), value: false }] }));
+        s.say(State::Page(Page { blocks: vec![Block::Switch { label: "On".into(), key: "on".into(), value: false }], ..Page::default() }));
         s.draw(vec![]);
         s.press("On");
         assert_eq!(s.heard_all(), [Command::Set { key: "on".into(), value: true.into() }]);
@@ -646,6 +648,8 @@ mod tests {
             (Event::Readme, Does::Open("R".into())),
             (Event::Autostart(true), Does::Autostart(true)),
             (Event::Autostart(false), Does::Autostart(false)),
+            (Event::Icon(true), Does::Tell(Command::Action { name: "kit.icon.on".into(), confirmed: false })),
+            (Event::Icon(false), Does::Tell(Command::Action { name: "kit.icon.off".into(), confirmed: false })),
             (Event::Restart, Does::Nothing),
             (Event::Remove, Does::Nothing),
             (Event::RestartAfterCrash(true), Does::Nothing),

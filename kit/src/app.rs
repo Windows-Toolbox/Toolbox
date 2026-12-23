@@ -96,6 +96,13 @@ impl Default for Look {
 const LOOK_KEY: &str = "_toolbox";
 /// Where the Toolbox's exe lay at its last `hello` – "Settings" in the own tray menu starts it from there.
 const TOOLBOX_EXE_KEY: &str = "_toolbox_exe";
+/// The frame's switch "Icon in the taskbar" (section 6). Missing = on.
+const ICON_KEY: &str = "_tray_icon";
+
+/// May the program show icons in the taskbar? The user says so, for all of its icons at once.
+fn icon_wanted<P: Program>(g: &Inner<P>) -> bool {
+    g.settings.extra(ICON_KEY).and_then(|v| v.as_bool()).unwrap_or(true)
+}
 
 /// The look a program starts with, read from its settings – the same for the background, the settings window and a
 /// second start. Only a program without a settings file, a new one, follows Windows (`system`); a missing or invalid
@@ -156,7 +163,8 @@ struct Inner<P: Program> {
     last_status: Option<Status>,
     last_page: Option<Page>,
     last_tray: Option<Tray>,
-    /// The program shows its tray icons: while its workers run, with and without a Toolbox (section 6).
+    /// The program shows its tray icons: while its workers run, with and without a Toolbox (section 6) – unless the user has
+    /// switched them off (`icon_wanted`).
     own_icon: bool,
     /// Counts what should wake a worker from `Runtime::sleep`: a `set`, an action, start and stop.
     nudges: u64,
@@ -365,7 +373,7 @@ fn build_page<P: Program>(g: &Inner<P>) -> Page {
     let v = serde_json::to_value(&g.settings.value).unwrap_or_default();
     let mut b = Builder::new(&v);
     g.program.page(&mut b, &g.settings.value);
-    b.finish()
+    Page { icon: Some(icon_wanted(g)), ..b.finish() }
 }
 
 /// `page_again`: send the page even if it is unchanged (a refused `set`: the control that already moved snaps back).
@@ -703,7 +711,7 @@ pub fn run<P: Program>(program: P, worker: impl FnOnce(Runtime<P>) + Send + 'sta
                 let mut g = rt.lock();
                 // While its workers run the program shows its icons – with a Toolbox too, so that they never
                 // change hands and Windows keeps them where the user put them (section 6, 2026-12-09).
-                let own_icon = g.running;
+                let own_icon = g.running && icon_wanted(&g);
                 if own_icon != g.own_icon {
                     g.own_icon = own_icon;
                     if let Some(waker) = g.waker {

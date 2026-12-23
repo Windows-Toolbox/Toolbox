@@ -599,7 +599,7 @@ mod tests {
 
     /// One frame of a page with this list; what the user's input caused.
     fn draw(screen: &mut Screen, view: &mut PageView, list: &List, events: Vec<egui::Event>) -> Vec<Command> {
-        let page = Page { blocks: vec![Block::List(list.clone())] };
+        let page = Page { blocks: vec![Block::List(list.clone())], ..Page::default() };
         let mut out = vec![];
         screen.draw(events, |ui| out = view.show(ui, &page));
         out
@@ -828,7 +828,7 @@ mod tests {
 
     /// One frame of a program's page, drawn as the windows do: under the program's id.
     fn draw_of(screen: &mut Screen, view: &mut PageView, program: &str, blocks: &[Block], events: Vec<egui::Event>) {
-        let page = Page { blocks: blocks.to_vec() };
+        let page = Page { blocks: blocks.to_vec(), ..Page::default() };
         screen.draw(events, |ui| assert_eq!(ui.push_id(program, |ui| view.show(ui, &page)).inner, []));
     }
 
@@ -985,7 +985,7 @@ mod tests {
             for width in [900.0, 400.0] {
                 for items in [l.items.clone(), vec![]] {
                     let mut st = State { grouped, side, open: Some("r".into()), chosen: Some("r".into()), renaming: Some("r".into()), adding: true, ..State::default() };
-                    let page = crate::page::Page { blocks: vec![crate::page::Block::List(List { items, ..l.clone() })] };
+                    let page = crate::page::Page { blocks: vec![crate::page::Block::List(List { items, ..l.clone() })], ..crate::page::Page::default() };
                     let mut pv = PageView::default();
                     let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0))), ..Default::default() };
                     let mut commands = vec![];
@@ -1008,7 +1008,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut l = list();
         l.items = (0..20).map(|i| item(&format!("g{i}"), &format!("Game {i:02}"), "active", None)).collect();
-        let page = crate::page::Page { blocks: vec![crate::page::Block::List(l)] };
+        let page = crate::page::Page { blocks: vec![crate::page::Block::List(l)], ..crate::page::Page::default() };
         for width in [900.0, 400.0] {
             let mut st = State { side: true, ..State::default() };
             let mut pv = PageView::default();
