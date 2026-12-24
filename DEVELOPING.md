@@ -100,7 +100,7 @@ memory. Details: [DESIGN.md 13](DESIGN.md#13-testing-without-windows).
 - What is released is what GitHub has: the repo and this one (the kit is compiled in) are clean and at `origin/main`.
 - `build.ps1 -Into <folder> -ForRelease` builds into a folder of its own – `dist\` and your data are not touched – and stops if the
   exe holds the path of your user folder. So keep the clones outside of it.
-- The zip gets README, `Liesmich.txt`, LICENSE and `THIRD-PARTY-NOTICES.txt` (every library in the exe, with its licence).
+- The zip gets README, `Liesmich.txt`, LICENSE and `THIRD-PARTY-NOTICES.txt` (every library in the exe, with its licence: first those used directly, then what they bring along).
 - The text of the release is `RELEASE.md` plus the section of `CHANGELOG.md` whose heading is the version.
 - `sign` signs the zip; zip and signature become the GitHub release `v<version>`.
 

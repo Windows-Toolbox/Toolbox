@@ -1892,7 +1892,8 @@ it either. For one whose repo is still private or has no release. To release it:
   `release.ps1` of every repo calls it: `sign key` shows the public key (and creates the private one the first
   time – an existing but unreadable key file is an error, never a reason for a new key), `sign pack <dist> <zip>`
   packs the folder without `data\` and writes `<zip>.sig`, `sign file <file>` writes `<file>.sig` (for
-  `programs.json`), `sign notices <program> <file>` writes the licences of everything in the exe. The key was created on 2026-11-16; its public half is `kit::UPDATE_KEY`.
+  `programs.json`), `sign notices <program> <file>` writes the licences of everything in the exe
+  (from `cargo tree`, so without what only the tests use; the libraries used directly stand first). The key was created on 2026-11-16; its public half is `kit::UPDATE_KEY`.
 - **Public key**: base64 of the 32 bytes, `update_key` in the manifest (kit programs: a constant in the kit).
 - **Release assets**: `<id>-<version>.zip` and `<id>-<version>.zip.sig` (base64 of the 64-byte signature),
   release tag `v<version>`. The zip holds the exe, `program.json` and what else the program
