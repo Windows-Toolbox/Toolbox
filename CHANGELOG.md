@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.0.0
+## 2.0.0
 
-First public version.
+The first version made for everybody.
 
 - **One window for all programs:** an Overview with what needs attention, and a page for each program with its status and settings.
 - **Get programs** with one click, and update them; every download is checked against the developer's key.
