@@ -63,6 +63,14 @@
     "de": "Version {version} ist da (installiert: {installed}).\n\n{notes}Jetzt installieren? {name} startet danach neu, deine Einstellungen bleiben.",
     "en": "Version {version} is available (installed: {installed}).\n\n{notes}Install it now? {name} restarts afterwards; your settings stay."
   },
+  "kit.http.offline": {
+    "de": "GitHub ist nicht erreichbar – besteht eine Internetverbindung?",
+    "en": "GitHub cannot be reached – is this PC online?"
+  },
+  "kit.http.status": {
+    "de": "GitHub antwortet mit Fehler {code}",
+    "en": "GitHub answered with error {code}"
+  },
   "kit.update.failed": {
     "de": "Das Update hat nicht geklappt – die installierte Version bleibt.\n\n{why}",
     "en": "The update did not work – the installed version stays.\n\n{why}"

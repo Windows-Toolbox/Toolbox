@@ -1428,7 +1428,7 @@ fn download_again_without_a_source() {
     library(&window, |l| l["programs"][0]["manifest"]["id"] == "fake_kit");
     window.send(&json!({"type": "fetch", "id": "toolbox"})).unwrap();
     window.send(&json!({"type": "fetch", "id": "fake_kit"})).unwrap();
-    assert_eq!(toast(&window), "Fake could not be got: the program names no repository or no key for updates");
+    assert_eq!(toast(&window), "Fake could not be downloaded: the program names no source for updates");
     // The end of the last step came before the message, and nothing else need come by itself: a change of the look brings the
     // library once more.
     window.send(&json!({"type": "look", "language": "en", "theme": "dark", "zoom": 1.5})).unwrap();
@@ -1522,7 +1522,7 @@ fn settings_export_and_import() {
     let zip = toolbox.root.join("Backup.zip");
     window.send(&json!({"type": "export", "file": zip})).unwrap();
     let text = until(&window, |told| (told["type"] == "toast").then(|| told["text"].as_str().unwrap_or_default().to_string()));
-    assert!(text.starts_with("Settings saved:") && text.ends_with("(the Toolbox + 1 programs)"), "{text}");
+    assert!(text.starts_with("Settings saved:") && text.ends_with("(the Toolbox, programs: 1)"), "{text}");
 
     // Everything changed afterwards …
     toolbox.write("Game/data/settings.json", r#"{"Pos": "Right"}"#);

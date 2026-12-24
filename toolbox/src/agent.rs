@@ -1376,8 +1376,8 @@ mod tests {
         let older = t!("update.older", version = "1.0.0", installed = "1.1.0");
         let table = [
             (Outcome::Updated("1.2.0".into()), "P 1.2.0 is complete again.", false),
-            (Outcome::NoRelease, "P could not be got: there is no release on GitHub yet", true),
-            (Outcome::Failed(older), "P could not be got: GitHub only has version 1.0.0, here it was 1.1.0 already", true),
+            (Outcome::NoRelease, "P could not be downloaded: there is no released version yet", true),
+            (Outcome::Failed(older), "P could not be downloaded: GitHub only has version 1.0.0, here it was 1.1.0 already", true),
         ];
         for (outcome, text, error) in table {
             assert_eq!(fetched_text(&target, &outcome), (text.to_string(), error));
@@ -1413,7 +1413,7 @@ mod tests {
         lock(&shared).updating.clear();
 
         // Each by itself, to its end: one message, and the way is free again.
-        for (ask, name) in [(Ask::Get { id: id.clone() }, "Offered could not be got: "), (Ask::Fetch { id: "listed".into() }, "Listed could not be got: ")] {
+        for (ask, name) in [(Ask::Get { id: id.clone() }, "Offered could not be downloaded: "), (Ask::Fetch { id: "listed".into() }, "Listed could not be downloaded: ")] {
             handle(&shared, ask);
             let (text, error) = next_toast(&told);
             assert!(text.starts_with(name) && error, "{text}");

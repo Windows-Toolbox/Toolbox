@@ -298,14 +298,11 @@ pub fn run() -> Result<(), String> {
     let downloads = Downloads::new(plan.id)?;
     for step in pending {
         let Step::Download { name, url, sha256, .. } = step else { continue };
-        let data = crate::http::get(url, &[], DOWNLOAD_LIMIT).map_err(|e| crate::t!("kit.setup.download_failed", name = name, why = e))?;
-        if !data.ok() {
-            return Err(crate::t!("kit.setup.download_failed", name = name, why = format!("HTTP {}", data.status)));
-        }
-        if !has_sum(&data.body, sha256) {
+        let data = crate::update::fetch(url, DOWNLOAD_LIMIT).map_err(|e| crate::t!("kit.setup.download_failed", name = name, why = e))?;
+        if !has_sum(&data, sha256) {
             return Err(crate::t!("kit.setup.checksum", name = name));
         }
-        std::fs::write(downloads.0.join(download_name(sha256)), &data.body).map_err(|e| e.to_string())?;
+        std::fs::write(downloads.0.join(download_name(sha256)), &data).map_err(|e| e.to_string())?;
     }
     let user = user_sid().ok_or("Windows does not say whose account this is")?;
     ask_helper(&["install", &user, &downloads.0.to_string_lossy()])

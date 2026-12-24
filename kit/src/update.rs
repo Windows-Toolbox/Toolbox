@@ -320,6 +320,33 @@ pub fn parse_release(json: &str, id: &str) -> Result<Release, String> {
     Ok(Release { zip: asset(format!("{id}-{version}.zip")), signature: asset(format!("{id}-{version}.zip.sig")), version, notes })
 }
 
+/// Asks GitHub. What went wrong is said in the user's words; Windows' own error – a number, mostly – goes into the log.
+fn ask(url: &str, headers: &[(&str, &str)], limit: usize) -> Result<http::Response, String> {
+    http::get(url, headers, limit).map_err(|e| {
+        crate::app::log(&format!("{url}: {e}"));
+        no_answer(&e)
+    })
+}
+
+fn no_answer(e: &std::io::Error) -> String {
+    match e.kind() {
+        // An answer that is too large, an address that is none: `http` says so itself, and the connection is fine.
+        std::io::ErrorKind::InvalidData | std::io::ErrorKind::InvalidInput => e.to_string(),
+        _ => crate::t!("kit.http.offline"),
+    }
+}
+
+fn refused(url: &str, status: u32) -> String {
+    crate::app::log(&format!("{url}: the server answered {status}"));
+    crate::t!("kit.http.status", code = status)
+}
+
+/// Loads one file from GitHub. An error is a text for the user.
+pub fn fetch(url: &str, limit: usize) -> Result<Vec<u8>, String> {
+    let answer = ask(url, &[], limit)?;
+    if answer.ok() { Ok(answer.body) } else { Err(refused(url, answer.status)) }
+}
+
 /// The latest release of `repository` (`owner/name`) – `None` if there is none yet. Asks GitHub; called only
 /// after a click (or when the user switched automatic checking on).
 pub fn latest(repository: &str, id: &str) -> Result<Option<Release>, String> {
@@ -327,21 +354,16 @@ pub fn latest(repository: &str, id: &str) -> Result<Option<Release>, String> {
         return Err(format!("\"{repository}\" is no repository (owner/name)"));
     }
     let url = format!("https://api.github.com/repos/{repository}/releases/latest");
-    let answer = http::get(&url, &[("Accept", "application/vnd.github+json")], MAX_SMALL).map_err(|e| format!("GitHub cannot be reached: {e}"))?;
+    let answer = ask(&url, &[("Accept", "application/vnd.github+json")], MAX_SMALL)?;
     match answer.status {
         200 => parse_release(&answer.text(), id).map(Some),
         404 => Ok(None),
-        other => Err(format!("GitHub answered {other}")),
+        other => Err(refused(&url, other)),
     }
 }
 
 /// Downloads a release and checks its signature against `key`. What comes back are the zip's bytes, as released.
 pub fn download(release: &Release, key: &str) -> Result<Vec<u8>, String> {
-    let fetch = |url: &str, limit| match http::get(url, &[], limit) {
-        Ok(answer) if answer.ok() => Ok(answer.body),
-        Ok(answer) => Err(format!("{url}: the server answered {}", answer.status)),
-        Err(e) => Err(format!("{url}: {e}")),
-    };
     let (Some(zip_url), Some(signature_url)) = (&release.zip, &release.signature) else {
         return Err(format!("the release {} has no signed zip for this program", release.version));
     };
@@ -532,6 +554,17 @@ mod tests {
     fn versions() {
         for (a, b, expected) in [("1.10", "1.9.2", Ordering::Greater), ("2.0", "2.0.0", Ordering::Equal), ("v1.2", "1.3", Ordering::Less), ("1.0.1", "1.0", Ordering::Greater), ("", "0", Ordering::Equal)] {
             assert_eq!(compare_versions(a, b), expected, "{a} vs {b}");
+        }
+    }
+
+    /// Offline: the user's words instead of Windows' number (12007: the name could not be resolved). What `http` says itself stays.
+    #[test]
+    fn what_no_answer_says() {
+        use std::io::{Error, ErrorKind};
+        let offline = no_answer(&Error::from_raw_os_error(12007));
+        assert!(offline.starts_with("GitHub ") && !offline.contains("12007"), "{offline}");
+        for kind in [ErrorKind::InvalidData, ErrorKind::InvalidInput] {
+            assert_eq!(no_answer(&Error::new(kind, "the answer is too large")), "the answer is too large");
         }
     }
 

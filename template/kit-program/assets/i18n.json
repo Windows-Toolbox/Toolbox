@@ -20,8 +20,8 @@
     "en": "Good to know"
   },
   "page.pc": {
-    "de": "Was dieses Programm an deinem PC tut: Es zählt die Minuten, die es läuft. Es braucht keine Administrator-Rechte, geht nicht ins Internet und schreibt nur in seinen eigenen Ordner.",
-    "en": "What this program does to your PC: it counts the minutes it runs. It needs no administrator rights, does not go online and writes only into its own folder."
+    "de": "Was dieses Programm an deinem PC tut: Es zählt die Minuten, die es läuft. Es braucht keine Admin-Rechte, geht nicht ins Internet und schreibt nur in seinen eigenen Ordner.",
+    "en": "What this program does to your PC: it counts the minutes it runs. It needs no admin rights, does not go online and writes only into its own folder."
   },
   "menu.in_tray": {
     "de": "Minuten zeigen",

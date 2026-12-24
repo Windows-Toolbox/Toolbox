@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use kit::manifest::Text;
+use kit::t;
 use kit::update::zip;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -150,7 +151,7 @@ pub struct Contents {
 /// programs is ignored. (A zip of Toolbox 2.1.0 holds only `settings.json` per program – the same layout.)
 pub fn read(bytes: &[u8]) -> Result<Contents, String> {
     let files: BTreeMap<String, Vec<u8>> = zip::read(bytes, MAX_FILE)?.into_iter().collect();
-    let index: Index = files.get(INDEX).and_then(|b| serde_json::from_slice(b).ok()).ok_or("this zip holds no exported settings of the Windows Toolbox")?;
+    let index: Index = files.get(INDEX).and_then(|b| serde_json::from_slice(b).ok()).ok_or_else(|| t!("gear.import.not_ours"))?;
     let object = |name: &str, bytes: &[u8]| match serde_json::from_slice::<Value>(bytes) {
         Ok(v) if v.is_object() => Ok(v),
         _ => Err(format!("{name} in the zip is not a settings file")),

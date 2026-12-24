@@ -42,8 +42,8 @@ fn the_list_loads_fails_and_comes() {
     let (mut h, agent) = open("get", SIZE, library(collection()), None);
     go(&mut h, "Get programs");
     assert!(says(&h, "Loading the list from GitHub …"));
-    answer(&mut h, Err("GitHub cannot be reached".into()));
-    assert!(says(&h, "The list could not be loaded: GitHub cannot be reached") && !says(&h, "Loading the list"));
+    answer(&mut h, Err("GitHub cannot be reached – is this PC online?".into()));
+    assert!(says(&h, "The list could not be loaded: GitHub cannot be reached – is this PC online?") && !says(&h, "Loading the list"));
     click(&mut h, Role::Button, "Try again");
     assert!(says(&h, "Loading the list from GitHub …") && !says(&h, "could not be loaded"));
     answer(&mut h, Ok(vec![]));
@@ -349,7 +349,7 @@ fn pictures() {
         let mut busy = library.clone();
         busy.updating.insert("screen_zones".into(), Updating::Downloading("1.0.0".into()));
         shot("get_busy", SIZE, busy, Ok(first_list()));
-        shot("get_failed", SIZE, library.clone(), Err("GitHub cannot be reached: the name could not be resolved".into()));
+        shot("get_failed", SIZE, library.clone(), Err("GitHub cannot be reached – is this PC online?".into()));
         library.settings.zoom = 2.0;
         // Higher than the smallest window, or only the first line of a program would be seen.
         shot("get_narrow", [SMALLEST[0], 900.0], library, Ok(first_list()));

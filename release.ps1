@@ -2,4 +2,11 @@
 # stand once for all programs: sign\release.ps1. An installed Toolbox finds the release with "Update".
 param([switch]$Check)
 $ErrorActionPreference = 'Stop'
+# Every Toolbox reads programs.json from GitHub ("Get programs"), signed. toolbox\tests\programs.json is the list this version is
+# tested with; forgotten here, users would get the old list.
+$lists = 'programs.json', 'toolbox\tests\programs.json' | ForEach-Object { [IO.File]::ReadAllText((Join-Path $PSScriptRoot $_)) -replace "`r", '' }
+if ($lists[0] -cne $lists[1]) {
+    $text = 'programs.json is not the list in toolbox\tests\programs.json - copy it here and sign it: cargo run --release -p sign -- file programs.json'
+    if ($Check) { Write-Warning "A real release would stop here: $text" } else { throw $text }
+}
 & (Join-Path $PSScriptRoot 'sign\release.ps1') -Folder $PSScriptRoot -Check:$Check

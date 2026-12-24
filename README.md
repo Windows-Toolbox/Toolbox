@@ -9,7 +9,7 @@ change their settings, let them start with Windows. Every program also runs with
 |---|---|---|
 | **Hardware Monitor** | [Hardware-Monitor](https://github.com/Windows-Toolbox/Hardware-Monitor) | CPU and GPU temperature in the taskbar, a window with all hardware values, power consumption with costs, fan curves, drive health, privacy mode. |
 | **Discord Plus** | *coming soon* | Extensions for Discord – so far the call status: shows "In a call" while you are in a call or voice chat, for friends without access to the server or call as well |
-| **Screen Zones** | [Screen-Zones](https://github.com/Windows-Toolbox/Screen-Zones) | Puts games and programs borderless into a fixed zone of the screen (16:9 left/centre/right, 21:9, halves) and keeps them there – one entry per game, at every start |
+| **Screen Zones** | [Screen-Zones](https://github.com/Windows-Toolbox/Screen-Zones) | Puts games and programs borderless into a fixed zone of the screen (16:9 left/middle/right, 21:9, halves, whole screen or an aspect ratio of your own) and keeps them there – one entry per game, at every start |
 | **Steam Shortcuts** | *coming soon* | Adds games and programs to Steam (so the Steam Controller works in them) and points desktop icons at Steam – and back |
 | **Cube Game** | [Cube-Game](https://github.com/Windows-Toolbox/Cube-Game) | Arena shooter: the game window keeps shrinking, shots against its edges push them back out (WASD + mouse) |
 | **Multiclaude** | *coming soon* | Switches with one click which Claude subscription the next `claude` in any terminal starts with; the tray shows the Claude logo with the active account's number, a click goes to the next account |
@@ -32,7 +32,7 @@ has to be installed. If **Smart App Control** is on in Windows 11, it may block 
 ## Kurz auf Deutsch
 
 Ein Fenster für eine Sammlung kleiner Windows-Programme: mit einem Klick holen, starten, stoppen, einstellen und mit Windows starten
-lassen. Jedes Programm läuft auch ohne die Toolbox. Alles gibt es auf Deutsch, die Sprache stellst du in den Einstellungen ein.
+lassen. Jedes Programm läuft auch ohne die Toolbox. Alles gibt es auf Deutsch (nur Cube Game selbst ist auf Englisch), die Sprache stellst du in den Einstellungen ein.
 
 1. `toolbox-<Version>.zip` von der [Release-Seite](https://github.com/Windows-Toolbox/Toolbox/releases/latest) laden.
 2. In einen eigenen Ordner entpacken, der bleiben kann, zum Beispiel `C:\Tools\Toolbox` (nicht unter *Programme*).
@@ -69,7 +69,7 @@ Below, **Recently** lists the last messages, so none is missed while the window 
 - **Icon in the taskbar**: switched off, the program shows no icon and no numbers there and still keeps running,
 - **Update** (in the ⋯ menu) for a program whose manifest names its repository: asks GitHub, loads a newer release only,
   checks its signature, swaps the files (`data\` stays as it is) and starts the program again if it ran. A copy you build
-  yourself shows "built here – run build.ps1" instead.
+  yourself shows "Built here – a new version comes with build.ps1" instead.
 
 A kit program's page shows its settings; a change takes effect in the running program at once. A stopped program
 can be configured as well: the Toolbox starts it without its work, only to show the page, and it ends again when

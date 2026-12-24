@@ -120,7 +120,7 @@
     "en": "The icon in the taskbar at the bottom"
   },
   "welcome.clock.text": {
-    "de": "Die Toolbox hat unten rechts in der Taskleiste ein Symbol. Windows 11 versteckt neue Symbole erst hinter dem Pfeil ^. Ziehe es von dort in die Taskleiste, oder schalte es in den Windows-Einstellungen unter „Weitere Taskleistensymbole“ ein.",
+    "de": "Die Toolbox hat unten rechts in der Taskleiste ein Symbol. Windows 11 versteckt neue Symbole erst hinter dem Pfeil ^. Ziehe es von dort in die Taskleiste, oder schalte es in den Windows-Einstellungen unter „Andere Taskleistensymbole“ ein.",
     "en": "The Toolbox has an icon at the bottom right, in the taskbar. Windows 11 first hides new icons behind the arrow ^. Drag it from there into the taskbar, or switch it on in the Windows settings under “Other system tray icons”."
   },
   "welcome.close.title": {
@@ -233,7 +233,7 @@
     "en": "Off: the Toolbox keeps running without an icon, and a double-click on Toolbox.exe opens this window. It only appears for a moment for a notification you have switched on. Every program has a switch for its own icon on its page."
   },
   "gear.tray.text": {
-    "de": "Die Toolbox hat unten rechts in der Taskleiste ein Symbol: Linksklick öffnet dieses Fenster, Rechtsklick zeigt alle Programme. Windows 11 versteckt neue Symbole zuerst hinter dem Pfeil ^. Ziehe das Symbol von dort in die Taskleiste – oder schalte es in den Windows-Einstellungen unter „Weitere Taskleistensymbole“ ein. Nach dem Verschieben des Toolbox-Ordners musst du das einmal wiederholen.",
+    "de": "Die Toolbox hat unten rechts in der Taskleiste ein Symbol: Linksklick öffnet dieses Fenster, Rechtsklick zeigt alle Programme. Windows 11 versteckt neue Symbole zuerst hinter dem Pfeil ^. Ziehe das Symbol von dort in die Taskleiste – oder schalte es in den Windows-Einstellungen unter „Andere Taskleistensymbole“ ein. Nach dem Verschieben des Toolbox-Ordners musst du das einmal wiederholen.",
     "en": "The Toolbox has an icon at the bottom right, in the taskbar: a left click opens this window, a right click shows all programs. Windows 11 first hides new icons behind the arrow ^. Drag the icon from there into the taskbar – or switch it on in the Windows settings under “Other system tray icons”. After moving the Toolbox's folder you have to do that once more."
   },
   "gear.tray.open": {
@@ -298,8 +298,8 @@
     "en": "it does not answer."
   },
   "toast.autostart_failed": {
-    "de": "{name}: „Mit Windows starten“ ließ sich nicht ändern – {why}",
-    "en": "{name}: “Start with Windows” could not be changed – {why}"
+    "de": "{name}: „Mit Windows starten“ ließ sich nicht ändern: {why}",
+    "en": "{name}: “Start with Windows” could not be changed: {why}"
   },
   "toast.new_build": {
     "de": "{name}: neue Version geladen",
@@ -347,8 +347,8 @@
     "en": "Installing version {version} …"
   },
   "update.not_possible": {
-    "de": "das Programm nennt kein Repository oder keinen Schlüssel für Updates",
-    "en": "the program names no repository or no key for updates"
+    "de": "das Programm nennt keine Quelle für Updates",
+    "en": "the program names no source for updates"
   },
   "update.older": {
     "de": "auf GitHub liegt nur Version {version}, hier war schon {installed}",
@@ -363,8 +363,8 @@
     "en": "{name} is up to date (version {version})."
   },
   "toast.update.no_release": {
-    "de": "{name}: auf GitHub gibt es noch keine Version zum Herunterladen.",
-    "en": "{name}: there is no release on GitHub yet."
+    "de": "{name}: Es gibt noch keine veröffentlichte Version.",
+    "en": "{name}: there is no released version yet."
   },
   "toast.update.failed": {
     "de": "{name} ließ sich nicht aktualisieren: {why}",
@@ -423,8 +423,8 @@
     "en": "Everything is up to date."
   },
   "toast.check.failed": {
-    "de": "GitHub hat nicht geantwortet – {why}",
-    "en": "GitHub did not answer – {why}"
+    "de": "Nach Updates schauen ging nicht: {why}",
+    "en": "Looking for updates did not work: {why}"
   },
   "get.open": {
     "de": "Programme holen …",
@@ -463,8 +463,8 @@
     "en": "on the list"
   },
   "get.no_release": {
-    "de": "auf GitHub gibt es noch keine Version zum Herunterladen",
-    "en": "there is no release on GitHub yet"
+    "de": "es gibt noch keine veröffentlichte Version",
+    "en": "there is no released version yet"
   },
   "get.not_added": {
     "de": "es liegt schon ein Programm mit derselben Kennung auf der Liste",
@@ -476,7 +476,7 @@
   },
   "toast.get.failed": {
     "de": "{name} ließ sich nicht holen: {why}",
-    "en": "{name} could not be got: {why}"
+    "en": "{name} could not be downloaded: {why}"
   },
   "toast.fetched": {
     "de": "{name} {version} ist wieder vollständig da.",
@@ -496,7 +496,7 @@
     "en": "{name} crashed and was started again ({n} of 3)."
   },
   "toast.crash.gave_up": {
-    "de": "{name} ist dreimal in zehn Minuten abgestürzt – die Toolbox startet es nicht mehr von selbst. Mehr steht in seinem Log.",
+    "de": "{name} ist dreimal in zehn Minuten abgestürzt – die Toolbox startet es nicht mehr von selbst. Mehr steht in seinem Protokoll.",
     "en": "{name} crashed three times in ten minutes – the Toolbox no longer starts it by itself. Its log says more."
   },
   "gear.autostart": {
@@ -504,8 +504,8 @@
     "en": "Start the Toolbox with Windows"
   },
   "gear.autostart.hint": {
-    "de": "Nur das Symbol im Tray, ohne Fenster. Programme mit „Mit Windows starten“ starten unabhängig davon.",
-    "en": "Only the tray icon, without the window. Programs with “Start with Windows” start regardless."
+    "de": "Nur das Symbol in der Taskleiste, ohne Fenster. Programme mit „Mit Windows starten“ starten unabhängig davon.",
+    "en": "Only the icon in the taskbar, without the window. Programs with “Start with Windows” start regardless."
   },
   "gear.start_menu": {
     "de": "Im Startmenü zeigen",
@@ -524,7 +524,7 @@
     "en": "Back up settings"
   },
   "gear.backup.text": {
-    "de": "Eine Zip-Datei mit den Einstellungen der Toolbox und allem, was die Programme auf der Liste in ihrem data-Ordner haben (Einstellungen, Sicherungen, Spielstände) – für einen anderen PC oder eine andere Kopie. Ohne Logs.",
+    "de": "Eine Zip-Datei mit den Einstellungen der Toolbox und allem, was die Programme auf der Liste in ihrem data-Ordner haben (Einstellungen, Sicherungen, Spielstände) – für einen anderen PC oder eine andere Kopie. Ohne Protokolle.",
     "en": "One zip file with the settings of the Toolbox and everything the programs on the list keep in their data folder (settings, backups, saves) – for another PC or another copy. No logs."
   },
   "gear.backup.logins": {
@@ -583,6 +583,10 @@
     "de": "In der Datei ist nichts, was hier passt.",
     "en": "Nothing in the file fits here."
   },
+  "gear.import.not_ours": {
+    "de": "diese Zip-Datei enthält keine exportierten Einstellungen der Windows Toolbox",
+    "en": "this zip holds no exported settings of the Windows Toolbox"
+  },
   "gear.import.do": {
     "de": "Importieren",
     "en": "Import"
@@ -592,8 +596,8 @@
     "en": "Cancel"
   },
   "toast.exported": {
-    "de": "Einstellungen gespeichert: {file} (die Toolbox + {count} Programme)",
-    "en": "Settings saved: {file} (the Toolbox + {count} programs)"
+    "de": "Einstellungen gespeichert: {file} (die Toolbox, Programme: {count})",
+    "en": "Settings saved: {file} (the Toolbox, programs: {count})"
   },
   "toast.exported.without": {
     "de": "Ohne Anmeldungen.",
@@ -604,8 +608,8 @@
     "en": "Exporting did not work – {why}"
   },
   "toast.imported": {
-    "de": "Einstellungen übernommen ({count} Programme).",
-    "en": "Settings imported ({count} programs)."
+    "de": "Einstellungen übernommen (Programme: {count}).",
+    "en": "Settings imported (programs: {count})."
   },
   "toast.import_failed": {
     "de": "Importieren ging nicht – {why}",
@@ -724,8 +728,8 @@
     "en": "Uninstall all removes these entries, ends every program and the Toolbox – afterwards you can simply delete their folders."
   },
   "gear.uninstall.kept": {
-    "de": "Für Aufgaben und Ordner, die ein Programm mit Admin-Rechten eingerichtet hat, fragt Windows einmal nach Admin-Rechten. Ein Treiber wie PawnIO bleibt installiert – andere Programme nutzen ihn vielleicht auch (entfernen: winget uninstall namazso.PawnIO).",
-    "en": "For tasks and folders a program set up with admin rights, Windows asks for admin rights once. A driver such as PawnIO stays installed – other programs may use it too (to remove it: winget uninstall namazso.PawnIO)."
+    "de": "Für Aufgaben und Ordner, die ein Programm mit Admin-Rechten eingerichtet hat, fragt Windows einmal nach Admin-Rechten. Ein Treiber wie PawnIO bleibt installiert – andere Programme nutzen ihn vielleicht auch (entfernen: in den Windows-Einstellungen unter Apps).",
+    "en": "For tasks and folders a program set up with admin rights, Windows asks for admin rights once. A driver such as PawnIO stays installed – other programs may use it too (to remove it: Windows Settings, under Apps)."
   },
   "gear.uninstall.do": {
     "de": "Deinstallieren und beenden",

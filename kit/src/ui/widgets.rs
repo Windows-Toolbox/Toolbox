@@ -2,6 +2,7 @@
 //! the ⋯ menu, folding sections, tabs, switches with several positions. Each tells a screen reader its name, what
 //! it is and whether it is on.
 
+use egui::accesskit::Action;
 use egui::text_selection::LabelSelectionState;
 use egui::{Color32, FontId, Key, Popup, Pos2, Rect, RichText, Role, Sense, Stroke, TextStyle, WidgetInfo, WidgetText, pos2, vec2};
 
@@ -190,6 +191,39 @@ pub fn notice_with(ui: &mut egui::Ui, tone: Tone, text: &str, details: impl FnOn
     });
 }
 
+/// What a screen reader asks of the widget `id` that folds: to open (`Some(true)`) or to shut. egui itself answers only
+/// a click, so whatever says that it folds (`says_folding`) has to ask this too.
+pub fn fold_asked(ui: &egui::Ui, id: egui::Id) -> Option<bool> {
+    let asked = |action| ui.input(|i| i.has_accesskit_action_request(id, action));
+    if asked(Action::Expand) {
+        Some(true)
+    } else if asked(Action::Collapse) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Tells a screen reader that the widget `id` folds and whether it is open. Its name comes from `widget_info`.
+pub fn says_folding(ui: &egui::Ui, id: egui::Id, open: bool) {
+    ui.ctx().accesskit_node_builder(id, |node| {
+        node.set_expanded(open);
+        node.add_action(if open { Action::Collapse } else { Action::Expand });
+    });
+}
+
+/// egui's folding heading, just drawn, opens or shuts when a screen reader asks for it.
+pub(crate) fn answer_folding<R>(ui: &egui::Ui, drawn: &egui::CollapsingResponse<R>) {
+    let id = drawn.header_response.id;
+    if let Some(open) = fold_asked(ui, id)
+        && let Some(mut state) = egui::collapsing_header::CollapsingState::load(ui.ctx(), id)
+        && state.is_open() != open
+    {
+        state.toggle(ui);
+        state.store(ui.ctx());
+    }
+}
+
 /// The ⋯ button with everything that is needed less often; `add` draws the menu.
 pub fn more_menu(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> egui::Response {
     // As high as the buttons beside it.
@@ -198,6 +232,11 @@ pub fn more_menu(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> egui::Re
     let size = vec2(16.0 + 2.0 * padding.x, (line + 2.0 * padding.y).max(ui.spacing().interact_size.y));
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let popup = Popup::default_response_id(&response);
+    match fold_asked(ui, response.id) {
+        Some(true) => Popup::open_id(ui.ctx(), popup),
+        Some(false) => Popup::close_id(ui.ctx(), popup),
+        None => {}
+    }
     let was_open = Popup::is_id_open(ui.ctx(), popup);
     let menu = Popup::menu(&response).show(add);
     // egui closes the menu after a click with the mouse; what was chosen by keyboard closes it as well, and the
@@ -215,8 +254,8 @@ pub fn more_menu(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> egui::Re
     response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), t!("kit.more")));
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_has_popup(egui::accesskit::HasPopup::Menu);
-        node.set_expanded(open);
     });
+    says_folding(ui, response.id, open);
     if ui.is_rect_visible(rect) {
         let look = if open { ui.visuals().widgets.open } else { *ui.style().interact(&response) };
         ui.painter().rect(rect.expand(look.expansion), look.corner_radius, look.weak_bg_fill, look.bg_stroke, egui::StrokeKind::Inside);
@@ -236,8 +275,10 @@ pub fn section<R>(ui: &mut egui::Ui, title: &str, salt: impl std::hash::Hash + s
 
 /// Like `section`; `open`: how it starts out, before the user folds it either way.
 pub fn section_folded<R>(ui: &mut egui::Ui, title: &str, salt: impl std::hash::Hash + std::fmt::Debug, open: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
-    let heading = RichText::new(title).color(accent(ui));
-    egui::CollapsingHeader::new(heading).id_salt(salt).default_open(open).show(ui, add).body_returned
+    let title = RichText::new(title).color(accent(ui));
+    let drawn = egui::CollapsingHeader::new(title).id_salt(salt).default_open(open).show(ui, add);
+    answer_folding(ui, &drawn);
+    drawn.body_returned
 }
 
 /// A button of a bar at the top of a window, as the editor's module bar was: bigger than the others, blue while chosen.
@@ -474,6 +515,13 @@ pub(crate) mod testing {
         press(Key::Tab, Modifiers::SHIFT)
     }
 
+    /// What a screen reader asks of the widget with this name, frame by frame.
+    pub fn asks(screen: &Screen, name: &str, action: egui::accesskit::Action) -> [Vec<Event>; 2] {
+        let target_node = screen.nodes().find(|(_, n)| n.label() == Some(name)).unwrap_or_else(|| panic!("no {name:?}")).0;
+        let request = egui::accesskit::ActionRequest { action, target_tree: egui::accesskit::TreeId::ROOT, target_node, data: None };
+        [vec![Event::AccessKitActionRequest(request)], vec![]]
+    }
+
     /// A click, frame by frame: there, down, up, and one to look at the result.
     pub fn click(pos: Pos2) -> [Vec<Event>; 4] {
         let button = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
@@ -486,7 +534,7 @@ mod tests {
     use egui::accesskit::Toggled;
     use egui::{Event, Shape as Painted};
 
-    use super::testing::{Screen, click, key};
+    use super::testing::{Screen, asks, click, key};
     use super::*;
 
     /// A colour of the theme the tests draw in.
@@ -641,7 +689,15 @@ mod tests {
         assert_eq!(screen.focused_name(), "Restart");
         draw(&mut screen, key(Key::Enter));
         let count = draw(&mut screen, vec![]);
-        assert_eq!((open(&screen), count, screen.focused_name()), (false, 2, more));
+        assert_eq!((open(&screen), count, screen.focused_name()), (false, 2, more.clone()));
+
+        // A screen reader opens and closes it by name; asking twice changes nothing.
+        for (action, want) in [(Action::Expand, true), (Action::Expand, true), (Action::Collapse, false), (Action::Collapse, false)] {
+            for events in asks(&screen, &more, action) {
+                draw(&mut screen, events);
+            }
+            assert_eq!((open(&screen), screen.named(&more).is_expanded()), (want, Some(want)), "{action:?}");
+        }
     }
 
     #[test]
@@ -679,5 +735,13 @@ mod tests {
             draw(&mut screen, vec![]);
         }
         assert_eq!(screen.named(title).is_expanded(), Some(false));
+
+        // A screen reader opens and shuts it as well; asking twice changes nothing.
+        for (action, want) in [(Action::Expand, true), (Action::Expand, true), (Action::Collapse, false), (Action::Collapse, false)] {
+            for events in asks(&screen, title, action).into_iter().chain(vec![vec![]; 5]) {
+                draw(&mut screen, events);
+            }
+            assert_eq!(screen.named(title).is_expanded(), Some(want), "{action:?}");
+        }
     }
 }

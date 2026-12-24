@@ -14,7 +14,7 @@ use super::{PageView, health_mark};
 use crate::page::{Button, Item, List, Picture};
 use crate::proto::{Command, Health};
 use crate::t;
-use crate::ui::{Shape, Tone, accent, card_fill, chosen_fill, health_color, muted, status_line, text_field};
+use crate::ui::{Shape, Tone, accent, answer_folding, card_fill, chosen_fill, fold_asked, health_color, muted, says_folding, status_line, text_field};
 
 /// The sort every list has: by group (in the list's order of groups), then A–Z. Without groups: A–Z.
 const ACTIVE_FIRST: &str = "";
@@ -360,7 +360,7 @@ impl PageView {
             if r.hovered() {
                 st.hovered = Some(item.id.clone());
             }
-            if r.clicked() {
+            if r.clicked() || fold_asked(ui, r.id) == Some(!open) {
                 st.open = if open { None } else { Some(item.id.clone()) };
             }
             if open {
@@ -455,7 +455,8 @@ impl PageView {
             let title = RichText::new(format!("{}  {}", g.label, mine.len())).color(accent(ui));
             let header = egui::CollapsingHeader::new(title).id_salt(("kit.list.group", &list.key, &g.id)).default_open(g.open);
             let header = if filtering { header.open(Some(true)) } else { header };
-            header.show(ui, |ui| self.rows(ui, list, &mine, st, side, out));
+            let drawn = header.show(ui, |ui| self.rows(ui, list, &mine, st, side, out));
+            answer_folding(ui, &drawn);
         }
         // Entries of no known group come last, under no heading.
         let rest: Vec<&Item> = rows.iter().filter(|i| !list.groups.iter().any(|g| g.id == i.group)).copied().collect();
@@ -526,8 +527,13 @@ impl PageView {
             true => WidgetInfo::selected(role, ui.is_enabled(), marked, &item.title),
             false => WidgetInfo::labeled(role, ui.is_enabled(), &item.title),
         });
+        if !compact {
+            says_folding(ui, r.id, marked);
+        }
         ui.ctx().accesskit_node_builder(r.id, |node| {
-            if compact { node.set_selected(marked) } else { node.set_expanded(marked) }
+            if compact {
+                node.set_selected(marked);
+            }
             let more = spoken(item);
             if !more.is_empty() {
                 node.set_description(more);
@@ -559,7 +565,7 @@ mod tests {
 
     use super::*;
     use crate::page::{Block, Group, Page};
-    use crate::ui::widgets::testing::{Screen, click, key};
+    use crate::ui::widgets::testing::{Screen, asks, click, key};
     use crate::ui::{bad, good, warn};
 
     fn item(id: &str, title: &str, group: &str, last: Option<f64>) -> Item {
@@ -666,6 +672,15 @@ mod tests {
         draw(&mut screen, &mut view, &l, key(Key::Space));
         draw(&mut screen, &mut view, &l, vec![]);
         assert_eq!((expanded(&screen), state(&screen).open), (Some(false), None));
+
+        // A screen reader opens and shuts it as well; asking twice changes nothing.
+        use egui::accesskit::Action;
+        for (action, want) in [(Action::Expand, true), (Action::Expand, true), (Action::Collapse, false), (Action::Collapse, false)] {
+            for events in asks(&screen, "Anno", action) {
+                draw(&mut screen, &mut view, &l, events);
+            }
+            assert_eq!(expanded(&screen), Some(want), "{action:?}");
+        }
 
         tab_to(&mut screen, &mut view, &l, "Play");
         assert_eq!(screen.named("Play").description(), Some("Anno"), "whose button it is");

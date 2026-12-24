@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use kit::manifest::Text;
-use kit::{http, i18n, update};
+use kit::{i18n, update};
 use serde::{Deserialize, Serialize};
 
 /// Where the list lies: the `main` branch of this repo. The signature lies next to it.
@@ -69,13 +69,8 @@ pub fn parse(json: &[u8], signature: &str, key: &str) -> Result<Vec<Offer>, Stri
 /// Loads the list from GitHub and checks it against the key compiled into the Toolbox.
 pub fn load() -> Result<Vec<Offer>, String> {
     const LIMIT: usize = 1024 * 1024;
-    let fetch = |url: &str| match http::get(url, &[], LIMIT) {
-        Ok(answer) if answer.ok() => Ok(answer.body),
-        Ok(answer) => Err(format!("{url}: the server answered {}", answer.status)),
-        Err(e) => Err(format!("GitHub cannot be reached: {e}")),
-    };
-    let json = fetch(URL)?;
-    let signature = fetch(&format!("{URL}.sig"))?;
+    let json = update::fetch(URL, LIMIT)?;
+    let signature = update::fetch(&format!("{URL}.sig"), LIMIT)?;
     parse(&json, &String::from_utf8_lossy(&signature), update::KEY)
 }
 

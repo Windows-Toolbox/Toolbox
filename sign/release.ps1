@@ -25,6 +25,16 @@ function Invoke-Git($repo, [string[]]$arguments) {
     $out
 }
 
+# ---------- the GitHub CLI: asked for before the long build ----------
+if (-not $Check) {
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw 'the GitHub CLI (gh) is missing: https://cli.github.com' }
+    $ErrorActionPreference = 'Continue'
+    gh auth status --hostname github.com *> $null
+    $signedIn = $LASTEXITCODE -eq 0
+    $ErrorActionPreference = 'Stop'
+    if (-not $signedIn) { throw 'the GitHub CLI is not signed in - run: gh auth login' }
+}
+
 # ---------- what is released is what GitHub has ----------
 # The program, and the kit that is compiled into it: whoever clones the program gets the kit from GitHub, too.
 foreach ($repo in @($Folder, $toolbox) | Select-Object -Unique) {
@@ -51,6 +61,8 @@ $version = $manifest.version
 $title = if ($manifest.name -is [string]) { $manifest.name } else { $manifest.name.en }
 $name = "$($manifest.id)-$version"
 $tag = "v$version"
+# A tag without its release would silently give the release that old commit instead of this one.
+if (Invoke-Git $Folder @('tag', '--list', $tag)) { Stop-Or-Say "the tag $tag is already there on this PC - delete it, or raise the version in Cargo.toml" }
 if (-not (Test-Path (Join-Path $stage $manifest.exe))) { throw "the build has no $($manifest.exe)" }
 if ($manifest.kit -ne $kit) { Stop-Or-Say "it was built with kit $($manifest.kit), the Toolbox's repo stands at $kit" }
 
@@ -95,8 +107,6 @@ if (-not $Check) {
     $released = $LASTEXITCODE -eq 0
     $ErrorActionPreference = 'Stop'
     if ($released) { throw "$tag was already released - raise the version in Cargo.toml" }
-    # A tag without its release would silently give the release that old commit instead of this one.
-    if (Invoke-Git $Folder @('tag', '--list', $tag)) { throw "the tag $tag is already there on this PC - delete it, or raise the version in Cargo.toml" }
     if (Invoke-Git $Folder @('ls-remote', '--tags', 'origin', "refs/tags/$tag")) { throw "the tag $tag is already there on GitHub - delete it, or raise the version in Cargo.toml" }
     # `sign` makes a new key if there is none, and no installed program would take a release signed with that.
     $keyFile = if ($env:TOOLBOX_RELEASE_KEY) { $env:TOOLBOX_RELEASE_KEY } else { Join-Path $env:USERPROFILE '.windows-toolbox\release-key' }
