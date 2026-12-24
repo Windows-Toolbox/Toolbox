@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 # tested with; forgotten here, users would get the old list.
 $lists = 'programs.json', 'toolbox\tests\programs.json' | ForEach-Object { [IO.File]::ReadAllText((Join-Path $PSScriptRoot $_)) -replace "`r", '' }
 if ($lists[0] -cne $lists[1]) {
-    $text = 'programs.json is not the list in toolbox\tests\programs.json - copy it here and sign it: cargo run --release -p sign -- file programs.json'
+    $text = 'programs.json and toolbox\tests\programs.json differ - copy the NEWER one over the other; if programs.json changed, sign it: cargo run --release -p sign -- file programs.json'
     if ($Check) { Write-Warning "A real release would stop here: $text" } else { throw $text }
 }
 & (Join-Path $PSScriptRoot 'sign\release.ps1') -Folder $PSScriptRoot -Check:$Check

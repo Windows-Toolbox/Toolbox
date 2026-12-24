@@ -1874,7 +1874,8 @@ fills in (section 8). 1.0.x ignores it.
 it either. For one whose repo is still private or has no release. To release it: make the repo public, publish the release, then take
 `soon` out here and sign the list again. No new Toolbox is needed for that. An older Toolbox ignores the field and says that there is no release.
 
-`toolbox/tests/programs.json` is a copy for the tests and their pictures, as the list is for the first release.
+`toolbox/tests/programs.json` is a copy for the tests and their pictures. After a change of the list copy it there, too (and renew the pictures):
+`release.ps1` stops when the two differ.
 
 ### 15.6 Signed releases
 
