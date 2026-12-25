@@ -42,7 +42,7 @@ The Toolbox is a **library and launcher**, not a framework that programs live in
 its own that runs without the Toolbox; the Toolbox finds it through its `program.json`, shows its status, starts and
 stops it, and draws the settings page the program sends. All of that works today (README.md):
 the Toolbox is downloaded once, gets every program with one click and updates it from its signed release (section 9).
-Section 11 tells in which order it was built.
+Section 11 tells what is still open.
 
 ---
 
@@ -1228,7 +1228,7 @@ asks for it (other programs may use the same driver).
 | **Multiclaude** | kit program, background: start scripts `claude`/`claude1`/`claude2` in front of the PATH, a file says which account `claude` starts | done |
 | **Cube Game** | kit program without background role: Play runs the game on the worker's thread until the window closes (`Runtime::stop`) | done (Rust; own Win32 windows + tiny-skia, not macroquad – the window *is* the arena) |
 | **Last Bastion** | external exe | done – its `program.json` lies in its repo |
-| **Hardware Monitor** | kit program, background; its detail window is the same exe in a second role | done (Rust; the bridge `LhmBridge.exe` in C#) – see below and section 11 |
+| **Hardware Monitor** | kit program, background; its detail window is the same exe in a second role | done (Rust; the bridge `LhmBridge.exe` in C#) – see below |
 
 Each program's README holds its details and its checklist (section 14).
 
@@ -1296,139 +1296,23 @@ time the window opens – the same "save, reopen, see it" loop.
 
 ## 11. Roadmap – what is still to come
 
-Each step ends in a state that can be used daily and committed. The order follows what is needed first; the
-numbers continue the milestones the work so far was done in (M0 prototype, M1 kit + Toolbox, M2 the script page
-and Last Bastion, M3 Discord Plus, M5 Cube Game, plus Screen Zones and Steam Shortcuts in between).
+Everything this document describes is built, unless its section says otherwise. How it came about, step by step, stands in the git
+history of this file; the names of the steps still appear in some sections:
 
-**M3, the rest – releases and updates** (built and released 2026-11-22):
+| Step | What | Done |
+|---|---|---|
+| M0 | the throw-away prototype that checked the assumptions | 2026-11-16 |
+| M1 | the kit and the Toolbox | 2026-11 |
+| M2, M3, M5 | Last Bastion's entry, Discord Plus, Cube Game; signed releases, updates, "Get programs" | 2026-11 |
+| M4 | the Hardware Monitor in Rust, the bridge, `kit::setup` | 2026-11-24 |
+| M6 | restart after a crash, start with Windows, export / import, Clean up, Uninstall all | 2026-11-22 |
 
-- **Update** on a program's page and **Update all** (section 9; since 2026-12-22 under "Get programs") – for every program whose manifest
-  names `repository` and `update_key`, and for the Toolbox itself (in its settings). The agent does it on a thread
-  of its own and shows each step on the page (looking – loading version x – installing version x). Only a newer
-  release is loaded. A kit program is ended before the swap (its page-only process too, so the window reconnects
-  to the new exe) and started again if it ran; a plain exe is left running – its files are put
-  aside and the new ones count from the next start. The Toolbox restarts itself after its own update ("Update
-  all" does it last). On a developer copy the button gives way to the hint "built here – run `build.ps1`".
-  Checked for real on 2026-11-22 with the Screen Zones release v1.0.0 from GitHub in a sandbox: 0.9.0 → 1.0.0,
-  also while it ran (ended, swapped, started again).
-- **A release without our files** (the Python Toolbox's v1.0.0 from 2026-10) is not an error: its version still
-  decides "up to date"; only a download of it would fail (`Release::zip` is an `Option`).
-- **Get programs**: `programs.json` in this repo's root with `programs.json.sig` (15.5); a place of its own in the side bar
-  since 2026-12-22, and a button on the welcome page ("Get programs …"). A click on "Get" loads the latest release, checks it against the key the
-  signed list names, unpacks it into `programs\<id>\` next to `Toolbox.exe`, puts it on the list and shows its
-  page. Checked for real on 2026-11-22 in a sandbox: the list from GitHub, then all five programs got.
-- **All releases again as 1.0.0** (2026-11-24): every earlier release and its tag was deleted on GitHub, and the
-  Toolbox and every program were released anew as v1.0.0 – a clean start now that everything is Rust. An installed
-  copy with a higher version (2.x, 3.0.0) does not see 1.0.0 as an update: such a PC gets the programs fresh. The
-  version numbers below are the history before that.
-- **The releases** (2026-11-22, all signed with the key of 15.6): Toolbox v2.0.0 (`release.ps1` and `RELEASE.md`
-  in this repo, like every program's), Cube Game v2.0.0, Discord Plus v2.0.0, Hardware Monitor v2.0.0 (with
-  `python\`, without `runtime\` and `lhm\` – "Set up" makes those), Steam Shortcuts v1.0.0; Screen Zones v1.0.0 was
-  released before. Not tried yet: a fresh PC from the Toolbox zip alone, and Hardware Monitor's "Set up" from a
-  release.
-- **`template\kit-program\`**, from Discord Plus: a small background program (settings, page, status, tray menu,
-  worker, the three tests) with `build.ps1`, `release.ps1` and its README on how to make a new program from it. A
-  copy outside this repo builds against the kit on GitHub and runs (checked 2026-11-22).
-- **The two classic mistakes** (section 9): `kit::app::init` stops a program started from a zip preview
-  (Explorer's `Temp1_<name>.zip`, 7-Zip's `7zO…`, WinRAR's `Rar$EX…`) or from a folder whose `data\` it cannot
-  write, with a message in the language of Windows that says what to do. Checked with a real exe in both places.
-- **Done 2026-11-27**: a kit program that runs without a Toolbox offers updates itself (section 9).
-- **Done 2026-12-09**: a program's own settings window without a Toolbox (4.4, `kit::window`, feature `window`).
+Still open:
 
-**M4 – Hardware Monitor in Rust** – done 2026-11-24. Before, its repo held a Rust program that connected
-the Python monitor to the Toolbox (page, Start/Stop, status, settings); the monitor itself – sensors, tray icons,
-detail window – was Python with its own runtime, started with admin rights through a task. The port:
+- **A fresh PC from the release zip alone**: Get programs, the Hardware Monitor's "Set up", Uninstall all.
+- **Later, when a page needs it**: more step-1 blocks (4.5); the embedded window (4.5, step 3) only after it was verified.
 
-- the C# bridge as the only elevated part, installed into the protected folder (section 10);
-- the monitor without admin rights; status line and live displays through the Toolbox's tray (section 6 – the
-  Toolbox shows live displays already);
-- the detail window in Rust, its content still a data file (`detail_window.json`);
-- fan curves and the power chart drawn by the detail window itself (no canvas block – 4.5, decided 2026-11-24);
-- **Set up / Uninstall** on a program's page with `kit::setup` (PawnIO, LibreHardwareMonitor, the bridge, the
-  task) – section 9;
-- an **Open** entry for a program's own window in the tray menu;
-- `kit::process::run_task(name)` and `efficiency_mode()`.
-
-Four steps, each tested by hand before it was committed; the Python monitor ran until the last one
-(plan agreed 2026-11-24):
-
-1. **The bridge and `kit::setup`** – done 2026-11-24. `bridge\LhmBridge.cs` (C# 5, built by `build.ps1` with the
-   csc.exe of Windows against the LHM of `lhm.json`): `open` (CPU and GPU first, the rest in the background while
-   reading goes on), `read`, `set_fan`, `release`, `drives` (DiskInfoToolkit, raw facts only), every fan back and
-   LHM closed when the connection ends, gone after a minute without one. Set up / Test / Uninstall as a preview
-   section on the page; Clean up and Uninstall all know tasks and protected folders. Measured on the developer
-   PC: connected 0.1 s after the start, CPU and GPU open in 0.7 s, one read 90 ms.
-2. **The monitor without a window** – done 2026-11-24, as a preview: the switch "Use the Rust version" on the page
-   (off by default) makes Start run the Rust monitor instead of the Python one, also while running, never both.
-   Temperatures through the bridge (each round only the CPU; Nvidia through `nvml.dll`), status line and live
-   displays (CPU blue, GPU green stripe), rates, efficiency mode, privacy mode in the tray menu, fan curves
-   applied (`fans.rs`, the rules of `fans.py`), power estimate and log in the Python format, the smart plug
-   (Anker SOLIX Smart Plug Gen 2: Modbus TCP, port 502, found by mDNS `_anker_power._udp.local`; its own log
-   `hardware_monitor_plug.json` from the plug's kWh counter, so time without the monitor is counted too) – the
-   same settings file, so curves and the power log carry over. Hand test passed. `cargo test real -- --ignored`
-   reads bridge and plug for real (sets no fan). The bridge is compiled only when its source changed: this csc
-   gives other bytes every time, and other bytes are "outdated" for Set up.
-3. **The detail window** – done 2026-11-24: `HardwareMonitor.exe --window [tab]`, a process of its own that tells
-   the monitor over a pipe what it shows (`link.rs`) and gets one state per round; closed, it gives all its memory
-   back. egui, its content in `detail_window.json`. The list tabs (select, copy, fold, explanations), Power (bar
-   chart; with the plug a switch between measured and estimated), Fans (the curve editor, as in Python for now – to
-   be rethought with the user), Drive health (the rules of CrystalDiskInfo, in Rust) and Hardware data
-   (`LhmBridge.exe --hardware-data`: WMI and DXCore as JSON on stdout, without admin rights; what it means is worked
-   out in Rust). Found on the way: a nudge that came while the worker was busy was lost (`Runtime::sleep`), and a
-   pipe client gone before `accept` blocked the server for good – both fixed in the kit.
-4. **Python out** – done 2026-11-24: `python\` deleted, the switch "Use the Rust version" and everything that talked
-   to the Python part gone. Fan curves and the window's place moved into `settings.json` (taken over once from
-   `hardware_monitor.json`). The old task `HardwareMonitor` is removed with v2's "Remove setup" before updating –
-   only the developer's PCs ever had it. The release zip holds exe, bridge, manifest, README and
-   `detail_window.json`.
-
-**M6 – the rest of the frame** (built 2026-11-22, Toolbox v2.1.0):
-
-- **Restart after a crash** on the page of every background kit program, off by default (section 8). Tested with
-  the agent and a program played by the test: three crashes are started again (the `start` arrives), the fourth
-  gives up, the program's own return clears it.
-- **Start the Toolbox with Windows** and **Show in the Start menu** in the settings (section 8). The Run
-  entry is `WindowsToolbox.toolbox` with `--autostart` (the agent then opens no window); the shortcut
-  `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Windows Toolbox.lnk` is written through COM (`IShellLinkW`, the
-  `windows` crate that eframe brings along anyway) and carries the application id `WindowsToolbox.toolbox`, so
-  Windows takes it and the running Toolbox for one program. Both follow a move: the agent re-points them at its
-  start if they name an exe that is gone. Another copy's entry or shortcut is shown, never removed by "off".
-  Checked in a sandbox: the shortcut's target, folder, icon and application id as Windows reads them.
-- **Export / import all settings** (15.8): the file dialog, then for an import first what it will do
-  (the Toolbox, which programs, which are left out because they are not on the list) and a button. A running kit
-  program ends before its file is replaced (it would write its old settings back) and starts again; the window
-  takes language, colours and size from the imported settings.
-- **Clean up** and **Uninstall all** in the settings (section 9).
-- In the sandbox the Run key lies where Windows does not look and the shortcut in the test's data folder; Uninstall
-  opens no folder there and its message goes to the log. Tested by hand on the real PC (2026-11-22): restart after
-  a crash, starting with Windows (only the tray icon), the Start menu entry (pinned: one taskbar icon), export /
-  import, Clean up, Uninstall all. After that, Uninstall all got its closing message listing the folders to delete.
-- **Toolbox v2.1.1** (2026-11-22), before reinstalling on a second PC: the export takes each program's whole `data\`
-  (15.8); the closing message of Uninstall all marks folders that lie in a git repo. With it, Hardware Monitor
-  v2.0.1 got "Remove setup" (task and, if asked, PawnIO) – what Uninstall all leaves, as its README says. Not tried
-  yet: a laptop from the zip alone (Get programs, Set up, Remove setup, Uninstall all).
-
-**Screen Zones – more per game** (concept 2026-11-18, not built yet; details in its README):
-
-- **Recognised by several programs** (`exes`, a list instead of `exe`; an old `exe` is read as a list of one). Each
-  is put into the zone; one may be marked *launcher* – started, never placed.
-- **Mouse kept in the zone** while the game is active (`ClipCursor`) – a switch per entry. Alt+Tab and the Windows
-  key let it go (the Windows key too since 2026-12-09, the user's choice after the hand test).
-- **Which screen, per entry** (2026-11-22): with several screens, each entry names the screen its zone is placed
-  on; one default on the page ("the screen the game opens on" as today, or a fixed screen), used by every entry
-  that has no screen of its own and when its screen is missing.
-
-**Screen Zones – the dashboard** (built 2026-11-27, the user's choices from a design board): the page in the look of
-the Hardware Monitor's power tab, with new kit blocks every page can use – `tiles` (held now, entries, last played,
-keys), `screen` (the main screen to scale: the places the entries use, what is held, dashed the entry under the
-mouse or chosen), picture buttons for the zones, a small zone picture and "2 days ago" in each row, the name changed
-where it stands. The switches Groups and Detail stay. Taken out on the way: the waiting time per entry (all 0; a
-game that rebuilds its window is put back at once anyway) and "Play" with its tray entries (games are started the
-usual way). The picture on the page only shows – choosing a zone by clicking into it was left out, because zones
-overlap (a click in the middle could mean five of them).
-
-**Later, when a page needs it**: more step-1 blocks (4.5); the embedded window (4.5, step 3) only after it was
-verified.
+What a single program still plans stands under "Later" in the `DEVELOPING.md` of its repo.
 
 ---
 
@@ -1717,7 +1601,7 @@ refused like an unknown key.
 | `choice` | `label`, `key`, `value`, `options` (list of `{"value","label"}`, optionally `"state"`: `warn`/`bad`, `"picture"` and `"text"`) | the options side by side in one frame, the current one filled – or, if they do not fit on one line or one of them has a `state`, a button for each, wrapping; an option with a `state` gets a thin frame in that colour (added 2026-11-17 – an older Toolbox shows a plain button). When the options have a `picture` (`{"frame":[w,h],"rect":[x,y,w,h]}`: a part of a whole, in the same units), they are picture buttons of one width – the picture with its part filled in, the label, `text` in grey under it (Screen Zones: the zones, 2026-11-27) |
 | `entry` | `label`, `key`, `value` (string), `secret` (bool, default false) | a one-line text field, dots if `secret`; sends `set` once when the field is left (click elsewhere, Tab, Enter – or it disappears: another tab, another program, the window closes) and only if the text changed – not per keystroke. While typing, pushed pages do not overwrite the field. |
 | `buttons` | `buttons` (list of `{"label","action"}`, optionally `"look"` and `"confirm"`; see below) | a row of buttons, coloured by their `look`; each sends `action`, one with a `confirm` after its question |
-| `list` | `key` (string, tells lists apart), `items`, `groups` (list of `{"id","label","open"}`, in their order), `sorts` (list of `{"id","label"}`), `add` (`{"label","blocks"}`, optional), `empty` (text while there is no item). An item: `id` (stable), `title`, `subtitle`, `state` (`ok`/`warn`/`bad`/`unknown`) and `text` (the shape in front of the entry and what it means), `group`, `tags` (list of short texts), `button` (`{"label","action"}`, optional), `order` (`{"sort id": number}`, smaller first, missing last), `picture` (as in `choice`, optional: a small picture before the tags), `note` (a short grey text at the right end of the row), `rename` (`{"key","hint"}`, optional: the title is that setting – with Detail the title itself is the text field, without Detail a button "Rename" in the open entry shows the field with `hint` over it), `blocks` | many entries; two switches the user combines: Groups (a folding heading per group, else one list with chips per group) and Detail (the chosen entry beside the list, under it when narrow; else it opens under its row, one at a time); filter field (Ctrl+F), sort menu ("Active first" by the order of `groups`, the program's `sorts`, A–Z) – all worked out in the renderer, nothing is sent; rows do not reorder while the mouse is over them; an entry that is new or changed its group is marked for a moment (added 2026-11-18, section 11) |
+| `list` | `key` (string, tells lists apart), `items`, `groups` (list of `{"id","label","open"}`, in their order), `sorts` (list of `{"id","label"}`), `add` (`{"label","blocks"}`, optional), `empty` (text while there is no item). An item: `id` (stable), `title`, `subtitle`, `state` (`ok`/`warn`/`bad`/`unknown`) and `text` (the shape in front of the entry and what it means), `group`, `tags` (list of short texts), `button` (`{"label","action"}`, optional), `order` (`{"sort id": number}`, smaller first, missing last), `picture` (as in `choice`, optional: a small picture before the tags), `note` (a short grey text at the right end of the row), `rename` (`{"key","hint"}`, optional: the title is that setting – with Detail the title itself is the text field, without Detail a button "Rename" in the open entry shows the field with `hint` over it), `blocks` | many entries; two switches the user combines: Groups (a folding heading per group, else one list with chips per group) and Detail (the chosen entry beside the list, under it when narrow; else it opens under its row, one at a time); filter field (Ctrl+F), sort menu ("Active first" by the order of `groups`, the program's `sorts`, A–Z) – all worked out in the renderer, nothing is sent; rows do not reorder while the mouse is over them; an entry that is new or changed its group is marked for a moment (added 2026-11-18) |
 | `tiles` | `tiles` (list of `{"caption","value","text","hint"}`) | figures side by side, each in a tile – a small caption, a big value, a grey line, `hint` while the mouse is over it; as many in a row as fit, the rows as even as possible (added 2026-11-27, the Hardware Monitor's tiles for every page) |
 | `screen` | `caption`, `size` (`[w,h]` pixels), `taskbar` (its height at the bottom, 0 = none), `areas` (list of `{"rect":[x,y,w,h],"label","text","look","item"}`, `look`: `plain` / `active` / `chosen`), `list` (the `key` of a list on the page), `hint` | a screen to scale; `plain` areas quiet with their label in the corner, then the taskbar, `active` ones framed in the accent colour with label and text in the middle, `chosen` ones dashed with their label in a box. An area with an `item` is drawn only while that entry of `list` is under the mouse, chosen (Detail) or open – so the picture follows the list without a round trip. It only shows; nothing on it is clicked (added 2026-11-27, Screen Zones) |
 

@@ -139,7 +139,12 @@ remove that in the Windows settings under *Apps*.
 
 ## More
 
-- [SECURITY.md](https://github.com/Windows-Toolbox/Toolbox/blob/main/SECURITY.md) – what the Toolbox does to your PC, and how to report a problem privately
-- [CHANGELOG.md](https://github.com/Windows-Toolbox/Toolbox/blob/main/CHANGELOG.md) – what is new
-- [DEVELOPING.md](https://github.com/Windows-Toolbox/Toolbox/blob/main/DEVELOPING.md) – build it, write a program for it
-- [LICENSE](https://github.com/Windows-Toolbox/Toolbox/blob/main/LICENSE) – MIT; the licences of the libraries used are in `THIRD-PARTY-NOTICES.txt` in the zip
+| File | For | What is in it |
+|---|---|---|
+| [README.md](https://github.com/Windows-Toolbox/Toolbox/blob/main/README.md) | Users | What it can do, how to install and remove it |
+| [CHANGELOG.md](https://github.com/Windows-Toolbox/Toolbox/blob/main/CHANGELOG.md) | Users | What is new in each version; the section of a version also goes into the text of its release |
+| [RELEASE.md](https://github.com/Windows-Toolbox/Toolbox/blob/main/RELEASE.md) | Users | The installation text that stands on every release page |
+| [SECURITY.md](https://github.com/Windows-Toolbox/Toolbox/blob/main/SECURITY.md) | Careful users | What it changes on your PC, where it goes online, how to report a security problem |
+| [DEVELOPING.md](https://github.com/Windows-Toolbox/Toolbox/blob/main/DEVELOPING.md) | Developers | Building, testing, writing a program for it |
+| [DESIGN.md](https://github.com/Windows-Toolbox/Toolbox/blob/main/DESIGN.md) | Developers | Why everything is built the way it is, and the fixed formats for all programs |
+| [LICENSE](https://github.com/Windows-Toolbox/Toolbox/blob/main/LICENSE) | Everybody | MIT: anyone may use the code, without warranty. The licences of the libraries used are in `THIRD-PARTY-NOTICES.txt` in the zip |
